@@ -2793,3 +2793,147 @@ h1 {
 .brief-heading .text-button {
   font-size: 11px;
 }
+
+.demo-badge.connected > span {
+  background: var(--mint);
+}
+.demo-badge.offline {
+  color: #e3bd7e;
+  border-color: #5d492d;
+}
+.demo-badge.offline > span {
+  background: #e3bd7e;
+}
+.status-dot.connected-dot {
+  background: var(--mint);
+}
+.status-dot.saving-dot {
+  background: #8cc4ff;
+}
+.status-dot.offline-dot {
+  background: #e3bd7e;
+}
+.service-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  border: 1px solid #4d3c25;
+  background: #282118;
+  color: #e8c78c;
+}
+.service-banner.error,
+.service-banner.unknown {
+  border-color: #5e3135;
+  background: #2b1a1d;
+  color: #f0a8ae;
+}
+.service-banner > div {
+  flex: 1;
+}
+.service-banner strong {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.service-banner p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #d6dde6;
+}
+.service-banner-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dialog-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid #5e3135;
+  background: #2b1a1d;
+  color: #f0a8ae;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+.message-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.message-meta-row .message-context {
+  margin-top: 0;
+}
+.context-packet-button {
+  color: #91b3a4;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1b2421;
+}
+.context-packet-button:hover {
+  color: var(--mint);
+}
+.message-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.message-status.queued {
+  background: #272219;
+  color: #e3bd7e;
+  border: 1px solid #4e3f27;
+}
+.message-status.cancelled {
+  background: #1f232a;
+  color: #8b94a3;
+  border: 1px solid #2e343e;
+}
+.message-status.approved {
+  background: #1a2823;
+  color: var(--mint);
+  border: 1px solid #2c4a3f;
+}
+.cancel-queue-button {
+  color: #f3b5b5;
+  font-weight: 550;
+  text-decoration: underline;
+}
+.context-packet-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.context-packet-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+}
+.context-packet-section h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: #cfd6e0;
+}
+.context-packet-section p,
+.context-packet-section ul {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.context-packet-section ul {
+  padding-left: 18px;
+  color: #a9b4c4;
+}

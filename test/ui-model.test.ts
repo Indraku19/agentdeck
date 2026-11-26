@@ -10,6 +10,20 @@ test('persisted demo state validates and rejects broken storage', () => {
   const state = snapshot();
   state.tasks[0].messages = [{ id: 'bad', role: 'agent', text: 'x', revision: 12, time: 'now', account: 'not-an-account' as never }];
   assert.equal(isState(state), false);
+
+  const missingProjectRev = snapshot();
+  delete (missingProjectRev.contextRevisions as Record<string, number>).docs;
+  assert.equal(isState(missingProjectRev), false);
+
+  const zeroRev = snapshot();
+  zeroRev.contextRevisions.commerce = 0;
+  assert.equal(isState(zeroRev), false);
+
+  const badDelivery = snapshot();
+  badDelivery.tasks[0].messages = [{ id: 'bad-del', role: 'user', text: 'x', revision: 12, time: 'now', delivery: 'sent' as never }];
+  assert.equal(isState(badDelivery), false);
+
+  assert.equal(snapshot().tasks.find(t => t.id === 'DOC-1')!.contextRevision, 1);
 });
 test('a backlog card cannot skip execution and review', () => {
   const { tasks } = snapshot();

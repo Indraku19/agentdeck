@@ -1,8 +1,13 @@
 # System architecture — kondisional
 
-## Frontend prototype saat ini
+## Local application service & UI saat ini
 
-`web/` adalah React/Vite SPA dengan Kanban, detail/chat task, context inspector, draft backlog review, handoff, akun dan activity. Semua data adalah fixture + browser localStorage; belum ada komunikasi ke core CLI/SQLite atau runtime provider. `docs/ui-prototype.md` memisahkan fitur demo dari integrasi yang masih pending. UI web ini menjadi dasar desain shared client untuk desktop Tauri kelak, tanpa menambahkan terminal renderer.
+`web/` adalah React/Vite SPA dengan Kanban, detail/chat task, context inspector, draft backlog review, handoff, akun, dan activity. UI terhubung ke local HTTP + SQLite application service (`src/server.ts`, `src/workspace/http.ts`, `src/workspace/store.ts`, `src/workspace/domain.ts`, `src/workspace/validation.ts`) menggunakan kontrak bersama di `shared/workspace.ts` dan `shared/commands.ts`.
+
+- **Isolasi penyimpanan**: state UI/workspace disimpan di `.agentdeck/workspace.db`, terpisah dari `.agentdeck/metadata.db` milik CLI eksperimental. `workspace.reset` hanya mereset `workspace.db`.
+- **Keamanan loopback**: server hanya bind ke `127.0.0.1`, memvalidasi `Host`, `Origin`, `Sec-Fetch-Site`, cookie session `HttpOnly; SameSite=Strict`, batas body 256 KiB, redaksi pola secret sebelum tersimpan, dan sanitasi error internal.
+- **Konsistensi & antrean**: mutasi memakai typed commands dengan transaksi `BEGIN IMMEDIATE`, optimistic version checking (`VERSION_CONFLICT`), command idempotency (`IDEMPOTENCY_CONFLICT`), dan SSE invalidation (`/api/events`). Instruksi disimpan ke `workspace_dispatches` (`queued`/`cancelled`) dengan context packet immutable (`workspace_context_packets`) per project; tidak ada balasan agent simulasi.
+- **Batas saat ini**: runtime provider (Antigravity ACP, Codex, Claude Code), indexing repository nyata, git worktree tracking, isolasi dua akun, dan eksekusi workflow otomatis masih pending. Profil akun, project, context sources (`sample-fixture`), dan check counts masih berupa data sample. `docs/ui-prototype.md` merinci alur yang sudah persisten vs yang masih pending.
 
 Target berikutnya adalah satu local application service untuk web dan desktop, provider adapters, runner IPC melalui cmux, project context revisions, conversation bindings, DAG workflow dan permissions. Dukungan Codex/Claude menyusul setelah Gemini; native protocol dan auth masing-masing tidak diasumsikan sama dengan ACP.
 

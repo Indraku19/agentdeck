@@ -1,0 +1,185 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
+import { join } from 'node:path';
+import { privateDirectory } from '../profiles.ts';
+import { DeckError } from '../errors.ts';
+import { initialState, isState, projects } from '../../shared/workspace.ts';
+import type { State, Task } from '../../shared/workspace.ts';
+import type { ContextPacket, Dispatch, WorkspaceEnvelope } from '../../shared/commands.ts';
+import { applyCommand } from './domain.ts';
+import { canonicalJson, keys, object, parseCommand } from './validation.ts';
+
+export class WorkspaceStore {
+  db: DatabaseSync;
+  constructor(root: string) {
+    privateDirectory(root);
+    const path = join(root, 'workspace.db');
+    try {
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new DeckError('UNSAFE_DB', 'Unsafe workspace database path.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      closeSync(openSync(path, 'wx', 0o600));
+    }
+    chmodSync(path, 0o600);
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
+    const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    if (version > 1) {
+      this.db.close();
+      throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
+    }
+    if (version === 0) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS workspace_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,preferences TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_messages(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,position INTEGER NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_activity(position INTEGER PRIMARY KEY,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_context_revisions(project_id TEXT PRIMARY KEY,revision INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_context_packets(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL CHECK(state IN ('queued','cancelled')),data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_commands(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result_version INTEGER NOT NULL);
+        PRAGMA user_version=1;
+        COMMIT;`);
+    }
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS prevent_context_packet_update
+      BEFORE UPDATE ON workspace_context_packets
+      BEGIN
+        SELECT RAISE(ABORT, 'Context packets are immutable');
+      END;`);
+    if (!this.db.prepare('SELECT id FROM workspace_meta WHERE id=1').get()) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        if (!this.db.prepare('SELECT id FROM workspace_meta WHERE id=1').get()) {
+          this.write(structuredClone(initialState), 1);
+        }
+        this.db.exec('COMMIT');
+      } catch (error) {
+        try { this.db.exec('ROLLBACK'); } catch {}
+        throw error;
+      }
+    }
+  }
+  close() { this.db.close(); }
+  private readSnapshot(): WorkspaceEnvelope {
+    const row = this.db.prepare('SELECT version,preferences FROM workspace_meta WHERE id=1').get() as { version: number; preferences: string };
+    const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications'>;
+    const messages = new Map<string, Task['messages']>();
+    for (const msgRow of this.db.prepare('SELECT task_id,data FROM workspace_messages ORDER BY position').all() as { task_id: string; data: string }[]) {
+      const list = messages.get(msgRow.task_id) ?? [];
+      list.push(JSON.parse(msgRow.data));
+      messages.set(msgRow.task_id, list);
+    }
+    const tasks = (this.db.prepare('SELECT id,data FROM workspace_tasks ORDER BY rowid').all() as { id: string; data: string }[])
+      .map(taskRow => ({ ...JSON.parse(taskRow.data), messages: messages.get(taskRow.id) ?? [] }));
+    const activity = (this.db.prepare('SELECT data FROM workspace_activity ORDER BY position').all() as { data: string }[])
+      .map(actRow => JSON.parse(actRow.data));
+    const contextRevisions = Object.fromEntries(
+      (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
+        .map(revRow => [revRow.project_id, revRow.revision]),
+    );
+    const state = { compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    if (!isState(state) || projects.some(p => !Number.isInteger(contextRevisions[p.id]))) {
+      throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
+    }
+    return { schemaVersion: 1, version: row.version, state, runtime: { connected: false, reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.' } };
+  }
+  snapshot(): WorkspaceEnvelope {
+    this.db.exec('BEGIN DEFERRED');
+    try {
+      const result = this.readSnapshot();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+  private write(state: State, version: number) {
+    this.db.prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,preferences=excluded.preferences')
+      .run(version, JSON.stringify({ compact: state.compact, notifications: state.notifications }));
+    const ids = state.tasks.map(t => t.id);
+    for (const row of this.db.prepare('SELECT id FROM workspace_tasks').all() as { id: string }[]) {
+      if (!ids.includes(row.id)) this.db.prepare('DELETE FROM workspace_tasks WHERE id=?').run(row.id);
+    }
+    for (const task of state.tasks) {
+      const { messages, ...data } = task;
+      this.db.prepare('INSERT INTO workspace_tasks(id,project_id,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,project_id=excluded.project_id')
+        .run(task.id, task.project, JSON.stringify(data));
+      for (const [position, message] of messages.entries()) {
+        this.db.prepare('INSERT INTO workspace_messages(id,task_id,position,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,position=excluded.position')
+          .run(message.id, task.id, position, JSON.stringify(message));
+      }
+    }
+    this.db.exec('DELETE FROM workspace_activity;');
+    for (const [position, event] of state.activity.entries()) {
+      this.db.prepare('INSERT INTO workspace_activity(position,data) VALUES(?,?)').run(position, JSON.stringify(event));
+    }
+    for (const [project, revision] of Object.entries(state.contextRevisions)) {
+      this.db.prepare('INSERT INTO workspace_context_revisions(project_id,revision) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET revision=excluded.revision')
+        .run(project, revision);
+    }
+  }
+  command(input: unknown): WorkspaceEnvelope & { duplicate: boolean } {
+    const request = object(input);
+    keys(request, ['id', 'baseVersion', 'action']);
+    if (typeof request.id !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(request.id) || !Number.isInteger(request.baseVersion) || (request.baseVersion as number) < 1) {
+      throw new DeckError('INVALID_COMMAND', 'A command ID and workspace version are required.');
+    }
+    const action = parseCommand(request.action);
+    const hash = createHash('sha256').update(canonicalJson({ baseVersion: request.baseVersion, action })).digest('hex');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.db.prepare('SELECT request_hash FROM workspace_commands WHERE id=?').get(request.id) as { request_hash: string } | undefined;
+      if (existing) {
+        if (existing.request_hash !== hash) throw new DeckError('IDEMPOTENCY_CONFLICT', 'This command ID was already used with different input.');
+        const result = this.readSnapshot();
+        this.db.exec('COMMIT');
+        return { ...result, duplicate: true };
+      }
+      const current = this.readSnapshot();
+      if (current.version !== request.baseVersion) {
+        throw new DeckError('VERSION_CONFLICT', 'The workspace changed in another tab. Review the refreshed board before retrying.');
+      }
+      if (action.type === 'handoff.approve' && this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state='queued'").get(action.taskId)) {
+        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel this task’s queued instructions before changing its account.');
+      }
+      const { state, effects } = applyCommand(current.state, action, request.id);
+      if (effects.reset) {
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages;');
+      }
+      this.write(state, current.version + 1);
+      for (const packet of effects.contexts) {
+        this.db.prepare('INSERT INTO workspace_context_packets(id,task_id,data) VALUES(?,?,?)').run(packet.id, packet.taskId, JSON.stringify(packet));
+      }
+      for (const dispatch of effects.dispatches) {
+        this.db.prepare('INSERT INTO workspace_dispatches(id,task_id,account_id,context_id,state,data) VALUES(?,?,?,?,?,?)')
+          .run(dispatch.id, dispatch.taskId, dispatch.account, dispatch.contextId, dispatch.state, JSON.stringify(dispatch));
+      }
+      for (const id of effects.cancelledDispatches ?? []) {
+        const row = this.db.prepare('SELECT data FROM workspace_dispatches WHERE id=?').get(id) as { data: string } | undefined;
+        if (row) {
+          this.db.prepare("UPDATE workspace_dispatches SET state='cancelled',data=? WHERE id=?")
+            .run(JSON.stringify({ ...JSON.parse(row.data), state: 'cancelled' }), id);
+        }
+      }
+      this.db.prepare('INSERT INTO workspace_commands(id,request_hash,result_version) VALUES(?,?,?)').run(request.id, hash, current.version + 1);
+      const result = this.readSnapshot();
+      this.db.exec('COMMIT');
+      return { ...result, duplicate: false };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+  queue(): Dispatch[] {
+    return (this.db.prepare('SELECT data FROM workspace_dispatches ORDER BY rowid').all() as { data: string }[])
+      .map(row => JSON.parse(row.data));
+  }
+  context(id: string): ContextPacket {
+    const row = this.db.prepare('SELECT data FROM workspace_context_packets WHERE id=?').get(id) as { data: string } | undefined;
+    if (!row) throw new DeckError('CONTEXT_NOT_FOUND', 'Context packet not found.');
+    return JSON.parse(row.data);
+  }
+}

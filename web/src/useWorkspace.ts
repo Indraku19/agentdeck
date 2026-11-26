@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { initialState } from './model';
+import type { ContextPacket, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/commands.ts';
+
+export type ConnectionState = 'connecting' | 'connected' | 'offline';
+export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
+export type CommandResult =
+  | { ok: true; envelope: WorkspaceEnvelope }
+  | { ok: false; kind: 'conflict' | 'unknown' | 'error' | 'offline'; code: string; message: string };
+
+const INITIAL_ENVELOPE: WorkspaceEnvelope = {
+  schemaVersion: 1,
+  version: 0,
+  state: initialState,
+  runtime: {
+    connected: false,
+    reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.',
+  },
+};
+
+export function useWorkspace() {
+  const [snapshot, setSnapshot] = useState<WorkspaceEnvelope>(INITIAL_ENVELOPE);
+  const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [statusKind, setStatusKind] = useState<StatusKind>('idle');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const version = useRef(0);
+  const pending = useRef(false);
+  const statusKindRef = useRef<StatusKind>('idle');
+  const reconnect = useRef<(showConnecting?: boolean) => void>(() => {});
+
+  const updateStatusKind = useCallback((next: StatusKind) => {
+    statusKindRef.current = next;
+    setStatusKind(next);
+  }, []);
+
+  const clearError = useCallback(() => {
+    setError('');
+    updateStatusKind('idle');
+  }, [updateStatusKind]);
+
+  const apply = useCallback((next: WorkspaceEnvelope, force = false) => {
+    if (force || next.version >= version.current) {
+      version.current = next.version;
+      setSnapshot(next);
+    }
+  }, []);
+
+  useEffect(() => {
+    let stopped = false;
+    let events: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller = new AbortController();
+
+    async function refresh(force = false) {
+      const response = await fetch('/api/workspace', {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('Failed to load workspace.');
+      const next = (await response.json()) as WorkspaceEnvelope;
+      if (!stopped) apply(next, force);
+    }
+
+    async function connect(showConnecting = false) {
+      if (stopped) return;
+      events?.close();
+      controller.abort();
+      controller = new AbortController();
+      if (timer) clearTimeout(timer);
+      if (showConnecting) setConnection('connecting');
+      try {
+        const response = await fetch('/api/session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Session rejected.');
+        await refresh(true);
+        if (stopped) return;
+        setConnection('connected');
+        if (statusKindRef.current !== 'unknown' && statusKindRef.current !== 'conflict') {
+          setError('');
+          updateStatusKind('idle');
+        }
+        events = new EventSource('/api/events');
+        events.onmessage = (event) => {
+          try {
+            const payload = JSON.parse(event.data) as { version?: unknown };
+            if (typeof payload.version === 'number' && payload.version <= version.current) {
+              return;
+            }
+          } catch {
+            // Fall through to refresh on malformed event payload.
+          }
+          void refresh().catch(() => {
+            if (!stopped) setConnection('offline');
+          });
+        };
+        events.onerror = () => {
+          events?.close();
+          if (!stopped) {
+            setConnection('offline');
+            timer = setTimeout(() => void connect(false), 3000);
+          }
+        };
+      } catch {
+        if (!stopped) {
+          setConnection('offline');
+          timer = setTimeout(() => void connect(false), 3000);
+        }
+      }
+    }
+
+    reconnect.current = (showConnecting = true) => void connect(showConnecting);
+    void connect(true);
+
+    return () => {
+      stopped = true;
+      events?.close();
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [apply, updateStatusKind]);
+
+  const execute = useCallback(
+    async (action: WorkspaceCommand): Promise<CommandResult> => {
+      if (pending.current) {
+        const message = 'A change is still being saved. Wait for it to finish before submitting another.';
+        setError(message);
+        updateStatusKind('error');
+        return { ok: false, kind: 'error', code: 'BUSY', message };
+      }
+      if (connection !== 'connected') {
+        const message = 'Local service is disconnected. Your draft has not been submitted.';
+        setError(message);
+        updateStatusKind('error');
+        return { ok: false, kind: 'offline', code: 'OFFLINE', message };
+      }
+      pending.current = true;
+      setSaving(true);
+      setError('');
+      updateStatusKind('idle');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch('/api/commands', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: crypto.randomUUID(),
+            baseVersion: version.current,
+            action,
+          }),
+          signal: controller.signal,
+        });
+        let result: (WorkspaceEnvelope & { code?: string; message?: string }) | null = null;
+        try {
+          result = await response.json();
+        } catch {
+          const message =
+            'Save outcome is unknown. The board will refresh; do not resend automatically until you have reviewed it.';
+          setError(message);
+          updateStatusKind('unknown');
+          reconnect.current(false);
+          return { ok: false, kind: 'unknown', code: 'UNKNOWN_OUTCOME', message };
+        }
+        if (!response.ok || !result) {
+          const code = typeof result?.code === 'string' ? result.code : 'ERROR';
+          const message =
+            typeof result?.message === 'string' ? result.message : 'This change could not be saved.';
+          if (response.status === 409) {
+            setError(message);
+            updateStatusKind('conflict');
+            if (code === 'VERSION_CONFLICT') {
+              try {
+                const latest = await fetch('/api/workspace', { credentials: 'same-origin' });
+                if (latest.ok) apply(await latest.json(), true);
+              } catch {
+                reconnect.current(false);
+              }
+            }
+            return { ok: false, kind: 'conflict', code, message };
+          }
+          if (response.status === 401) {
+            setConnection('offline');
+            setError(message);
+            updateStatusKind('error');
+            reconnect.current(false);
+            return { ok: false, kind: 'offline', code, message };
+          }
+          setError(message);
+          updateStatusKind('error');
+          return { ok: false, kind: 'error', code, message };
+        }
+        apply(result, true);
+        return { ok: true, envelope: result };
+      } catch {
+        const message =
+          'Save outcome is unknown. The board will refresh; do not resend automatically until you have reviewed it.';
+        setError(message);
+        updateStatusKind('unknown');
+        reconnect.current(false);
+        return { ok: false, kind: 'unknown', code: 'UNKNOWN_OUTCOME', message };
+      } finally {
+        clearTimeout(timer);
+        pending.current = false;
+        setSaving(false);
+      }
+    },
+    [apply, connection, updateStatusKind],
+  );
+
+  const fetchContextPacket = useCallback(
+    async (contextId: string): Promise<ContextPacket | null> => {
+      try {
+        const response = await fetch(`/api/context/${encodeURIComponent(contextId)}`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+          setError(payload?.message ?? 'Could not load context packet.');
+          updateStatusKind('error');
+          return null;
+        }
+        return (await response.json()) as ContextPacket;
+      } catch {
+        setError('Could not load context packet from local service.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  return {
+    state: snapshot.state,
+    version: snapshot.version,
+    runtime: snapshot.runtime,
+    connection,
+    saving,
+    statusKind,
+    error,
+    clearError,
+    execute,
+    reconnect: () => reconnect.current(true),
+    fetchContextPacket,
+  };
+}

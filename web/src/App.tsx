@@ -57,20 +57,21 @@ import {
 import {
   accounts,
   columns,
-  initialState,
-  isState,
   projects,
-  transitionError,
 } from "./model";
-import type { AccountId, Page, State, Status, Task } from "./model";
+import type { AccountId, Page, Status, Task } from "./model";
+import type { ContextPacket } from "../../shared/commands.ts";
+import { useWorkspace } from "./useWorkspace";
 
-const STORAGE = "agentdeck-ui-demo-v1";
-const time = () =>
-  new Date().toLocaleTimeString("en-GB", {
+const formatTime = (value: string) => {
+  if (/^\d{2}:\d{2}$/.test(value)) return value;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
   });
-const id = () => crypto.randomUUID();
+};
 const statusClass = (status: Status) =>
   status.toLowerCase().replaceAll(" ", "-");
 function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
@@ -158,14 +159,18 @@ type Draft = {
   depends: boolean;
 };
 export function App() {
-  const [state, setState] = useState<State>(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem(STORAGE) ?? "null");
-      return isState(v) ? v : structuredClone(initialState);
-    } catch {
-      return structuredClone(initialState);
-    }
-  });
+  const {
+    state,
+    runtime,
+    connection,
+    saving,
+    statusKind,
+    error,
+    clearError,
+    execute,
+    reconnect,
+    fetchContextPacket,
+  } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
   const [selected, setSelected] = useState<string | null>(null);
@@ -182,7 +187,7 @@ export function App() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [goal, setGoal] = useState("");
   const [plannerAccount, setPlannerAccount] = useState<AccountId>("personal");
-  const [mode, setMode] = useState("Plan & approve");
+  const [mode, setMode] = useState<"Plan & approve" | "Manual workflow" | "Automatic">("Plan & approve");
   const [newTitle, setNewTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editCriteria, setEditCriteria] = useState("");
@@ -190,13 +195,23 @@ export function App() {
   const [newAccount, setNewAccount] = useState<AccountId | null>(null);
   const [handoffAccount, setHandoffAccount] = useState<AccountId>("work");
   const [handoffText, setHandoffText] = useState("");
+  const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
+  const [contextPacket, setContextPacket] = useState<ContextPacket | null>(null);
+  const [packetLoading, setPacketLoading] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropColumn, setDropColumn] = useState<Status | null>(null);
   const [fullTask, setFullTask] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const closeTaskButton = useRef<HTMLButtonElement>(null);
   const p = projects.find((p) => p.id === project)!;
+  const projectRevision = state.contextRevisions[project] ?? 1;
   const current = state.tasks.find((t) => t.id === selected);
+  const currentProject = current
+    ? projects.find((item) => item.id === current.project) ?? p
+    : p;
+  const taskProjectRevision = current
+    ? state.contextRevisions[current.project] ?? 1
+    : projectRevision;
   const tasks = state.tasks.filter((t) => t.project === project);
   const active = state.tasks.filter((t) => t.status === "In progress");
   const filtered = tasks.filter(
@@ -212,15 +227,6 @@ export function App() {
   const filterCount = [repoFilter, accountFilter, priorityFilter].filter(
     (v) => v !== "all",
   ).length;
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE, JSON.stringify(state));
-    } catch {
-      setToast(
-        "Browser storage is unavailable. Changes will last for this visit only.",
-      );
-    }
-  }, [state]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 5000);
@@ -249,24 +255,6 @@ export function App() {
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
   }, [dialog]);
-  function log(s: State, title: string, detail: string): State {
-    return {
-      ...s,
-      activity: [{ id: id(), title, detail, time: time() }, ...s.activity],
-    };
-  }
-  function patchTask(taskId: string, patch: Partial<Task>, event: string) {
-    setState((s) =>
-      log(
-        {
-          ...s,
-          tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
-        },
-        event,
-        `${taskId} · Demo workspace`,
-      ),
-    );
-  }
   function openTask(taskId: string, initialTab = "Overview") {
     opener.current = document.activeElement as HTMLElement;
     setSelected(taskId);
@@ -278,16 +266,15 @@ export function App() {
     setFullTask(false);
     opener.current?.focus();
   }
-  function moveTask(task: Task, to: Status) {
-    const error = transitionError(task, to, state.tasks);
-    if (error) {
-      setToast(error);
+  async function moveTask(task: Task, to: Status) {
+    if (to === task.status) return;
+    const res = await execute({ type: "task.move", taskId: task.id, status: to });
+    if (!res.ok) {
+      setToast(res.message);
       return;
     }
-    if (to === task.status) return;
-    patchTask(task.id, { status: to }, `${task.id} moved to ${to}`);
     setToast(
-      `${task.id} moved to ${to}. Demo state only; no agent was started.`,
+      `${task.id} moved to ${to}. Saved locally; no provider process was started.`,
     );
   }
   function navigate(next: Page) {
@@ -306,39 +293,23 @@ export function App() {
     setPriorityFilter("all");
     setNewRepo(projects.find((p) => p.id === next)!.repos[0]);
   }
-  function createTask(e: FormEvent) {
+  async function createTask(e: FormEvent) {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const number =
-      Math.max(30, ...state.tasks.map((t) => Number(t.id.split("-")[1]) || 0)) +
-      1;
-    const task: Task = {
-      id: `AD-${number}`,
+    if (!newTitle.trim() || saving) return;
+    const beforeIds = new Set(state.tasks.map((t) => t.id));
+    const res = await execute({
+      type: "task.create",
       project,
       title: newTitle.trim(),
-      description:
-        "Describe the goal, expected behavior, and scope before moving this task to Ready.",
-      status: "Backlog",
-      priority: "Medium",
       repo: newRepo,
       account: newAccount,
-      tags: ["New task"],
-      dependencies: [],
-      checks: 0,
-      acceptance: ["Add acceptance criteria before starting."],
-      messages: [],
-      contextRevision: state.revision,
-    };
-    setState((s) =>
-      log(
-        { ...s, tasks: [...s.tasks, task] },
-        "Task added to backlog",
-        task.id + " · " + task.title,
-      ),
-    );
+    });
+    if (!res.ok) return;
+    const created = res.envelope.state.tasks.find((t) => !beforeIds.has(t.id));
     setDialog(null);
     setNewTitle("");
-    openTask(task.id);
+    if (created) openTask(created.id);
+    setToast("Task added to backlog and saved locally.");
   }
   function generatePlan(e: FormEvent) {
     e.preventDefault();
@@ -371,80 +342,50 @@ export function App() {
     ]);
     setDialog("review-plan");
   }
-  function approvePlan() {
-    let number = Math.max(
-      30,
-      ...state.tasks.map((t) => Number(t.id.split("-")[1]) || 0),
-    );
-    const firstId = `AD-${number + 1}`;
-    const additions: Task[] = drafts.map((d, index) => ({
-      id: `AD-${++number}`,
+  async function approvePlan() {
+    if (saving || !drafts.length || drafts.some((d) => !d.title.trim())) return;
+    const cleanDrafts = drafts.map((d) => ({ ...d, title: d.title.trim() }));
+    const res = await execute({
+      type: "plan.approve",
       project,
-      title: d.title.trim(),
-      description: `Part of the approved demo plan: ${goal}. Scope changes to ${d.repo}.`,
-      status: "Backlog",
-      priority: "Medium",
-      repo: d.repo,
-      account: d.account,
-      tags: ["Orchestrated"],
-      dependencies: index > 0 && d.depends ? [firstId] : [],
-      checks: 0,
-      acceptance: [
-        "Implement the agreed behavior.",
-        "Record relevant test results.",
-        "Provide a clear summary of changes.",
-      ],
-      messages: [],
-      contextRevision: state.revision,
-    }));
-    setState((s) =>
-      log(
-        { ...s, tasks: [...s.tasks, ...additions] },
-        "Plan approved",
-        `${additions.length} tasks added · ${mode} · Demo only`,
-      ),
-    );
+      goal: goal.trim(),
+      mode,
+      drafts: cleanDrafts,
+    });
+    if (!res.ok) return;
     setDialog(null);
     setToast(
-      `${additions.length} tasks added to Backlog. Nothing has been dispatched.`,
+      `${cleanDrafts.length} tasks added to Backlog. Nothing has been dispatched.`,
     );
   }
   function openHandoff(task: Task) {
+    const rev = state.contextRevisions[task.project] ?? 1;
+    const proj = projects.find((item) => item.id === task.project) ?? p;
     setHandoffAccount(task.account === "personal" ? "work" : "personal");
     setHandoffText(
-      `Goal: ${task.title}\n\nProject: ${p.name}\nRepository: ${task.repo}\nContext revision: ${state.revision}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
+      `Goal: ${task.title}\n\nProject: ${proj.name}\nRepository: ${task.repo}\nContext revision: ${rev}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
     );
     setDialog("handoff");
   }
-  function confirmHandoff() {
-    if (!current) return;
-    const message = {
-      id: id(),
-      role: "system" as const,
-      text: `Demo handoff approved to Gemini · ${accounts.find((a) => a.id === handoffAccount)!.name}. A new simulated conversation begins with this reviewed context:\n\n${handoffText}`,
-      revision: state.revision,
-      time: time(),
-    };
-    patchTask(
-      current.id,
-      {
-        account: handoffAccount,
-        status: "Ready",
-        blocked: undefined,
-        messages: [...current.messages, message],
-      },
-      "Handoff approved",
-    );
+  async function confirmHandoff() {
+    if (!current || saving || !handoffText.trim()) return;
+    const res = await execute({
+      type: "handoff.approve",
+      taskId: current.id,
+      account: handoffAccount,
+      text: handoffText.trim(),
+    });
+    if (!res.ok) return;
     setDialog(null);
     setTab("Conversation");
     setToast(
-      "Demo handoff recorded. No credentials or native history were transferred.",
+      "Handoff context approved and saved. Runtime not connected; no provider session created.",
     );
   }
-  function sendMessage(text: string) {
-    if (!current || !text.trim()) return false;
+  async function sendMessage(text: string): Promise<boolean> {
+    if (!current || !text.trim() || saving) return false;
     if (!current.account) {
-      setToast("Assign an account in Overview before sending an instruction.");
+      setToast("Assign an account in Overview before queuing an instruction.");
       return false;
     }
     if (current.blocked) {
@@ -453,30 +394,41 @@ export function App() {
       );
       return false;
     }
-    const user = {
-      id: id(),
-      role: "user" as const,
+    const res = await execute({
+      type: "instruction.queue",
+      taskId: current.id,
       text: text.trim(),
-      revision: state.revision,
-      time: time(),
-    };
-    const response = {
-      id: id(),
-      role: "agent" as const,
-      account: current.account,
-      text: "Demo response: your instruction is attached to this task with the project context shown below. This prototype is not connected to Antigravity and has not accessed or changed any repository files.",
-      revision: state.revision,
-      time: time(),
-    };
-    patchTask(
-      current.id,
-      {
-        messages: [...current.messages, user, response],
-        contextRevision: state.revision,
-      },
-      "Demo instruction added",
-    );
+    });
+    if (!res.ok) {
+      setToast(res.message);
+      return false;
+    }
+    setToast("Instruction queued locally (runtime not connected).");
     return true;
+  }
+  async function cancelQueuedInstruction(instructionId: string) {
+    if (saving) return;
+    const res = await execute({
+      type: "instruction.cancel",
+      instructionId,
+    });
+    if (!res.ok) {
+      setToast(res.message);
+      return;
+    }
+    setToast("Queued instruction cancelled.");
+  }
+  async function openContextPacket(contextId: string) {
+    setPacketLoading(true);
+    setContextPacket(null);
+    setDialog("context-packet");
+    const packet = await fetchContextPacket(contextId);
+    setPacketLoading(false);
+    if (packet) {
+      setContextPacket(packet);
+    } else {
+      setDialog(null);
+    }
   }
   const navIcon: Record<Page, ReactNode> = {
     Board: <LayoutGrid size={16} />,
@@ -594,7 +546,7 @@ export function App() {
             <span className="user-avatar">AD</span>
             <span>
               <strong>Personal workspace</strong>
-              <small>Local prototype</small>
+              <small>SQLite · no runtime</small>
             </span>
             <MoreHorizontal size={17} />
           </button>
@@ -621,10 +573,23 @@ export function App() {
             <strong>{page}</strong>
           </div>
           <div className="topbar-actions">
-            <span className="demo-badge">
+            <span
+              className={`demo-badge ${connection === "connected" ? "connected" : connection === "offline" ? "offline" : "connecting"}`}
+            >
               <span />
-              Demo data
+              {saving
+                ? "Saving…"
+                : connection === "connected"
+                  ? "Local service · SQLite"
+                  : connection === "connecting"
+                    ? "Connecting…"
+                    : "Offline"}
             </span>
+            {connection === "offline" && (
+              <button className="button subtle" onClick={reconnect}>
+                Reconnect
+              </button>
+            )}
             <button
               className="icon-button"
               aria-label="Open activity"
@@ -636,6 +601,49 @@ export function App() {
           </div>
         </header>
         <main id="main-content" className="main-content">
+          {(connection === "offline" || error) && (
+            <div
+              className={`service-banner ${
+                statusKind === "unknown"
+                  ? "unknown"
+                  : statusKind === "conflict"
+                    ? "conflict"
+                    : connection === "offline"
+                      ? "offline"
+                      : "error"
+              }`}
+              role="alert"
+            >
+              <AlertCircle size={16} />
+              <div>
+                <strong>
+                  {statusKind === "unknown"
+                    ? "Save outcome unknown"
+                    : statusKind === "conflict"
+                      ? "Workspace conflict"
+                      : connection === "offline"
+                        ? "Local service offline"
+                        : "Request could not be saved"}
+                </strong>
+                <p>
+                  {error ||
+                    "Connection to the local workspace service was lost. Reconnecting automatically."}
+                </p>
+              </div>
+              <div className="service-banner-actions">
+                {connection === "offline" && (
+                  <button className="button" onClick={reconnect}>
+                    Reconnect
+                  </button>
+                )}
+                {error && (
+                  <button className="button subtle" onClick={clearError}>
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {page === "Board" && (
             <>
               <section className="page-heading">
@@ -800,17 +808,17 @@ export function App() {
                         if (!e.currentTarget.contains(e.relatedTarget as Node))
                           setDropColumn(null);
                       }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const task = state.tasks.find(
-                          (t) =>
-                            t.id ===
-                            (e.dataTransfer.getData("text/plain") || dragged),
-                        );
-                        if (task) moveTask(task, column);
-                        setDragged(null);
-                        setDropColumn(null);
-                      }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const task = state.tasks.find(
+                            (t) =>
+                              t.id ===
+                              (e.dataTransfer.getData("text/plain") || dragged),
+                          );
+                          if (task) void moveTask(task, column);
+                          setDragged(null);
+                          setDropColumn(null);
+                        }}
                     >
                       <div className="column-heading">
                         <StatusIcon status={column} />
@@ -842,7 +850,7 @@ export function App() {
                               selected={selected === task.id}
                               onOpen={() => openTask(task.id)}
                               onDrag={(value) => setDragged(value)}
-                              onMove={(to) => moveTask(task, to)}
+                              onMove={(to) => void moveTask(task, to)}
                             />
                           ))}
                         {!filtered.some((t) => t.status === column) && (
@@ -894,38 +902,46 @@ export function App() {
                   <h2>
                     Project context{" "}
                     <span className="badge mint">
-                      Revision {state.revision}
+                      Revision {projectRevision}
                     </span>
                   </h2>
                   <p>
-                    Context is attached to every new instruction. Private
-                    conversations stay separate.
+                    Context revisions are tracked per project and attached as
+                    immutable packets to queued instructions.
                   </p>
                 </div>
                 <button
                   className="button"
-                  onClick={() => {
-                    setState((s) =>
-                      log(
-                        { ...s, revision: s.revision + 1 },
-                        "Context revision published",
-                        "Demo revision · active turns are not silently rewritten",
-                      ),
-                    );
-                    setToast(
-                      "New demo revision published. Future instructions will use it.",
-                    );
+                  disabled={saving}
+                  onClick={async () => {
+                    const res = await execute({
+                      type: "context.publish",
+                      project,
+                    });
+                    if (res.ok) {
+                      setToast(
+                        `Published ${p.name} context revision ${res.envelope.state.contextRevisions[project]}. Existing packets stay unchanged.`,
+                      );
+                    }
                   }}
                 >
-                  Publish demo revision
+                  Publish revision
                 </button>
+              </div>
+              <div className="notice">
+                <BookOpen size={17} />
+                <p>
+                  Sample fixture — repository indexing not connected. Context
+                  sources below are static project fixtures, not files read from
+                  your local checkouts.
+                </p>
               </div>
               <div className="knowledge-grid">
                 {[
                   {
                     icon: <FileText />,
                     title: "Project brief",
-                    tag: "Source of truth",
+                    tag: "Sample fixture",
                     body:
                       project === "commerce"
                         ? "Build a reliable commerce experience. Keep checkout fast, accessible, and consistent across the storefront and API."
@@ -934,25 +950,25 @@ export function App() {
                   {
                     icon: <FolderGit2 />,
                     title: "Repository map",
-                    tag: `${p.repos.length} repositories`,
+                    tag: `${p.repos.length} fixture ${p.repos.length === 1 ? "repo" : "repos"}`,
                     body: p.repos.join(" · "),
                   },
                   {
                     icon: <ShieldCheck />,
                     title: "Working rules",
-                    tag: "Project-wide",
+                    tag: "Sample fixture",
                     body: "Keep changes in the assigned worktree. Never access credential files. Record test evidence and request approval for external actions.",
                   },
                   {
                     icon: <GitBranch />,
                     title: "Architecture decisions",
-                    tag: "Approved",
+                    tag: "Sample fixture",
                     body: "The API owns checkout validation. Shared types live in shared-ui. Provider identities remain independent from project context.",
                   },
                   {
                     icon: <Workflow />,
                     title: "Work memory",
-                    tag: "Agent-reported",
+                    tag: "Derived from board",
                     body: `${tasks.filter((t) => t.status === "Done").length} completed tasks, ${tasks.filter((t) => t.status === "In progress").length} in progress. Unmerged work remains a reference, not an integrated change.`,
                   },
                   {
@@ -1055,7 +1071,7 @@ export function App() {
                       <strong>{event.title}</strong>
                       <p>{event.detail}</p>
                     </div>
-                    <time>{event.time}</time>
+                    <time title={event.time}>{formatTime(event.time)}</time>
                   </div>
                 ))}
               </div>
@@ -1147,7 +1163,7 @@ export function App() {
               <PageHeading
                 eyebrow="WORKSPACE"
                 title="A little more your own."
-                description="Local preferences for the AgentDeck prototype."
+                description="Local workspace preferences stored in workspace.db."
               />
               <section className="settings-section">
                 <h2>Appearance</h2>
@@ -1161,8 +1177,12 @@ export function App() {
                     role="switch"
                     aria-checked={state.compact}
                     aria-label="Compact board"
+                    disabled={saving}
                     onClick={() =>
-                      setState((s) => ({ ...s, compact: !s.compact }))
+                      void execute({
+                        type: "preferences.update",
+                        compact: !state.compact,
+                      })
                     }
                   >
                     <span />
@@ -1178,11 +1198,12 @@ export function App() {
                     role="switch"
                     aria-checked={state.notifications}
                     aria-label="In-app feedback"
+                    disabled={saving}
                     onClick={() =>
-                      setState((s) => ({
-                        ...s,
-                        notifications: !s.notifications,
-                      }))
+                      void execute({
+                        type: "preferences.update",
+                        notifications: !state.notifications,
+                      })
                     }
                   >
                     <span />
@@ -1193,6 +1214,21 @@ export function App() {
                 <h2>Runtime</h2>
                 <div className="settings-row">
                   <div>
+                    <strong>Workspace service</strong>
+                    <p>Local HTTP + SQLite service (workspace.db).</p>
+                  </div>
+                  <span
+                    className={`badge ${connection === "connected" ? "mint" : connection === "offline" ? "amber" : "neutral"}`}
+                  >
+                    {connection === "connected"
+                      ? "Connected · SQLite"
+                      : connection === "connecting"
+                        ? "Connecting…"
+                        : "Offline"}
+                  </span>
+                </div>
+                <div className="settings-row">
+                  <div>
                     <strong>Concurrent agent limit</strong>
                     <p>Planner and worker sessions share the same two slots.</p>
                   </div>
@@ -1200,27 +1236,28 @@ export function App() {
                 </div>
                 <div className="settings-row">
                   <div>
-                    <strong>Agent runtime</strong>
-                    <p>This UI is not connected to the local CLI service.</p>
+                    <strong>Provider runtime</strong>
+                    <p>{runtime.reason}</p>
                   </div>
                   <span className="badge amber">Not connected</span>
                 </div>
               </section>
               <section className="settings-section">
-                <h2>Demo data</h2>
+                <h2>Sample data</h2>
                 <div className="settings-row">
                   <div>
                     <strong>Reset workspace</strong>
                     <p>
-                      Restore the sample board and clear this prototype’s local
-                      activity.
+                      Restore the sample board in workspace.db only. CLI
+                      profiles and metadata.db are untouched.
                     </p>
                   </div>
                   <button
                     className="button danger"
+                    disabled={saving}
                     onClick={() => setDialog("reset")}
                   >
-                    Reset demo
+                    Reset sample data
                   </button>
                 </div>
               </section>
@@ -1229,14 +1266,30 @@ export function App() {
         </main>
         <footer className="statusbar">
           <span>
-            <span className="status-dot neutral-dot" />
-            Prototype · no runtime connected
+            <span
+              className={`status-dot ${
+                saving
+                  ? "saving-dot"
+                  : connection === "connected"
+                    ? "connected-dot"
+                    : connection === "offline"
+                      ? "offline-dot"
+                      : "neutral-dot"
+              }`}
+            />
+            {saving
+              ? "Saving to SQLite…"
+              : connection === "connected"
+                ? "Local service connected · runtime not connected"
+                : connection === "connecting"
+                  ? "Connecting to local service…"
+                  : "Offline · changes disabled"}
           </span>
           <span className="footer-context">
             <BookOpen size={12} />
-            Context revision {state.revision}
+            {p.name} rev. {projectRevision}
             <span className="footer-divider" />
-            Stored in this browser
+            Stored in SQLite (workspace.db)
           </span>
           <button onClick={() => setDialog("shortcuts")}>
             <Command size={12} />
@@ -1252,7 +1305,7 @@ export function App() {
         >
           <div className="task-panel-top">
             <span className="task-breadcrumb">
-              {p.short}
+              {currentProject.short}
               <ChevronRight size={13} />
               {current.id}
             </span>
@@ -1346,16 +1399,27 @@ export function App() {
                     Account
                     <select
                       value={current.account ?? ""}
-                      disabled={current.status === "In progress"}
+                      disabled={
+                        saving ||
+                        current.status === "In progress" ||
+                        current.status === "Done" ||
+                        current.messages.length > 0
+                      }
+                      title={
+                        current.status === "In progress" ||
+                        current.messages.length > 0
+                          ? "Use Hand off task to change the account of an active task or conversation."
+                          : undefined
+                      }
                       onChange={(e) =>
-                        patchTask(
-                          current.id,
-                          {
+                        void execute({
+                          type: "task.update",
+                          taskId: current.id,
+                          patch: {
                             account: (e.target.value ||
                               null) as AccountId | null,
                           },
-                          "Task assignment updated",
-                        )
+                        })
                       }
                     >
                       <option value="">Unassigned</option>
@@ -1370,12 +1434,15 @@ export function App() {
                     Priority
                     <select
                       value={current.priority}
+                      disabled={saving}
                       onChange={(e) =>
-                        patchTask(
-                          current.id,
-                          { priority: e.target.value as Task["priority"] },
-                          "Task priority updated",
-                        )
+                        void execute({
+                          type: "task.update",
+                          taskId: current.id,
+                          patch: {
+                            priority: e.target.value as Task["priority"],
+                          },
+                        })
                       }
                     >
                       {["High", "Medium", "Low"].map((v) => (
@@ -1384,6 +1451,13 @@ export function App() {
                     </select>
                   </label>
                 </div>
+                {(current.status === "In progress" ||
+                  current.messages.length > 0) &&
+                  current.status !== "Done" && (
+                    <p className="muted" style={{ marginTop: "-8px", marginBottom: "14px", fontSize: "11px" }}>
+                      Account changes on active conversations require an explicit handoff.
+                    </p>
+                  )}
                 <div className="brief-heading">
                   <h3>Description</h3>
                   <button
@@ -1448,7 +1522,8 @@ export function App() {
                   {current.status === "Backlog" && (
                     <button
                       className="button primary"
-                      onClick={() => moveTask(current, "Ready")}
+                      disabled={saving}
+                      onClick={() => void moveTask(current, "Ready")}
                     >
                       <Check size={14} />
                       Mark ready
@@ -1457,24 +1532,27 @@ export function App() {
                   {current.status === "Ready" && (
                     <button
                       className="button primary"
-                      onClick={() => moveTask(current, "In progress")}
+                      disabled={saving}
+                      onClick={() => void moveTask(current, "In progress")}
                     >
                       <Play size={14} />
-                      Start demo task
+                      Start task
                     </button>
                   )}
                   {current.status === "In progress" && (
                     <>
                       <button
                         className="button"
-                        onClick={() => moveTask(current, "Ready")}
+                        disabled={saving}
+                        onClick={() => void moveTask(current, "Ready")}
                       >
                         <Pause size={14} />
                         Pause task
                       </button>
                       <button
                         className="button"
-                        onClick={() => moveTask(current, "Review")}
+                        disabled={saving}
+                        onClick={() => void moveTask(current, "Review")}
                       >
                         Prepare review
                       </button>
@@ -1483,10 +1561,20 @@ export function App() {
                   {current.status === "Review" && (
                     <button
                       className="button primary"
-                      onClick={() => moveTask(current, "Done")}
+                      disabled={saving}
+                      onClick={() => void moveTask(current, "Done")}
                     >
                       <CheckCheck size={15} />
                       Accept result
+                    </button>
+                  )}
+                  {current.status === "Done" && (
+                    <button
+                      className="button"
+                      disabled={saving}
+                      onClick={() => void moveTask(current, "Backlog")}
+                    >
+                      Reopen to backlog
                     </button>
                   )}
                   <button
@@ -1504,19 +1592,14 @@ export function App() {
                   </p>
                   <button
                     className="button"
-                    onClick={() => {
-                      patchTask(
-                        current.id,
-                        {
-                          blocked: current.blocked
-                            ? undefined
-                            : "Account limit",
-                        },
-                        current.blocked
-                          ? "Demo blocker cleared"
-                          : "Demo account limit reported",
-                      );
-                    }}
+                    disabled={saving}
+                    onClick={() =>
+                      void execute({
+                        type: "task.blocker",
+                        taskId: current.id,
+                        blocked: !current.blocked,
+                      })
+                    }
                   >
                     {" "}
                     {current.blocked
@@ -1530,9 +1613,16 @@ export function App() {
               <Conversation
                 key={current.id}
                 task={current}
-                revision={state.revision}
+                revision={taskProjectRevision}
+                saving={saving}
+                draft={composerDrafts[current.id] ?? ""}
+                onDraftChange={(value) =>
+                  setComposerDrafts((prev) => ({ ...prev, [current.id]: value }))
+                }
                 onSend={sendMessage}
+                onCancel={(instructionId) => void cancelQueuedInstruction(instructionId)}
                 onInspect={() => setTab("Context")}
+                onInspectPacket={(contextId) => void openContextPacket(contextId)}
                 onHandoff={() => openHandoff(current)}
               />
             )}
@@ -1593,20 +1683,23 @@ export function App() {
                     <strong>
                       Context attached · revision {current.contextRevision}
                     </strong>
-                    <p>Source manifest for this task’s latest instruction.</p>
+                    <p>
+                      Sample fixture manifest for {currentProject.name} (repository
+                      indexing not connected).
+                    </p>
                   </div>
                 </div>
-                {current.contextRevision !== state.revision && (
+                {current.contextRevision !== taskProjectRevision && (
                   <div className="notice amber-notice">
                     <AlertCircle size={17} />
                     <p>
-                      Revision {state.revision} is available. It will be
-                      attached to the next instruction; the active turn is
-                      unchanged.
+                      Revision {taskProjectRevision} is available for{" "}
+                      {currentProject.name}. It will be attached to the next
+                      queued instruction; existing packets remain immutable.
                     </p>
                   </div>
                 )}
-                <h3>Included sources</h3>
+                <h3>Included sources (sample fixture)</h3>
                 {[
                   "Project brief & acceptance criteria",
                   "Repository map & checkout contract",
@@ -1620,8 +1713,8 @@ export function App() {
                       <strong>{s}</strong>
                       <span>
                         {i === 4
-                          ? "Agent-reported · provenance retained"
-                          : "Project source · approved"}
+                          ? "Sample fixture · provenance retained"
+                          : "Sample fixture · not repository-indexed"}
                       </span>
                     </div>
                     <Check size={14} />
@@ -1649,27 +1742,35 @@ export function App() {
         open={dialog === "edit-task"}
         onClose={() => setDialog(null)}
         title="A clear brief makes better work."
-        description="Update the goal and acceptance criteria for this demo task. Active work is not silently restarted."
+        description="Update the goal and acceptance criteria for this task. Active work is not silently restarted."
       >
         <form
           className="dialog-form"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            if (!current) return;
-            patchTask(
-              current.id,
-              {
+            if (!current || saving) return;
+            const res = await execute({
+              type: "task.update",
+              taskId: current.id,
+              patch: {
                 description: editDescription.trim(),
                 acceptance: editCriteria
                   .split("\n")
                   .map((v) => v.trim())
                   .filter(Boolean),
               },
-              "Task brief updated",
-            );
+            });
+            if (!res.ok) return;
             setDialog(null);
+            setToast("Task brief saved to SQLite.");
           }}
         >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
           <label>
             Description
             <textarea
@@ -1687,13 +1788,13 @@ export function App() {
             />
           </label>
           <div className="dialog-footer">
-            <span>Saved to this browser only</span>
+            <span>Saved to workspace.db</span>
             <button
               className="button primary"
-              disabled={!editDescription.trim() || !editCriteria.trim()}
+              disabled={saving || !editDescription.trim() || !editCriteria.trim()}
               type="submit"
             >
-              Save brief
+              {saving ? "Saving…" : "Save brief"}
             </button>
           </div>
         </form>
@@ -1705,6 +1806,12 @@ export function App() {
         description="Add a task to the project backlog. Nothing runs until you explicitly start it."
       >
         <form onSubmit={createTask} className="dialog-form">
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
           <label>
             Task title
             <input
@@ -1752,11 +1859,11 @@ export function App() {
             </span>
             <button
               className="button primary"
-              disabled={!newTitle.trim()}
+              disabled={saving || !newTitle.trim()}
               type="submit"
             >
               <Plus size={14} />
-              Create task
+              {saving ? "Creating…" : "Create task"}
             </button>
           </div>
         </form>
@@ -1765,7 +1872,7 @@ export function App() {
         open={dialog === "plan"}
         onClose={() => setDialog(null)}
         title="What should your agents work on?"
-        description="The demo planner creates an editable example backlog. No model request is sent."
+        description="The draft planner creates an editable backlog proposal. No model request is sent."
       >
         <form onSubmit={generatePlan} className="dialog-form">
           <label>
@@ -1782,7 +1889,17 @@ export function App() {
           <div className="form-grid">
             <label>
               Workflow mode
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <select
+                value={mode}
+                onChange={(e) =>
+                  setMode(
+                    e.target.value as
+                      | "Plan & approve"
+                      | "Manual workflow"
+                      | "Automatic",
+                  )
+                }
+              >
                 {["Plan & approve", "Manual workflow", "Automatic"].map((m) => (
                   <option key={m}>{m}</option>
                 ))}
@@ -1809,7 +1926,7 @@ export function App() {
           <div className="dialog-footer">
             <span>
               <Sparkles size={13} />
-              Demo planner
+              Draft planner · no model call
             </span>
             <button
               className="button primary"
@@ -1826,8 +1943,14 @@ export function App() {
         open={dialog === "review-plan"}
         onClose={() => setDialog(null)}
         title="A plan worth a second look."
-        description="Review the draft before adding it to your backlog. Approval here never starts an agent."
+        description="Review the draft before saving it to your SQLite backlog. Approval here never starts an agent."
       >
+        {error && (
+          <div className="dialog-alert" role="alert">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
         <div className="plan-goal">
           <Sparkles size={16} />
           <span>{goal}</span>
@@ -1942,11 +2065,11 @@ export function App() {
           </span>
           <button
             className="button primary"
-            disabled={!drafts.length || drafts.some((d) => !d.title.trim())}
-            onClick={approvePlan}
+            disabled={saving || !drafts.length || drafts.some((d) => !d.title.trim())}
+            onClick={() => void approvePlan()}
           >
             <Check size={15} />
-            Approve {drafts.length} tasks
+            {saving ? "Saving…" : `Approve ${drafts.length} tasks`}
           </button>
         </div>
       </Modal>
@@ -1955,9 +2078,24 @@ export function App() {
         open={dialog === "handoff"}
         onClose={() => setDialog(null)}
         title="New account. Same project understanding."
-        description="Review the context that will start a new demo conversation. Native history and credentials are never transferred."
+        description="Review the context packet for an explicit handoff. Native history and credentials are never transferred."
       >
         <div className="dialog-form">
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          {current?.messages.some((m) => m.delivery === "queued") && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>
+                This task has queued instructions bound to the current account.
+                Cancel queued instructions before approving a handoff.
+              </span>
+            </div>
+          )}
           <label>
             Destination account
             <select
@@ -1984,14 +2122,14 @@ export function App() {
           <div className="dialog-footer">
             <span>
               <BookOpen size={14} />
-              Project revision {state.revision}
+              {currentProject.name} revision {taskProjectRevision}
             </span>
             <button
               className="button primary"
-              onClick={confirmHandoff}
-              disabled={!handoffText.trim()}
+              onClick={() => void confirmHandoff()}
+              disabled={saving || !handoffText.trim()}
             >
-              Approve demo handoff
+              {saving ? "Saving…" : "Approve handoff context"}
             </button>
           </div>
         </div>
@@ -2144,25 +2282,93 @@ export function App() {
         </div>
       </Modal>
       <Modal
+        wide
+        open={dialog === "context-packet"}
+        onClose={() => {
+          setDialog(null);
+          setContextPacket(null);
+        }}
+        title="Immutable context packet"
+        description="Exact context snapshot captured when this instruction or handoff was recorded."
+      >
+        {packetLoading || !contextPacket ? (
+          <div className="dialog-body">
+            <p className="muted">Loading context packet from SQLite…</p>
+          </div>
+        ) : (
+          <div className="context-packet-view">
+            <div className="context-packet-meta">
+              <span className="badge mint">
+                {contextPacket.project} · rev. {contextPacket.revision}
+              </span>
+              <span className="badge neutral">
+                Sample fixture sources · not indexed
+              </span>
+              <span className="muted">{contextPacket.id}</span>
+            </div>
+            <div className="context-packet-section">
+              <h4>Task snapshot</h4>
+              <p>
+                <strong>{contextPacket.task.title}</strong> ({contextPacket.task.repo})
+              </p>
+              <p className="muted">{contextPacket.task.description}</p>
+            </div>
+            <div className="context-packet-section">
+              <h4>Rules</h4>
+              <ul>
+                {contextPacket.rules.map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
+              </ul>
+            </div>
+            {contextPacket.dependencies.length > 0 && (
+              <div className="context-packet-section">
+                <h4>Dependencies at capture</h4>
+                <ul>
+                  {contextPacket.dependencies.map((dep) => (
+                    <li key={dep.id}>
+                      {dep.id} · {dep.title} ({dep.status})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="context-packet-section">
+              <h4>Excluded by default</h4>
+              <p className="muted">{contextPacket.exclusions.join(" · ")}</p>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal
         open={dialog === "reset"}
         onClose={() => setDialog(null)}
-        title="Reset the demo workspace?"
-        description="This only resets sample tasks, conversations, activity, and preferences stored by this UI. Real accounts, files, and the CLI database are untouched."
+        title="Reset the sample workspace?"
+        description="This only resets sample tasks, conversations, queues, context packets, and preferences stored in workspace.db. Real accounts, files, and the CLI metadata.db are untouched."
       >
+        {error && (
+          <div className="dialog-alert" role="alert">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
         <div className="dialog-footer">
           <button className="button" onClick={() => setDialog(null)}>
             Keep my changes
           </button>
           <button
             className="button danger"
-            onClick={() => {
-              setState(structuredClone(initialState));
+            disabled={saving}
+            onClick={async () => {
+              const res = await execute({ type: "workspace.reset" });
+              if (!res.ok) return;
+              setComposerDrafts({});
               setSelected(null);
               setDialog(null);
-              setToast("Demo workspace restored.");
+              setToast("Sample workspace restored in workspace.db.");
             }}
           >
-            Reset demo data
+            {saving ? "Resetting…" : "Reset sample data"}
           </button>
         </div>
       </Modal>
@@ -2333,25 +2539,34 @@ function GeminiMark() {
 function Conversation({
   task,
   revision,
+  saving,
+  draft,
+  onDraftChange,
   onSend,
+  onCancel,
   onInspect,
+  onInspectPacket,
   onHandoff,
 }: {
   task: Task;
   revision: number;
-  onSend: (text: string) => boolean;
+  saving: boolean;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onSend: (text: string) => Promise<boolean>;
+  onCancel: (instructionId: string) => void;
   onInspect: () => void;
+  onInspectPacket: (contextId: string) => void;
   onHandoff: () => void;
 }) {
-  const [text, setText] = useState("");
-  const send = () => {
-    if (onSend(text)) setText("");
+  const send = async () => {
+    if (await onSend(draft)) onDraftChange("");
   };
   return (
     <div className="conversation">
       <div className="conversation-notice">
         <ShieldCheck size={13} />
-        Demo conversation · no provider connection
+        Local queue · Antigravity runtime not connected — instructions are queued, never simulated
       </div>
       <div className="message-list">
         {task.messages.map((m) => (
@@ -2362,28 +2577,71 @@ function Conversation({
                   <GeminiMark />
                   <strong>
                     Gemini ·{" "}
-                    {accounts.find((a) => a.id === (m.account ?? task.account))
-                      ?.name ?? "Unassigned"}
+                    {accounts.find((a) => a.id === m.account)?.name ?? "Unassigned"}
                   </strong>
                 </>
               ) : m.role === "user" ? (
                 <>
                   <span className="user-avatar small">AD</span>
-                  <strong>You</strong>
+                  <strong>
+                    You
+                    {m.account
+                      ? ` → Gemini · ${accounts.find((a) => a.id === m.account)?.name ?? m.account}`
+                      : ""}
+                  </strong>
                 </>
               ) : (
                 <>
                   <GitBranch size={14} />
-                  <strong>Handoff checkpoint</strong>
+                  <strong>
+                    Handoff checkpoint
+                    {m.account
+                      ? ` · Gemini · ${accounts.find((a) => a.id === m.account)?.name ?? m.account}`
+                      : ""}
+                  </strong>
                 </>
               )}
-              <time>{m.time}</time>
+              <time title={m.time}>{formatTime(m.time)}</time>
             </div>
             <p>{m.text}</p>
-            <span className="message-context">
-              <BookOpen size={11} />
-              Context rev. {m.revision}
-            </span>
+            <div className="message-meta-row">
+              {m.contextId ? (
+                <button
+                  type="button"
+                  className="message-context context-packet-button"
+                  onClick={() => onInspectPacket(m.contextId!)}
+                >
+                  <BookOpen size={11} />
+                  Context rev. {m.revision} · Inspect packet
+                </button>
+              ) : (
+                <span className="message-context">
+                  <BookOpen size={11} />
+                  Context rev. {m.revision}
+                </span>
+              )}
+              {m.delivery === "queued" && (
+                <span className="message-status queued">
+                  Queued — runtime not connected
+                  <button
+                    type="button"
+                    className="cancel-queue-button"
+                    disabled={saving}
+                    onClick={() => onCancel(m.id)}
+                  >
+                    Cancel
+                  </button>
+                </span>
+              )}
+              {m.delivery === "cancelled" && (
+                <span className="message-status cancelled">Cancelled</span>
+              )}
+              {m.delivery === "context-approved" && (
+                <span className="message-status approved">
+                  Context approved · runtime not connected
+                </span>
+              )}
+            </div>
           </div>
         ))}
         {!task.messages.length && (
@@ -2391,8 +2649,8 @@ function Conversation({
             <MessageSquare size={27} />
             <h3>A clear instruction goes a long way.</h3>
             <p>
-              This conversation will use the project brief, working rules, and
-              relevant shared memory.
+              Queued instructions capture an immutable project context packet
+              for this task and wait until a provider runtime is connected.
             </p>
           </div>
         )}
@@ -2417,7 +2675,7 @@ function Conversation({
               {accounts.find((a) => a.id === task.account)?.name ??
                 "Unassigned"}
             </strong>
-            <span className="badge neutral">Demo</span>
+            <span className="badge neutral">Queue only</span>
           </div>
           <button className="composer-context" onClick={onInspect}>
             <BookOpen size={12} />
@@ -2426,23 +2684,25 @@ function Conversation({
           </button>
           <textarea
             aria-label="Instruction to task agent"
-            placeholder="Give this agent an instruction…"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
+            placeholder="Queue an instruction for this task…"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                 e.preventDefault();
-                send();
+                void send();
               }
             }}
           />
           <div className="composer-footer">
-            <span>Only this task’s agent receives your instruction.</span>
+            <span>
+              Saved to local queue. No runtime connected; no fake replies.
+            </span>
             <button
               className="send-button"
-              aria-label="Send demo instruction"
-              disabled={!text.trim()}
-              onClick={send}
+              aria-label="Queue instruction"
+              disabled={saving || !draft.trim()}
+              onClick={() => void send()}
             >
               <Send size={15} />
             </button>
