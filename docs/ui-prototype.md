@@ -1,6 +1,6 @@
-# AgentDeck UI & Persistent Workspace Service
+# AgentDeck UI, Persistent Workspace Service & Parallel Runtime
 
-The React/Vite application is backed by the local Node HTTP + SQLite workspace service (`workspace.db`), separate from the experimental CLI's `metadata.db`. It supports real project/repository onboarding, isolated Git worktrees, read-only diff inspection, and real repository context indexing for linked projects, while keeping sample fixtures clearly labeled for unlinked sample projects. It does **not** write business state to `localStorage`, read provider credentials, or invoke any AI provider process.
+The React/Vite application is backed by the local Node HTTP + SQLite workspace service (`workspace.db`), separate from the experimental CLI's `metadata.db`. It supports multi-account Antigravity login orchestration, parallel 2-agent execution (e.g. Backend + Frontend on separate Git worktrees), per-account token and rate-limit monitoring, real project/repository onboarding, and real repository context indexing. It does **not** write business state to `localStorage`, read raw OAuth credentials, or auto-rotate accounts.
 
 ## Start
 
@@ -18,20 +18,15 @@ npm run serve
 
 Then open `http://127.0.0.1:4317/`.
 
-## Implemented persistence, Git & UI flows
+## Implemented flows
 
-- **Service-backed workspace state**: connecting, connected, saving, offline, optimistic version conflict (`409 VERSION_CONFLICT`), and unknown-outcome feedback without auto-retrying uncertain writes or discarding unsent drafts. Multi-tab updates sync via SSE (`/api/events`).
-- **Project & repository onboarding**: add projects with one or more local Git repositories (`project.create`), update/remove projects, and validate Git repository paths on the local service (`AGENTDECK_ALLOWED_ROOTS` optional).
-- **Isolated Git worktrees & real Changes tab**: create/remove per-task worktrees (`agentdeck/<task-id>`) under `.agentdeck/worktrees/`, block dirty removal unless forced, and inspect `git status` + redacted unified diffs in the Changes tab (`GET /api/tasks/:id/changes`) with sensitive files (`.env*`, `*.pem`, `credentials.json`) excluded.
-- **Real repository context indexer**: index linked local repositories (`GET /api/projects/:id/index`) skipping symlinks and sensitive files, and freeze indexed summaries into immutable `ContextPacket` snapshots when queuing instructions or approving handoffs. Unlinked sample projects stay explicitly labeled `sample-fixture`.
-- **Project boards & server-authoritative transitions**: Backlog, Ready, In progress, Review, Done with local search/filters kept separate from persisted state.
-- **Local instruction queue & cancellation**: queuing an instruction stores a user message (`Queued — runtime not connected`), captures an immutable `ContextPacket` in SQLite, and adds a `queued` dispatch record with **no simulated agent reply**.
-- **Explicit account handoff**: blocked while queued instructions exist (`PENDING_INSTRUCTIONS`); once queued items are cancelled, explicit handoff records a reviewed context packet and preserves historical message account attribution.
-- **Per-project context revisions & scoped sample reset**: publishing increments only `contextRevisions[project]`; resetting restores `workspace.db` sample data only without touching CLI `metadata.db` or `profiles/`.
+- **Multi-account Antigravity management & auth gate**: register isolated `0700` profiles (`account-a`, `account-b`, or new profiles), launch official `agy` login in `cmux` (or copy the strict `env -i` command), and confirm login identity (`user-confirmed`) or report collision (`collision-detected`) before runtime dispatch is allowed.
+- **Parallel 2-agent execution**: run up to 2 confirmed Antigravity accounts simultaneously via `Run now` on queued instructions or `Run 2 queued tasks in parallel` in the runtime slots modal. Server enforces max 2 active runs (`CAPACITY`), 1 run per account (`ACCOUNT_BUSY`), and isolated working directories (`WORKDIR_COLLISION`).
+- **Token & rate-limit monitoring**: displays observed `stream-json` input/output/total tokens, turn counts, rate-limit (`429`) hits, last model, and configurable soft token budgets per account. A rate limit blocks only that account and task without auto-rotating to another account.
+- **Project onboarding, Git worktrees & Context Indexer**: link local Git repositories, isolate per-task worktrees (`agentdeck/<task-id>`), inspect redacted worktree diffs, and freeze indexed repository snapshots into immutable `ContextPacket` records.
+- **Explicit handoff**: clears `task.conversationId` so the destination account starts a fresh session with the reviewed `ContextPacket` rather than resuming the previous account's native conversation.
 
 ## Sample data & pending integrations
 
-- **Still sample/fixture data**: `Personal` and `Work` account cards, initial unlinked seed projects/tasks (`sourceStatus: 'sample-fixture'`), and recorded check counts.
-- **Still pending**: verified two-account auth isolation and Google consumer-wrapper policy gate, Antigravity runtime & ACP execution, real workflow/permission scheduling, Codex/Claude adapters, and Tauri packaging.
-
-The visual design was guided by the available UI/UX Pro Max and UI Styling skills. No third-party application source was copied into the UI.
+- **Still sample/fixture data**: unlinked seed projects (`sourceStatus: 'sample-fixture'`) and recorded check counts on task cards.
+- **Still pending**: automated test-runner evidence capture, DAG workflow auto-scheduler, Codex/Claude adapters, and Tauri desktop packaging.

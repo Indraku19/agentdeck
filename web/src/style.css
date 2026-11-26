@@ -2986,3 +2986,60 @@ h1 {
   gap: 8px;
   align-items: center;
 }
+.accounts-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.account-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.token-budget-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.token-budget-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+.token-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #232830;
+  overflow: hidden;
+}
+.token-progress-fill {
+  height: 100%;
+  background: var(--mint);
+}
+.token-progress-fill.warn {
+  background: #e3bd7e;
+}
+.account-budget-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.account-budget-row input {
+  flex: 1;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.run-queue-button {
+  color: var(--mint);
+  font-weight: 550;
+  text-decoration: underline;
+}

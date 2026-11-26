@@ -55,11 +55,11 @@ import {
   AlertCircle,
 } from "lucide-react";
 import {
-  accounts,
   columns,
+  defaultAccounts,
 } from "./model";
-import type { AccountId, Page, Status, Task } from "./model";
-import type { ContextPacket, ProjectIndexReport, TaskChanges } from "../../shared/commands.ts";
+import type { AccountId, AccountProfile, Page, Status, Task } from "./model";
+import type { ContextPacket, LoginLaunchResult, ProjectIndexReport, TaskChanges } from "../../shared/commands.ts";
 import { useWorkspace } from "./useWorkspace";
 
 const formatTime = (value: string) => {
@@ -88,12 +88,14 @@ function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
 }
 function Avatar({
   account,
+  accountsList = defaultAccounts,
   small = false,
 }: {
   account: AccountId | null;
+  accountsList?: AccountProfile[];
   small?: boolean;
 }) {
-  const a = accounts.find((a) => a.id === account);
+  const a = accountsList.find((a) => a.id === account);
   return a ? (
     <span
       className={`avatar ${a.color} ${small ? "small" : ""}`}
@@ -171,6 +173,10 @@ export function App() {
     fetchContextPacket,
     fetchTaskChanges,
     fetchProjectIndex,
+    launchAccountLogin,
+    dispatchInstruction,
+    dispatchParallel,
+    stopRun,
   } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
@@ -200,6 +206,11 @@ export function App() {
   const [newProjectRepos, setNewProjectRepos] = useState<{ name: string; path: string }[]>([
     { name: "app", path: "" },
   ]);
+  const [newAccountName, setNewAccountName] = useState("");
+  const [newAccountLabel, setNewAccountLabel] = useState("");
+  const [newAccountBudget, setNewAccountBudget] = useState("");
+  const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [loginLaunch, setLoginLaunch] = useState<LoginLaunchResult | null>(null);
   const [handoffAccount, setHandoffAccount] = useState<AccountId>("work");
   const [handoffText, setHandoffText] = useState("");
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
@@ -604,7 +615,9 @@ export function App() {
             >
               {navIcon[item]}
               <span>{item}</span>
-              {item === "Accounts" && <span className="nav-count">2</span>}
+              {item === "Accounts" && (
+                <span className="nav-count">{state.accounts.length}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -623,7 +636,11 @@ export function App() {
             <span className="user-avatar">AD</span>
             <span>
               <strong>Personal workspace</strong>
-              <small>SQLite · no runtime</small>
+              <small>
+                {runtime.connected
+                  ? `${runtime.mode} · ${runtime.activeRuns.length}/2 running`
+                  : "SQLite · standby"}
+              </small>
             </span>
             <MoreHorizontal size={17} />
           </button>
@@ -657,7 +674,9 @@ export function App() {
               {saving
                 ? "Saving…"
                 : connection === "connected"
-                  ? "Local service · SQLite"
+                  ? runtime.connected
+                    ? `Local service · ${runtime.activeRuns.length}/2 running`
+                    : "Local service · SQLite"
                   : connection === "connecting"
                     ? "Connecting…"
                     : "Offline"}
@@ -738,15 +757,16 @@ export function App() {
                     onClick={() => setDialog("agents")}
                   >
                     <span className="avatar-stack">
-                      <Avatar account="personal" />
-                      <Avatar account="work" />
+                      {state.accounts.slice(0, 2).map((acc) => (
+                        <Avatar key={acc.id} account={acc.id} accountsList={state.accounts} />
+                      ))}
                     </span>
                     <span>
                       <strong>
-                        {active.length}
+                        {runtime.activeRuns.length}
                         <span>/2</span>
                       </strong>{" "}
-                      agents active
+                      running
                     </span>
                     <ChevronRight size={14} />
                   </button>
@@ -839,7 +859,7 @@ export function App() {
                       onChange={(e) => setAccountFilter(e.target.value)}
                     >
                       <option value="all">All accounts</option>
-                      {accounts.map((a) => (
+                      {state.accounts.map((a) => (
                         <option value={a.id} key={a.id}>
                           Gemini · {a.name}
                         </option>
@@ -919,6 +939,8 @@ export function App() {
                             <TaskCard
                               key={task.id}
                               task={task}
+                              accountsList={state.accounts}
+                              isRunning={runtime.activeRuns.some((r) => r.taskId === task.id)}
                               unresolvedDependencies={task.dependencies.filter(
                                 (dep) =>
                                   state.tasks.find((t) => t.id === dep)
@@ -1108,56 +1130,248 @@ export function App() {
           )}
           {page === "Accounts" && (
             <div className="content-page">
-              <PageHeading
-                eyebrow="WORKSPACE"
-                title="Your accounts, side by side."
-                description="Choose the account for the job. Project context stays with the work."
-              />
+              <div className="accounts-header-row">
+                <PageHeading
+                  eyebrow="ANTIGRAVITY ACCOUNTS & TOKEN MONITOR"
+                  title="Two accounts. Isolated profiles."
+                  description="Launch official login per profile, confirm identity before dispatch, and monitor token usage and rate limits without auto-rotation."
+                />
+                <button
+                  className="button primary"
+                  disabled={saving}
+                  onClick={() => setDialog("new-account")}
+                >
+                  <Plus size={14} />
+                  Add account
+                </button>
+              </div>
               <div className="notice">
                 <ShieldCheck size={17} />
                 <p>
-                  These are fictional demo profiles. No credentials are read or
-                  stored, and no login is started from this prototype.
+                  {runtime.agyAvailable
+                    ? `Official agy ${runtime.agyVersion ?? "CLI"} detected. Profiles isolate HOME/GEMINI_HOME/XDG directories (0700); macOS Keychain isolation still requires user confirmation after login.`
+                    : runtime.reason}
                 </p>
               </div>
               <div className="account-grid">
-                {accounts.map((a) => (
-                  <section className="account-card" key={a.id}>
-                    <div className="account-card-top">
-                      <Avatar account={a.id} />
-                      <span className="badge neutral">Demo profile</span>
-                    </div>
-                    <h2>{a.name}</h2>
-                    <p>{a.email}</p>
-                    <div className="provider-line">
-                      <GeminiMark />
-                      Google Antigravity<span>Google AI Pro</span>
-                    </div>
-                    <dl>
-                      <div>
-                        <dt>Identity</dt>
-                        <dd>Unverified · demo only</dd>
+                {state.accounts.map((a) => {
+                  const usage = runtime.usageByAccount[a.id];
+                  const runningSlot = runtime.activeRuns.find((r) => r.accountId === a.id);
+                  const budgetDraft =
+                    budgetEdits[a.id] ?? (a.tokenBudget ? String(a.tokenBudget) : "");
+                  const usedTokens = usage?.totalTokens ?? 0;
+                  const pct =
+                    a.tokenBudget && a.tokenBudget > 0
+                      ? Math.min(100, Math.round((usedTokens / a.tokenBudget) * 100))
+                      : null;
+                  return (
+                    <section className="account-card" key={a.id}>
+                      <div className="account-card-top">
+                        <Avatar account={a.id} accountsList={state.accounts} />
+                        <div className="account-badges">
+                          <span
+                            className={`badge ${
+                              a.authState === "user-confirmed"
+                                ? "mint"
+                                : a.authState === "collision-detected"
+                                  ? "amber"
+                                  : "neutral"
+                            }`}
+                          >
+                            {a.authState === "user-confirmed"
+                              ? "Login confirmed"
+                              : a.authState === "collision-detected"
+                                ? "Collision reported"
+                                : "Auth unverified"}
+                          </span>
+                          <span
+                            className={`badge ${
+                              a.quotaStatus === "limited" || a.quotaStatus === "warning"
+                                ? "amber"
+                                : a.quotaStatus === "ok"
+                                  ? "mint"
+                                  : "neutral"
+                            }`}
+                          >
+                            {a.quotaStatus === "limited"
+                              ? "Rate limited"
+                              : a.quotaStatus === "warning"
+                                ? "Near budget"
+                                : a.quotaStatus === "ok"
+                                  ? "Quota OK"
+                                  : "Quota unknown"}
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        <dt>Current work</dt>
-                        <dd>
-                          {active.find((t) => t.account === a.id)?.id ?? "Idle"}
-                        </dd>
+                      <h2>{a.name}</h2>
+                      <p>
+                        {a.email} · <code>{a.profileId}</code>
+                      </p>
+                      <div className="provider-line">
+                        <GeminiMark />
+                        Google Antigravity
+                        <span>{runningSlot ? `Running ${runningSlot.taskId}` : "Idle"}</span>
                       </div>
-                      <div>
-                        <dt>Quota</dt>
-                        <dd>Telemetry unavailable</dd>
+                      <dl>
+                        <div>
+                          <dt>Auth gate</dt>
+                          <dd>
+                            {a.authState === "user-confirmed"
+                              ? `Confirmed${a.agyVersion ? ` (${a.agyVersion})` : ""}`
+                              : a.authState === "collision-detected"
+                                ? "Blocked · collision"
+                                : "Unverified"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Current slot</dt>
+                          <dd>
+                            {runningSlot
+                              ? `${runningSlot.taskId} (${runningSlot.repo})`
+                              : active.find((t) => t.account === a.id)?.id ?? "Idle"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Observed tokens</dt>
+                          <dd>
+                            {usage && usage.totalTokens > 0
+                              ? `${usage.totalTokens.toLocaleString()} (${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out)`
+                              : "0 recorded"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Turns / limits</dt>
+                          <dd>
+                            {usage
+                              ? `${usage.turnsCompleted} ok · ${usage.turnsFailed} err · ${usage.rateLimitHits} 429`
+                              : "0 ok · 0 err · 0 429"}
+                            {usage?.lastModel ? ` · ${usage.lastModel}` : ""}
+                          </dd>
+                        </div>
+                      </dl>
+                      {pct !== null && (
+                        <div className="token-budget-bar">
+                          <div className="token-budget-meta">
+                            <span>Soft token budget</span>
+                            <span>
+                              {usedTokens.toLocaleString()} / {a.tokenBudget!.toLocaleString()} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="token-progress-track">
+                            <div
+                              className={`token-progress-fill ${pct >= 80 ? "warn" : ""}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {a.quotaNote && (
+                        <p className="muted" style={{ fontSize: "11px" }}>
+                          {a.quotaNote}
+                          {a.quotaResetAt ? ` · Reset: ${a.quotaResetAt}` : ""}
+                        </p>
+                      )}
+                      <div className="account-budget-row">
+                        <input
+                          aria-label={`${a.name} soft token budget`}
+                          placeholder="Soft token budget (e.g. 200000)"
+                          value={budgetDraft}
+                          onChange={(e) =>
+                            setBudgetEdits((prev) => ({ ...prev, [a.id]: e.target.value }))
+                          }
+                        />
+                        <button
+                          className="button subtle"
+                          disabled={saving}
+                          onClick={async () => {
+                            const raw = budgetDraft.trim();
+                            const parsed = raw === "" ? null : Number.parseInt(raw, 10);
+                            if (raw !== "" && (!Number.isInteger(parsed) || parsed! < 1000)) {
+                              setToast("Enter a token budget >= 1000 or leave blank to clear.");
+                              return;
+                            }
+                            const res = await execute({
+                              type: "account.update",
+                              accountId: a.id,
+                              tokenBudget: parsed,
+                            });
+                            if (res.ok) setToast(`Updated soft token budget for ${a.name}.`);
+                          }}
+                        >
+                          Set budget
+                        </button>
                       </div>
-                    </dl>
-                    <button
-                      className="button full"
-                      onClick={() => setDialog("login-info")}
-                    >
-                      <ExternalLink size={14} />
-                      Official login instructions
-                    </button>
-                  </section>
-                ))}
+                      <div className="account-actions">
+                        <button
+                          className="button primary"
+                          onClick={async () => {
+                            const launch = await launchAccountLogin(a.id);
+                            if (!launch) return;
+                            setLoginLaunch(launch);
+                            if (launch.launched) {
+                              setToast(`Official login terminal opened in cmux for ${a.name}.`);
+                            } else {
+                              setDialog("login-command");
+                            }
+                          }}
+                        >
+                          <Terminal size={14} />
+                          Launch official login
+                        </button>
+                        {a.authState !== "user-confirmed" && (
+                          <button
+                            className="button"
+                            disabled={saving}
+                            onClick={async () => {
+                              const res = await execute({
+                                type: "account.auth.set",
+                                accountId: a.id,
+                                authState: "user-confirmed",
+                                agyVersion: runtime.agyVersion ?? undefined,
+                              });
+                              if (res.ok) {
+                                setToast(`${a.name} marked user-confirmed for runtime dispatch.`);
+                              }
+                            }}
+                          >
+                            <Check size={14} />
+                            Confirm login
+                          </button>
+                        )}
+                        {a.authState === "user-confirmed" && (
+                          <button
+                            className="button subtle"
+                            disabled={saving}
+                            onClick={() =>
+                              void execute({
+                                type: "account.auth.set",
+                                accountId: a.id,
+                                authState: "collision-detected",
+                                note: "Identity collision reported by user",
+                              })
+                            }
+                          >
+                            Report collision
+                          </button>
+                        )}
+                        {a.quotaStatus === "limited" && (
+                          <button
+                            className="button"
+                            disabled={saving}
+                            onClick={() =>
+                              void execute({
+                                type: "account.quota.clear",
+                                accountId: a.id,
+                              })
+                            }
+                          >
+                            Clear limit
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
               <div className="future-provider">
                 <Box size={19} />
@@ -1210,7 +1424,7 @@ export function App() {
                     key={t.id}
                     onClick={() => openTask(t.id, "Conversation")}
                   >
-                    <Avatar account={t.account} />
+                    <Avatar account={t.account} accountsList={state.accounts} />
                     <div>
                       <strong>{t.title}</strong>
                       <p>{t.messages.at(-1)?.text.slice(0, 110)}</p>
@@ -1357,7 +1571,13 @@ export function App() {
                     <strong>Provider runtime</strong>
                     <p>{runtime.reason}</p>
                   </div>
-                  <span className="badge amber">Not connected</span>
+                  <span className={`badge ${runtime.connected ? "mint" : "amber"}`}>
+                    {runtime.connected
+                      ? `Ready (${runtime.mode})`
+                      : runtime.agyAvailable
+                        ? "Login unconfirmed"
+                        : "Not connected"}
+                  </span>
                 </div>
               </section>
               <section className="settings-section">
@@ -1398,7 +1618,9 @@ export function App() {
             {saving
               ? "Saving to SQLite…"
               : connection === "connected"
-                ? "Local service connected · runtime not connected"
+                ? runtime.connected
+                  ? `Local service connected · ${runtime.activeRuns.length}/2 running (${runtime.agyVersion ?? "agy"})`
+                  : "Local service connected · runtime standby"
                 : connection === "connecting"
                   ? "Connecting to local service…"
                   : "Offline · changes disabled"}
@@ -1541,7 +1763,7 @@ export function App() {
                       }
                     >
                       <option value="">Unassigned</option>
-                      {accounts.map((a) => (
+                      {state.accounts.map((a) => (
                         <option key={a.id} value={a.id}>
                           Gemini · {a.name}
                         </option>
@@ -1784,6 +2006,9 @@ export function App() {
               <Conversation
                 key={current.id}
                 task={current}
+                accountsList={state.accounts}
+                activeRun={runtime.activeRuns.find((r) => r.taskId === current.id) ?? null}
+                runtimeConnected={runtime.connected}
                 revision={taskProjectRevision}
                 saving={saving}
                 draft={composerDrafts[current.id] ?? ""}
@@ -1791,6 +2016,16 @@ export function App() {
                   setComposerDrafts((prev) => ({ ...prev, [current.id]: value }))
                 }
                 onSend={sendMessage}
+                onRun={async (instructionId) => {
+                  const run = await dispatchInstruction({
+                    dispatchId: instructionId,
+                    taskId: current.id,
+                  });
+                  if (run) setToast(`Started ${current.id} on ${run.profileId}.`);
+                }}
+                onStop={async (runId) => {
+                  if (await stopRun(runId)) setToast(`Stop signal sent for ${current.id}.`);
+                }}
                 onCancel={(instructionId) => void cancelQueuedInstruction(instructionId)}
                 onInspect={() => setTab("Context")}
                 onInspectPacket={(contextId) => void openContextPacket(contextId)}
@@ -2085,7 +2320,7 @@ export function App() {
                 }
               >
                 <option value="">Assign later</option>
-                {accounts.map((a) => (
+                {state.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     Gemini · {a.name}
                   </option>
@@ -2152,8 +2387,11 @@ export function App() {
                 value={plannerAccount}
                 onChange={(e) => setPlannerAccount(e.target.value as AccountId)}
               >
-                <option value="personal">Gemini · Personal</option>
-                <option value="work">Gemini · Work</option>
+                {state.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -2244,7 +2482,7 @@ export function App() {
                       )
                     }
                   >
-                    {accounts.map((a) => (
+                    {state.accounts.map((a) => (
                       <option key={a.id} value={a.id}>
                         Gemini · {a.name}
                       </option>
@@ -2343,7 +2581,7 @@ export function App() {
               value={handoffAccount}
               onChange={(e) => setHandoffAccount(e.target.value as AccountId)}
             >
-              {accounts
+              {state.accounts
                 .filter((a) => a.id !== current?.account)
                 .map((a) => (
                   <option key={a.id} value={a.id}>
@@ -2376,42 +2614,113 @@ export function App() {
         </div>
       </Modal>
       <Modal
+        wide
         open={dialog === "agents"}
         onClose={() => setDialog(null)}
-        title="Your team, at a glance."
-        description="Demo runtime slots. This UI does not start, stop, or inspect real agent processes."
+        title="Parallel agent slots & token monitor"
+        description="Run up to 2 Antigravity accounts simultaneously (e.g. backend + frontend in isolated worktrees)."
       >
         <div className="agent-list">
-          {accounts.map((a) => {
-            const task = active.find((t) => t.account === a.id);
+          {state.accounts.map((a) => {
+            const run = runtime.activeRuns.find((r) => r.accountId === a.id);
+            const usage = runtime.usageByAccount[a.id];
             return (
               <div className="agent-row" key={a.id}>
-                <Avatar account={a.id} />
+                <Avatar account={a.id} accountsList={state.accounts} />
                 <div>
-                  <strong>Gemini · {a.name}</strong>
+                  <strong>
+                    Gemini · {a.name} ({a.profileId})
+                  </strong>
                   <span>
-                    {task ? `${task.id} · ${task.title}` : "No active task"}
+                    {run
+                      ? `${run.taskId} · ${run.repo} · ${run.lastEvent ?? "Running"}`
+                      : a.authState === "user-confirmed"
+                        ? `Idle · ${usage?.totalTokens.toLocaleString() ?? 0} tokens used`
+                        : "Auth unverified — confirm login in Accounts"}
                   </span>
                 </div>
-                <span className={`badge ${task ? "blue" : "neutral"}`}>
-                  {task ? "Working" : "Idle"}
-                </span>
+                {run ? (
+                  <button
+                    className="button subtle"
+                    onClick={async () => {
+                      if (await stopRun(run.runId)) {
+                        setToast(`Stopped ${run.taskId} on ${a.name}.`);
+                      }
+                    }}
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <span
+                    className={`badge ${
+                      a.quotaStatus === "limited"
+                        ? "amber"
+                        : a.authState === "user-confirmed"
+                          ? "mint"
+                          : "neutral"
+                    }`}
+                  >
+                    {a.quotaStatus === "limited"
+                      ? "Limited"
+                      : a.authState === "user-confirmed"
+                        ? "Ready"
+                        : "Unverified"}
+                  </span>
+                )}
               </div>
             );
           })}
         </div>
-        <div className="dialog-footer">
-          <span>2 shared runtime slots</span>
-          <button
-            className="button"
-            onClick={() => {
-              setDialog(null);
-              navigate("Accounts");
-            }}
-          >
-            Manage accounts
-          </button>
-        </div>
+        {(() => {
+          const candidates: { taskId: string; dispatchId: string; accountId: string }[] = [];
+          const seenAccounts = new Set(runtime.activeRuns.map((r) => r.accountId));
+          for (const t of state.tasks) {
+            if (candidates.length >= 2 - runtime.activeRuns.length) break;
+            if (!t.account || t.blocked || seenAccounts.has(t.account)) continue;
+            const acc = state.accounts.find((a) => a.id === t.account);
+            if (!acc || acc.authState !== "user-confirmed" || acc.quotaStatus === "limited") continue;
+            const queuedMsg = [...t.messages].reverse().find((m) => m.delivery === "queued");
+            if (!queuedMsg) continue;
+            seenAccounts.add(t.account);
+            candidates.push({ taskId: t.id, dispatchId: queuedMsg.id, accountId: t.account });
+          }
+          return (
+            <div className="dialog-footer">
+              <span>
+                {runtime.activeRuns.length}/2 slots running ·{" "}
+                {runtime.agyAvailable ? `agy ${runtime.agyVersion ?? "ready"}` : "agy not found"}
+              </span>
+              <div style={{ display: "flex", gap: "8px" }}>
+                {candidates.length >= 2 && runtime.agyAvailable && (
+                  <button
+                    className="button primary"
+                    onClick={async () => {
+                      const runs = await dispatchParallel(
+                        candidates.map((c) => ({ taskId: c.taskId, dispatchId: c.dispatchId })),
+                      );
+                      if (runs) {
+                        setDialog(null);
+                        setToast(`Started ${runs.length} agents in parallel.`);
+                      }
+                    }}
+                  >
+                    <Play size={14} />
+                    Run {candidates.length} queued tasks in parallel
+                  </button>
+                )}
+                <button
+                  className="button"
+                  onClick={() => {
+                    setDialog(null);
+                    navigate("Accounts");
+                  }}
+                >
+                  Manage accounts
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
       <Modal
         open={dialog === "search"}
@@ -2487,23 +2796,115 @@ export function App() {
         </div>
       </Modal>
       <Modal
-        open={dialog === "login-info"}
+        wide
+        open={dialog === "login-command" && loginLaunch !== null}
         onClose={() => setDialog(null)}
-        title="Credentials stay with the provider."
-        description="The visual prototype does not perform authentication."
+        title={`Official login · ${loginLaunch?.profileId ?? ""}`}
+        description={loginLaunch?.reason ?? ""}
       >
-        <div className="dialog-body">
-          <p>
-            Use the existing local CLI tools to complete official Antigravity
-            login in cmux. Never paste a password, OAuth token, or authorization
-            code into this UI.
-          </p>
-          <p>
-            See <code>docs/manual-testing.md</code> in the project for the
-            account isolation test. Identity and refresh behavior still need
-            independent verification.
-          </p>
-        </div>
+        {loginLaunch && (
+          <div className="dialog-form">
+            <div className="notice">
+              <ShieldCheck size={17} />
+              <p>{loginLaunch.warning}</p>
+            </div>
+            <label>
+              Run inside a cmux terminal (isolated profile environment)
+              <textarea readOnly className="handoff-text" value={loginLaunch.command} />
+            </label>
+            <label>
+              Or launch a new cmux workspace from a cmux shell
+              <textarea readOnly value={loginLaunch.cmuxCommand} />
+            </label>
+            <div className="dialog-footer">
+              <span>Profile workspace: {loginLaunch.cwd}</span>
+              <button className="button primary" onClick={() => setDialog(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal
+        open={dialog === "new-account"}
+        onClose={() => setDialog(null)}
+        title="Add Antigravity account profile"
+        description="Registers an isolated profile directory (0700). Login still happens via official agy CLI."
+      >
+        <form
+          className="dialog-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newAccountName.trim() || saving) return;
+            const parsedBudget = newAccountBudget.trim()
+              ? Number.parseInt(newAccountBudget.trim(), 10)
+              : null;
+            if (newAccountBudget.trim() && (!Number.isInteger(parsedBudget) || parsedBudget! < 1000)) {
+              setToast("Token budget must be an integer >= 1000.");
+              return;
+            }
+            const res = await execute({
+              type: "account.create",
+              name: newAccountName.trim(),
+              ...(newAccountLabel.trim() ? { label: newAccountLabel.trim() } : {}),
+              ...(parsedBudget !== null ? { tokenBudget: parsedBudget } : {}),
+            });
+            if (!res.ok) return;
+            setDialog(null);
+            setNewAccountName("");
+            setNewAccountLabel("");
+            setNewAccountBudget("");
+            setToast("Account profile created. Launch official login to authenticate.");
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <label>
+            Display name
+            <input
+              autoFocus
+              placeholder="e.g. Client B"
+              value={newAccountName}
+              onChange={(e) => setNewAccountName(e.target.value)}
+              required
+              maxLength={60}
+            />
+          </label>
+          <div className="form-grid">
+            <label>
+              Profile note (optional)
+              <input
+                placeholder="e.g. Google AI Pro"
+                value={newAccountLabel}
+                onChange={(e) => setNewAccountLabel(e.target.value)}
+                maxLength={120}
+              />
+            </label>
+            <label>
+              Soft token budget (optional)
+              <input
+                placeholder="e.g. 200000"
+                value={newAccountBudget}
+                onChange={(e) => setNewAccountBudget(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="dialog-footer">
+            <span>Auth starts unverified</span>
+            <button
+              className="button primary"
+              disabled={saving || !newAccountName.trim()}
+              type="submit"
+            >
+              <Plus size={14} />
+              {saving ? "Creating…" : "Add account"}
+            </button>
+          </div>
+        </form>
       </Modal>
       <Modal
         wide
@@ -2751,6 +3152,8 @@ export function App() {
 
 function TaskCard({
   task,
+  accountsList,
+  isRunning,
   unresolvedDependencies,
   selected,
   onOpen,
@@ -2758,6 +3161,8 @@ function TaskCard({
   onMove,
 }: {
   task: Task;
+  accountsList: AccountProfile[];
+  isRunning: boolean;
   unresolvedDependencies: string[];
   selected: boolean;
   onOpen: () => void;
@@ -2823,17 +3228,17 @@ function TaskCard({
           {task.repo}
         </div>
         <div className="card-footer">
-          <Avatar account={task.account} small />
+          <Avatar account={task.account} accountsList={accountsList} small />
           <span>
             {task.account
-              ? `Gemini · ${accounts.find((a) => a.id === task.account)!.letter}`
+              ? `Gemini · ${accountsList.find((a) => a.id === task.account)?.letter ?? task.account}`
               : "Unassigned"}
           </span>
           <span className="toolbar-spacer" />
-          {task.status === "In progress" ? (
+          {isRunning || task.status === "In progress" ? (
             <span className="working-label">
               <span />
-              Working
+              {isRunning ? "Running" : "Working"}
             </span>
           ) : task.checks > 0 ? (
             <span className="check-label">
@@ -2896,22 +3301,32 @@ function GeminiMark() {
 }
 function Conversation({
   task,
+  accountsList,
+  activeRun,
+  runtimeConnected,
   revision,
   saving,
   draft,
   onDraftChange,
   onSend,
+  onRun,
+  onStop,
   onCancel,
   onInspect,
   onInspectPacket,
   onHandoff,
 }: {
   task: Task;
+  accountsList: AccountProfile[];
+  activeRun: import("../../shared/commands.ts").ActiveRunSummary | null;
+  runtimeConnected: boolean;
   revision: number;
   saving: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   onSend: (text: string) => Promise<boolean>;
+  onRun: (instructionId: string) => void;
+  onStop: (runId: string) => void;
   onCancel: (instructionId: string) => void;
   onInspect: () => void;
   onInspectPacket: (contextId: string) => void;
@@ -2920,11 +3335,16 @@ function Conversation({
   const send = async () => {
     if (await onSend(draft)) onDraftChange("");
   };
+  const taskAccount = accountsList.find((a) => a.id === task.account);
   return (
     <div className="conversation">
       <div className="conversation-notice">
         <ShieldCheck size={13} />
-        Local queue · Antigravity runtime not connected — instructions are queued, never simulated
+        {activeRun
+          ? `Running on Gemini · ${taskAccount?.name ?? task.account} (${activeRun.lastEvent ?? "working"})`
+          : runtimeConnected && taskAccount?.authState === "user-confirmed"
+            ? `Antigravity ready for ${taskAccount.name} — queue an instruction then click Run now or use Parallel Slots`
+            : "Local queue · Antigravity runtime not confirmed for this account — instructions are queued, never simulated"}
       </div>
       <div className="message-list">
         {task.messages.map((m) => (
@@ -2935,7 +3355,7 @@ function Conversation({
                   <GeminiMark />
                   <strong>
                     Gemini ·{" "}
-                    {accounts.find((a) => a.id === m.account)?.name ?? "Unassigned"}
+                    {accountsList.find((a) => a.id === m.account)?.name ?? "Unassigned"}
                   </strong>
                 </>
               ) : m.role === "user" ? (
@@ -2944,7 +3364,7 @@ function Conversation({
                   <strong>
                     You
                     {m.account
-                      ? ` → Gemini · ${accounts.find((a) => a.id === m.account)?.name ?? m.account}`
+                      ? ` → Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
                       : ""}
                   </strong>
                 </>
@@ -2952,9 +3372,9 @@ function Conversation({
                 <>
                   <GitBranch size={14} />
                   <strong>
-                    Handoff checkpoint
+                    {m.delivery === "context-approved" ? "Handoff checkpoint" : "Runtime event"}
                     {m.account
-                      ? ` · Gemini · ${accounts.find((a) => a.id === m.account)?.name ?? m.account}`
+                      ? ` · Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
                       : ""}
                   </strong>
                 </>
@@ -2978,9 +3398,24 @@ function Conversation({
                   Context rev. {m.revision}
                 </span>
               )}
+              {m.usage && (
+                <span className="message-context">
+                  {m.usage.inputTokens.toLocaleString()} in · {m.usage.outputTokens.toLocaleString()} out · {m.usage.totalTokens.toLocaleString()} total
+                </span>
+              )}
               {m.delivery === "queued" && (
                 <span className="message-status queued">
-                  Queued — runtime not connected
+                  {runtimeConnected && taskAccount?.authState === "user-confirmed" ? "Queued" : "Queued — standby"}
+                  {runtimeConnected && taskAccount?.authState === "user-confirmed" && !activeRun && (
+                    <button
+                      type="button"
+                      className="run-queue-button"
+                      disabled={saving}
+                      onClick={() => onRun(m.id)}
+                    >
+                      Run now
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="cancel-queue-button"
@@ -2991,12 +3426,32 @@ function Conversation({
                   </button>
                 </span>
               )}
+              {m.delivery === "running" && (
+                <span className="message-status approved">
+                  Running
+                  {activeRun && activeRun.dispatchId === m.id && (
+                    <button
+                      type="button"
+                      className="cancel-queue-button"
+                      onClick={() => onStop(activeRun.runId)}
+                    >
+                      Stop
+                    </button>
+                  )}
+                </span>
+              )}
+              {m.delivery === "rate-limited" && (
+                <span className="message-status queued">Rate limited</span>
+              )}
+              {m.delivery === "failed" && (
+                <span className="message-status cancelled">Failed</span>
+              )}
               {m.delivery === "cancelled" && (
                 <span className="message-status cancelled">Cancelled</span>
               )}
               {m.delivery === "context-approved" && (
                 <span className="message-status approved">
-                  Context approved · runtime not connected
+                  Context approved
                 </span>
               )}
             </div>
@@ -3008,7 +3463,7 @@ function Conversation({
             <h3>A clear instruction goes a long way.</h3>
             <p>
               Queued instructions capture an immutable project context packet
-              for this task and wait until a provider runtime is connected.
+              for this task before dispatching to the selected Antigravity account.
             </p>
           </div>
         )}
@@ -3030,10 +3485,11 @@ function Conversation({
             <GeminiMark />
             <strong>
               To: Gemini ·{" "}
-              {accounts.find((a) => a.id === task.account)?.name ??
-                "Unassigned"}
+              {taskAccount?.name ?? "Unassigned"}
             </strong>
-            <span className="badge neutral">Queue only</span>
+            <span className="badge neutral">
+              {taskAccount?.authState === "user-confirmed" ? "Confirmed" : "Queue only"}
+            </span>
           </div>
           <button className="composer-context" onClick={onInspect}>
             <BookOpen size={12} />

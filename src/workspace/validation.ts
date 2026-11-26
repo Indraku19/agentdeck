@@ -1,6 +1,6 @@
 import { DeckError } from '../errors.ts';
-import { accounts, columns } from '../../shared/workspace.ts';
-import type { AccountId } from '../../shared/workspace.ts';
+import { columns } from '../../shared/workspace.ts';
+import type { AccountId, AuthGateState } from '../../shared/workspace.ts';
 import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
@@ -34,8 +34,8 @@ export function text(value: unknown, max = 8000): string {
 }
 export function account(value: unknown, nullable = false): AccountId | null {
   if (nullable && value === null) return null;
-  if (!accounts.some(a => a.id === value)) invalid('Unknown account.');
-  return value as AccountId;
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(value)) invalid('Invalid account ID.');
+  return value;
 }
 export function projectId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) invalid('Invalid project ID.');
@@ -62,10 +62,77 @@ function parseRepositories(value: unknown): ProjectRepoInput[] {
     return { name, path: repoPath(r.path) };
   });
 }
+function parseTokenBudget(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1000 || value > 100_000_000) {
+    invalid('Token budget must be null or an integer between 1,000 and 100,000,000.');
+  }
+  return value;
+}
+export function parseDispatchItem(input: unknown): { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' } {
+  const data = object(input);
+  keys(data, ['taskId', 'dispatchId', 'workflowMode']);
+  const result: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' } = {};
+  if ('taskId' in data) result.taskId = text(data.taskId, 80);
+  if ('dispatchId' in data) result.dispatchId = text(data.dispatchId, 80);
+  if (!result.taskId && !result.dispatchId) invalid('Provide taskId or dispatchId.');
+  if ('workflowMode' in data) {
+    if (!['plan', 'accept-edits', 'auto'].includes(data.workflowMode as string)) invalid('Unknown workflow mode.');
+    result.workflowMode = data.workflowMode as 'plan' | 'accept-edits' | 'auto';
+  }
+  return result;
+}
+export function parseDispatchParallelBody(input: unknown): Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }> {
+  const data = object(input);
+  keys(data, ['items']);
+  if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 2) {
+    invalid('Provide 1 or 2 items to run in parallel.');
+  }
+  return data.items.map(parseDispatchItem);
+}
 export function parseCommand(input: unknown): WorkspaceCommand {
   const data = object(input);
   const type = data.type;
   switch (type) {
+    case 'account.create': {
+      keys(data, ['type', 'id', 'name', 'label', 'color', 'tokenBudget']);
+      const color = data.color;
+      if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown account color.');
+      return {
+        type,
+        ...(data.id !== undefined ? { id: account(data.id)! } : {}),
+        name: text(data.name, 60),
+        ...(data.label !== undefined ? { label: text(data.label, 120) } : {}),
+        ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
+        ...(data.tokenBudget !== undefined ? { tokenBudget: parseTokenBudget(data.tokenBudget) } : {}),
+      };
+    }
+    case 'account.update': {
+      keys(data, ['type', 'accountId', 'name', 'label', 'tokenBudget']);
+      const result: Extract<WorkspaceCommand, { type: 'account.update' }> = {
+        type,
+        accountId: account(data.accountId)!,
+      };
+      if ('name' in data) result.name = text(data.name, 60);
+      if ('label' in data) result.label = text(data.label, 120);
+      if ('tokenBudget' in data) result.tokenBudget = parseTokenBudget(data.tokenBudget);
+      if (Object.keys(result).length === 2) invalid();
+      return result;
+    }
+    case 'account.auth.set': {
+      keys(data, ['type', 'accountId', 'authState', 'agyVersion', 'note']);
+      if (!['unverified', 'user-confirmed', 'collision-detected'].includes(data.authState as string)) invalid('Unknown auth state.');
+      return {
+        type,
+        accountId: account(data.accountId)!,
+        authState: data.authState as AuthGateState,
+        ...(data.agyVersion !== undefined ? { agyVersion: text(data.agyVersion, 40) } : {}),
+        ...(data.note !== undefined ? { note: text(data.note, 240) } : {}),
+      };
+    }
+    case 'account.quota.clear':
+      keys(data, ['type', 'accountId']);
+      return { type, accountId: account(data.accountId)! };
     case 'project.create': {
       keys(data, ['type', 'id', 'name', 'description', 'color', 'repositories']);
       const color = data.color === undefined ? undefined : data.color;
