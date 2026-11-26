@@ -377,7 +377,7 @@ export function App() {
       ...state.tasks.map((t) => Number(t.id.split("-")[1]) || 0),
     );
     const firstId = `AD-${number + 1}`;
-    const additions: Task[] = drafts.map((d) => ({
+    const additions: Task[] = drafts.map((d, index) => ({
       id: `AD-${++number}`,
       project,
       title: d.title.trim(),
@@ -387,7 +387,7 @@ export function App() {
       repo: d.repo,
       account: d.account,
       tags: ["Orchestrated"],
-      dependencies: d.depends ? [firstId] : [],
+      dependencies: index > 0 && d.depends ? [firstId] : [],
       checks: 0,
       acceptance: [
         "Implement the agreed behavior.",
