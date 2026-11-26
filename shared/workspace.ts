@@ -14,7 +14,41 @@ export type Page =
   | "Accounts"
   | "Agent presets"
   | "Settings";
-export type AccountId = "personal" | "work";
+export type AccountId = string;
+export type AuthGateState = "unverified" | "user-confirmed" | "collision-detected";
+export type QuotaStatus = "ok" | "warning" | "limited" | "unknown";
+export type AccountProfile = {
+  id: AccountId;
+  profileId: string;
+  name: string;
+  email: string;
+  letter: string;
+  color: "mint" | "blue" | "purple";
+  provider: "antigravity";
+  authState: AuthGateState;
+  verifiedAt?: string;
+  agyVersion?: string;
+  tokenBudget?: number | null;
+  quotaStatus: QuotaStatus;
+  quotaResetAt?: string | null;
+  quotaNote?: string | null;
+};
+export type MessageDelivery =
+  | "queued"
+  | "dispatching"
+  | "running"
+  | "completed"
+  | "failed"
+  | "rate-limited"
+  | "cancelled"
+  | "context-approved"
+  | "unknown";
+export type MessageUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  model?: string;
+};
 export type Message = {
   id: string;
   role: "user" | "agent" | "system";
@@ -22,8 +56,9 @@ export type Message = {
   revision: number;
   time: string;
   account?: AccountId | null;
-  delivery?: "queued" | "cancelled" | "context-approved";
+  delivery?: MessageDelivery;
   contextId?: string;
+  usage?: MessageUsage;
 };
 export type TaskWorktree = {
   path: string;
@@ -63,6 +98,7 @@ export type Task = {
   messages: Message[];
   contextRevision: number;
   worktree?: TaskWorktree;
+  conversationId?: string;
 };
 export type Activity = {
   id: string;
@@ -72,6 +108,7 @@ export type Activity = {
   account?: AccountId | null;
 };
 export type State = {
+  accounts: AccountProfile[];
   projects: Project[];
   tasks: Task[];
   activity: Activity[];
@@ -79,22 +116,37 @@ export type State = {
   compact: boolean;
   contextRevisions: Record<string, number>;
 };
-export const accounts = [
+export const defaultAccounts: AccountProfile[] = [
   {
-    id: "personal" as const,
+    id: "personal",
+    profileId: "account-a",
     name: "Personal",
-    email: "alex.personal@example.com",
+    email: "account-a (unverified profile)",
     letter: "A",
     color: "mint",
+    provider: "antigravity",
+    authState: "unverified",
+    tokenBudget: null,
+    quotaStatus: "unknown",
+    quotaResetAt: null,
+    quotaNote: null,
   },
   {
-    id: "work" as const,
+    id: "work",
+    profileId: "account-b",
     name: "Work",
-    email: "alex.work@example.com",
+    email: "account-b (unverified profile)",
     letter: "B",
     color: "blue",
+    provider: "antigravity",
+    authState: "unverified",
+    tokenBudget: null,
+    quotaStatus: "unknown",
+    quotaResetAt: null,
+    quotaNote: null,
   },
 ];
+export const accounts = defaultAccounts;
 export const defaultProjects: Project[] = [
   {
     id: "commerce",
@@ -162,6 +214,7 @@ const task = (
   ...extra,
 });
 export const initialState: State = {
+  accounts: structuredClone(defaultAccounts),
   projects: structuredClone(defaultProjects),
   contextRevisions: { commerce: 12, docs: 1, playground: 1 },
   notifications: true,
@@ -367,9 +420,45 @@ export function transitionError(
   }
   return null;
 }
+const VALID_DELIVERIES = new Set([
+  "queued",
+  "dispatching",
+  "running",
+  "completed",
+  "failed",
+  "rate-limited",
+  "cancelled",
+  "context-approved",
+  "unknown",
+]);
+
 export function isState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
+  if (
+    !Array.isArray(s.accounts) ||
+    s.accounts.length === 0 ||
+    !s.accounts.every(
+      (a) =>
+        Boolean(a) &&
+        typeof a.id === "string" &&
+        typeof a.profileId === "string" &&
+        typeof a.name === "string" &&
+        typeof a.email === "string" &&
+        typeof a.letter === "string" &&
+        ["mint", "blue", "purple"].includes(a.color) &&
+        a.provider === "antigravity" &&
+        ["unverified", "user-confirmed", "collision-detected"].includes(
+          a.authState,
+        ) &&
+        ["ok", "warning", "limited", "unknown"].includes(a.quotaStatus) &&
+        (a.tokenBudget === undefined ||
+          a.tokenBudget === null ||
+          (Number.isInteger(a.tokenBudget) && a.tokenBudget > 0)),
+    )
+  ) {
+    return false;
+  }
   if (
     !Array.isArray(s.projects) ||
     s.projects.length === 0 ||
@@ -416,6 +505,8 @@ export function isState(value: unknown): value is State {
   ) {
     return false;
   }
+  const hasAccount = (id: unknown) =>
+    typeof id === "string" && s.accounts.some((a) => a.id === id);
   return (
     typeof s.compact === "boolean" &&
     typeof s.notifications === "boolean" &&
@@ -438,8 +529,10 @@ export function isState(value: unknown): value is State {
         typeof t.description === "string" &&
         typeof t.repo === "string" &&
         ["High", "Medium", "Low"].includes(t.priority) &&
-        (t.account === null || accounts.some((a) => a.id === t.account)) &&
+        (t.account === null || hasAccount(t.account)) &&
         (t.blocked === undefined || typeof t.blocked === "string") &&
+        (t.conversationId === undefined ||
+          typeof t.conversationId === "string") &&
         (t.worktree === undefined ||
           (Boolean(t.worktree) &&
             typeof t.worktree.path === "string" &&
@@ -466,12 +559,14 @@ export function isState(value: unknown): value is State {
             typeof m.time === "string" &&
             (m.account === undefined ||
               m.account === null ||
-              accounts.some((a) => a.id === m.account)) &&
-            (m.delivery === undefined ||
-              ["queued", "cancelled", "context-approved"].includes(
-                m.delivery,
-              )) &&
-            (m.contextId === undefined || typeof m.contextId === "string"),
+              hasAccount(m.account)) &&
+            (m.delivery === undefined || VALID_DELIVERIES.has(m.delivery)) &&
+            (m.contextId === undefined || typeof m.contextId === "string") &&
+            (m.usage === undefined ||
+              (Boolean(m.usage) &&
+                Number.isInteger(m.usage.inputTokens) &&
+                Number.isInteger(m.usage.outputTokens) &&
+                Number.isInteger(m.usage.totalTokens))),
         ),
     )
   );

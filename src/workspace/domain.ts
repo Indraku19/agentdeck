@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { accounts, initialState, transitionError } from '../../shared/workspace.ts';
-import type { Project, Repository, State, Task, TaskWorktree } from '../../shared/workspace.ts';
+import { initialState, transitionError } from '../../shared/workspace.ts';
+import type { AccountProfile, Project, Repository, State, Task, TaskWorktree } from '../../shared/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/commands.ts';
 import { DeckError } from '../errors.ts';
 
-export type Effects = { contexts: ContextPacket[]; dispatches: Dispatch[]; cancelledDispatches?: string[]; reset?: boolean };
+export type Effects = {
+  contexts: ContextPacket[];
+  dispatches: Dispatch[];
+  cancelledDispatches?: string[];
+  createdProfileId?: string;
+  reset?: boolean;
+};
 export type RuntimeContext = {
   validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>;
   indexedSources?: IndexedRepoSummary[];
@@ -63,6 +69,29 @@ function generateProjectId(name: string, existing: Project[], explicit?: string)
   return candidate;
 }
 
+function generateAccountIds(name: string, existing: AccountProfile[], explicitId?: string): { id: string; profileId: string } {
+  let id: string;
+  if (explicitId) {
+    if (existing.some(a => a.id === explicitId)) throw new DeckError('ACCOUNT_EXISTS', 'An account with this ID already exists.');
+    id = explicitId;
+  } else {
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'account';
+    id = base;
+    let suffix = 2;
+    while (existing.some(a => a.id === id)) {
+      id = `${base.slice(0, 20)}-${suffix++}`;
+    }
+  }
+  const usedProfiles = new Set(existing.map(a => a.profileId));
+  let idx = existing.length;
+  let profileId = '';
+  while (!profileId || usedProfiles.has(profileId)) {
+    profileId = idx < 26 ? `account-${String.fromCharCode(97 + idx)}` : `account-${idx + 1}`;
+    idx++;
+  }
+  return { id, profileId };
+}
+
 export function applyCommand(source: State, command: WorkspaceCommand, commandId: string, runtimeContext?: RuntimeContext): { state: State; effects: Effects } {
   let state = structuredClone(source);
   const effects: Effects = { contexts: [], dispatches: [] };
@@ -76,6 +105,11 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     const proj = state.projects.find(p => p.id === projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
     return proj;
+  };
+  const requireAccount = (accountId: string) => {
+    const acc = state.accounts.find(a => a.id === accountId);
+    if (!acc) throw new DeckError('ACCOUNT_NOT_FOUND', 'Account not found.');
+    return acc;
   };
   const requireRepoInProject = (proj: Project, repo: string) => {
     if (!proj.repos.includes(repo)) throw new DeckError('INVALID_COMMAND', 'Repository does not belong to this project.');
@@ -103,6 +137,74 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
   });
 
   switch (command.type) {
+    case 'account.create': {
+      const { id, profileId } = generateAccountIds(command.name, state.accounts, command.id);
+      const colors: Array<'mint' | 'blue' | 'purple'> = ['mint', 'blue', 'purple'];
+      const letter = command.name.trim()[0]?.toUpperCase() || String.fromCharCode(65 + (state.accounts.length % 26));
+      const newAccount: AccountProfile = {
+        id,
+        profileId,
+        name: command.name,
+        email: command.label ?? `${profileId} (unverified profile)`,
+        letter,
+        color: command.color ?? colors[state.accounts.length % colors.length],
+        provider: 'antigravity',
+        authState: 'unverified',
+        tokenBudget: command.tokenBudget ?? null,
+        quotaStatus: 'unknown',
+        quotaResetAt: null,
+        quotaNote: null,
+      };
+      state.accounts.push(newAccount);
+      effects.createdProfileId = profileId;
+      activity('Account profile registered', `${newAccount.name} (${profileId}) · auth unverified`);
+      break;
+    }
+    case 'account.update': {
+      const acc = requireAccount(command.accountId);
+      if (command.name !== undefined) {
+        acc.name = command.name;
+        acc.letter = command.name.trim()[0]?.toUpperCase() || acc.letter;
+      }
+      if (command.label !== undefined) acc.email = command.label;
+      if (command.tokenBudget !== undefined) acc.tokenBudget = command.tokenBudget;
+      activity('Account settings updated', acc.name);
+      break;
+    }
+    case 'account.auth.set': {
+      const acc = requireAccount(command.accountId);
+      acc.authState = command.authState;
+      if (command.authState === 'user-confirmed') {
+        acc.verifiedAt = now;
+        if (command.agyVersion) acc.agyVersion = command.agyVersion;
+        if (acc.quotaStatus === 'unknown') acc.quotaStatus = 'ok';
+      } else {
+        acc.verifiedAt = undefined;
+      }
+      if (command.note) acc.quotaNote = command.note;
+      activity(
+        command.authState === 'user-confirmed'
+          ? 'Account login confirmed by user'
+          : command.authState === 'collision-detected'
+            ? 'Account identity collision reported'
+            : 'Account auth reset to unverified',
+        `${acc.name} (${acc.profileId})`,
+      );
+      break;
+    }
+    case 'account.quota.clear': {
+      const acc = requireAccount(command.accountId);
+      acc.quotaStatus = 'ok';
+      acc.quotaResetAt = null;
+      acc.quotaNote = null;
+      for (const t of state.tasks) {
+        if (t.account === acc.id && t.blocked === 'Account limit') {
+          t.blocked = undefined;
+        }
+      }
+      activity('Account limit cleared', `${acc.name} (${acc.profileId})`);
+      break;
+    }
     case 'project.create': {
       const id = generateProjectId(command.name, state.projects, command.id);
       const repositories = buildRepositories(command.repositories, runtimeContext?.validatedRepos);
@@ -146,7 +248,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (state.projects.length <= 1) {
         throw new DeckError('LAST_PROJECT', 'At least one project must remain in the workspace.');
       }
-      if (state.tasks.some(t => t.project === proj.id && (t.status === 'In progress' || t.messages.some(m => m.delivery === 'queued')))) {
+      if (state.tasks.some(t => t.project === proj.id && (t.status === 'In progress' || t.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')))) {
         throw new DeckError('PROJECT_BUSY', 'Pause active tasks and cancel queued instructions before deleting this project.');
       }
       state.projects = state.projects.filter(p => p.id !== proj.id);
@@ -158,6 +260,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     case 'task.create': {
       const proj = requireProject(command.project);
       requireRepoInProject(proj, command.repo);
+      if (command.account !== null) requireAccount(command.account);
       const task = newTask(command.project, command.title, command.repo, command.account);
       state.tasks.push(task);
       activity('Task added to backlog', `${task.id} · ${task.title}`);
@@ -165,6 +268,9 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'task.update': {
       const task = requireTask(command.taskId);
+      if ('account' in command.patch && command.patch.account !== undefined && command.patch.account !== null) {
+        requireAccount(command.patch.account);
+      }
       if ('account' in command.patch && task.account !== command.patch.account) {
         if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
         if (task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the account of an active task or conversation.');
@@ -181,13 +287,13 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const error = transitionError(task, command.status, state.tasks);
       if (error) throw new DeckError('TRANSITION_REJECTED', error);
       task.status = command.status;
-      activity('Sample task status updated', `${task.id} · ${command.status} · No provider process was invoked`);
+      activity('Task status updated', `${task.id} · ${command.status}`);
       break;
     }
     case 'task.blocker': {
       const task = requireTask(command.taskId);
       task.blocked = command.blocked ? 'Account limit' : undefined;
-      activity(command.blocked ? 'Sample blocker reported' : 'Sample blocker cleared', task.id);
+      activity(command.blocked ? 'Blocker reported' : 'Blocker cleared', task.id);
       break;
     }
     case 'task.worktree.create': {
@@ -217,30 +323,35 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const task = requireTask(command.taskId);
       if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before queuing an instruction.');
       if (!task.account) throw new DeckError('ACCOUNT_REQUIRED', 'Assign an account before queuing an instruction.');
+      const acc = requireAccount(task.account);
       if (task.blocked) throw new DeckError('TASK_BLOCKED', 'This task is blocked. Resolve it or review a handoff first.');
       const context = buildContext(state, task, runtimeContext?.indexedSources);
       effects.contexts.push(context);
       task.messages.push({ id: commandId, role: 'user', account: task.account, text: command.text, revision: context.revision, time: now, delivery: 'queued', contextId: context.id });
       task.contextRevision = context.revision;
       effects.dispatches.push({ id: commandId, taskId: task.id, account: task.account, contextId: context.id, state: 'queued', reason: 'runtime-unavailable', createdAt: now });
-      activity('Instruction saved to queue', `${task.id} · ${accounts.find(a => a.id === task.account)!.name} · Runtime unavailable`);
+      activity('Instruction saved to queue', `${task.id} · ${acc.name}`);
       break;
     }
     case 'handoff.approve': {
       const task = requireTask(command.taskId);
+      const destAcc = requireAccount(command.account);
       if (task.account === command.account) throw new DeckError('SAME_ACCOUNT', 'Choose a different account for this handoff.');
       if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen the task before preparing a handoff.');
-      if (task.messages.some(m => m.delivery === 'queued')) throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel this task’s queued instructions before changing its account.');
+      if (task.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')) {
+        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel or wait for this task’s active/queued instructions before changing its account.');
+      }
       const context = buildContext(state, task, runtimeContext?.indexedSources);
       effects.contexts.push(context);
-      task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for Gemini · ${accounts.find(a => a.id === command.account)!.name}. No provider session has been created or history transferred.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
+      task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for Gemini · ${destAcc.name}. A fresh conversation will start on this account without copying native history.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
       task.account = command.account;
       task.blocked = undefined;
+      task.conversationId = undefined;
       task.contextRevision = context.revision;
       if (task.status !== 'Backlog') {
         task.status = task.dependencies.some(id => state.tasks.find(t => t.id === id)?.status !== 'Done') ? 'Backlog' : 'Ready';
       }
-      activity('Handoff context approved', `${task.id} · Destination chosen explicitly; runtime unavailable`);
+      activity('Handoff context approved', `${task.id} · ${destAcc.name}`);
       break;
     }
     case 'context.publish': {
@@ -251,7 +362,10 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'plan.approve': {
       const proj = requireProject(command.project);
-      for (const draft of command.drafts) requireRepoInProject(proj, draft.repo);
+      for (const draft of command.drafts) {
+        requireRepoInProject(proj, draft.repo);
+        requireAccount(draft.account);
+      }
       let firstId = '';
       for (const [index, draft] of command.drafts.entries()) {
         const task = newTask(command.project, draft.title, draft.repo, draft.account);

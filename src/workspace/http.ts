@@ -3,8 +3,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
+import type { Cmux } from '../cmux.ts';
 import { DeckError } from '../errors.ts';
+import { AgyPrintAdapter } from './agy-adapter.ts';
+import type { RuntimeAdapter } from './agy-adapter.ts';
+import { WorkspaceRuntime } from './runtime.ts';
 import { WorkspaceStore } from './store.ts';
+import { parseDispatchItem, parseDispatchParallelBody } from './validation.ts';
 
 const COOKIE = 'agentdeck_local_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -24,14 +29,73 @@ function decodePathSegment(raw: string): string {
   }
 }
 
-export function createWorkspaceService(options: { root: string; development?: boolean; assets?: string; devOrigins?: string[]; allowedRepoRoots?: string[] }) {
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  if (!req.headers['content-type']?.startsWith('application/json')) {
+    throw new DeckError('JSON_REQUIRED', 'Use application/json.');
+  }
+  const contentLength = Number(req.headers['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    req.resume();
+    throw new DeckError('BODY_TOO_LARGE', 'Request exceeds 256 KiB.');
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      req.resume();
+      throw new DeckError('BODY_TOO_LARGE', 'Request exceeds 256 KiB.');
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new DeckError('INVALID_COMMAND', 'Invalid JSON body.');
+  }
+}
+
+export function createWorkspaceService(options: {
+  root: string;
+  development?: boolean;
+  assets?: string;
+  devOrigins?: string[];
+  allowedRepoRoots?: string[];
+  runtimeAdapter?: RuntimeAdapter;
+  cmuxFactory?: (binary: string) => Cmux;
+}) {
   const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
   const sessions = new Map<string, number>();
   const streams = new Set<ServerResponse>();
+
+  const broadcastVersion = (version: number) => {
+    const payload = `data: ${JSON.stringify({ version })}\n\n`;
+    for (const stream of streams) {
+      if (stream.destroyed || stream.writableEnded) {
+        streams.delete(stream);
+        continue;
+      }
+      try {
+        stream.write(payload);
+      } catch {
+        streams.delete(stream);
+      }
+    }
+  };
+
+  const adapter = options.runtimeAdapter ?? new AgyPrintAdapter({ dataRoot: store.root });
+  const runtime = new WorkspaceRuntime({
+    store,
+    adapter,
+    cmuxFactory: options.cmuxFactory,
+    onStateChange: broadcastVersion,
+  });
+
   const authenticated = (req: IncomingMessage) => {
     const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
     return cookie && ((sessions.get(cookie) ?? 0) > Date.now()) ? cookie : null;
   };
+
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -59,7 +123,8 @@ export function createWorkspaceService(options: { root: string; development?: bo
     const url = new URL(req.url, 'http://' + req.headers.host);
     try {
       if (url.pathname === '/healthz' && req.method === 'GET') {
-        json(res, 200, { status: 'ok', runtimeConnected: false });
+        const status = runtime.status();
+        json(res, 200, { status: 'ok', runtimeConnected: status.connected, agyAvailable: status.agyAvailable, activeRuns: status.activeRuns.length });
         return;
       }
       if (url.pathname.startsWith('/api/')) {
@@ -82,7 +147,8 @@ export function createWorkspaceService(options: { root: string; development?: bo
             sessions.set(token, Date.now() + SESSION_TTL_MS);
             res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=43200`);
           }
-          json(res, 200, { status: 'connected', runtimeConnected: false });
+          const status = runtime.status();
+          json(res, 200, { status: 'connected', runtimeConnected: status.connected });
           return;
         }
         if (!authenticated(req)) {
@@ -90,7 +156,38 @@ export function createWorkspaceService(options: { root: string; development?: bo
           return;
         }
         if (url.pathname === '/api/workspace' && req.method === 'GET') {
-          json(res, 200, store.snapshot());
+          const snap = store.snapshot();
+          json(res, 200, { ...snap, runtime: runtime.status() });
+          return;
+        }
+        if (url.pathname === '/api/runtime/status' && req.method === 'GET') {
+          json(res, 200, runtime.status());
+          return;
+        }
+        const loginMatch = /^\/api\/accounts\/([^/]+)\/login\/launch$/.exec(url.pathname);
+        if (loginMatch && req.method === 'POST') {
+          const accountId = decodePathSegment(loginMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
+          json(res, 200, runtime.launchOfficialLogin(accountId));
+          return;
+        }
+        if (url.pathname === '/api/runtime/dispatch' && req.method === 'POST') {
+          const input = parseDispatchItem(await readJsonBody(req));
+          const run = runtime.dispatch(input);
+          json(res, 200, { run, runtime: runtime.status() });
+          return;
+        }
+        if (url.pathname === '/api/runtime/dispatch-parallel' && req.method === 'POST') {
+          const items = parseDispatchParallelBody(await readJsonBody(req));
+          const runs = runtime.dispatchParallel(items);
+          json(res, 200, { runs, runtime: runtime.status() });
+          return;
+        }
+        const stopMatch = /^\/api\/runtime\/runs\/([^/]+)\/stop$/.exec(url.pathname);
+        if (stopMatch && req.method === 'POST') {
+          const runId = decodePathSegment(stopMatch[1]);
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(runId)) throw new DeckError('INVALID_COMMAND', 'Invalid run ID.');
+          json(res, 200, runtime.stopRun(runId));
           return;
         }
         if (url.pathname === '/api/queue' && req.method === 'GET') {
@@ -156,48 +253,12 @@ export function createWorkspaceService(options: { root: string; development?: bo
           return;
         }
         if (url.pathname === '/api/commands' && req.method === 'POST') {
-          if (!req.headers['content-type']?.startsWith('application/json')) {
-            json(res, 415, { code: 'JSON_REQUIRED', message: 'Use application/json.' });
-            return;
-          }
-          const contentLength = Number(req.headers['content-length']);
-          if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-            json(res, 413, { code: 'BODY_TOO_LARGE', message: 'Request exceeds 256 KiB.' });
-            req.resume();
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let size = 0;
-          for await (const chunk of req) {
-            size += chunk.length;
-            if (size > MAX_BODY_BYTES) {
-              json(res, 413, { code: 'BODY_TOO_LARGE', message: 'Request exceeds 256 KiB.' });
-              req.resume();
-              return;
-            }
-            chunks.push(Buffer.from(chunk));
-          }
-          let input: unknown;
-          try {
-            input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          } catch {
-            throw new DeckError('INVALID_COMMAND', 'Invalid JSON body.');
-          }
+          const input = await readJsonBody(req);
           const snapshot = store.command(input);
-          json(res, 200, snapshot);
+          const envelope = { ...snapshot, runtime: runtime.status() };
+          json(res, 200, envelope);
           if (!snapshot.duplicate) {
-            const payload = `data: ${JSON.stringify({ version: snapshot.version })}\n\n`;
-            for (const stream of streams) {
-              if (stream.destroyed || stream.writableEnded) {
-                streams.delete(stream);
-                continue;
-              }
-              try {
-                stream.write(payload);
-              } catch {
-                streams.delete(stream);
-              }
-            }
+            broadcastVersion(snapshot.version);
           }
           return;
         }
@@ -274,14 +335,28 @@ export function createWorkspaceService(options: { root: string; development?: bo
         'NO_LINKED_REPO',
         'WORKTREE_NOT_FOUND',
         'PROJECT_EXISTS',
+        'AUTH_UNVERIFIED',
+        'AUTH_COLLISION',
+        'ACCOUNT_LIMITED',
+        'ACCOUNT_BUSY',
+        'CAPACITY',
+        'WORKDIR_COLLISION',
+        'ACCOUNT_EXISTS',
       ];
-      const status = conflictCodes.includes(safe.code)
-        ? 409
-        : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND'].includes(safe.code)
-          ? 404
-          : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
-            ? 500
-            : 400;
+      const status =
+        safe.code === 'JSON_REQUIRED'
+          ? 415
+          : safe.code === 'BODY_TOO_LARGE'
+            ? 413
+            : safe.code === 'RUNTIME_UNAVAILABLE'
+              ? 503
+              : conflictCodes.includes(safe.code)
+                ? 409
+                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'RUN_NOT_FOUND'].includes(safe.code)
+                  ? 404
+                  : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
+                    ? 500
+                    : 400;
       json(res, status, { code: safe.code, message: safe.message });
     }
   });
@@ -290,7 +365,9 @@ export function createWorkspaceService(options: { root: string; development?: bo
   return {
     server,
     store,
+    runtime,
     close: async () => {
+      runtime.close();
       for (const stream of streams) stream.end();
       streams.clear();
       server.closeIdleConnections();

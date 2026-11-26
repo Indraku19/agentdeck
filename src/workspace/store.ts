@@ -1,17 +1,34 @@
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { privateDirectory } from '../profiles.ts';
+import { prepareProfile, privateDirectory } from '../profiles.ts';
 import { DeckError } from '../errors.ts';
-import { defaultProjects, initialState, isState } from '../../shared/workspace.ts';
-import type { Project, State, Task } from '../../shared/workspace.ts';
-import type { ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
+import { defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
+import type { AccountProfile, Project, State, Task } from '../../shared/workspace.ts';
+import type { AccountUsageSummary, ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
 import { applyCommand } from './domain.ts';
 import type { RuntimeContext } from './domain.ts';
 import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from './git.ts';
 import { indexProjectRepositories } from './indexer.ts';
-import { canonicalJson, keys, object, parseCommand } from './validation.ts';
+import { canonicalJson, keys, object, parseCommand, redactSecrets } from './validation.ts';
+
+const STANDBY_RUNTIME = {
+  connected: false,
+  mode: 'standby' as const,
+  reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.',
+  agyAvailable: false,
+  agyVersion: null,
+  acpSupported: false,
+  printSupported: false,
+  cmuxAvailable: false,
+  cmuxSocketReachable: false,
+  maxConcurrency: 2 as const,
+  activeRuns: [],
+  usageByAccount: {},
+};
+
+const DISPATCH_STATE_CHECK = "CHECK(state IN ('queued','dispatching','running','completed','failed','rate-limited','cancelled','unknown'))";
 
 export class WorkspaceStore {
   db: DatabaseSync;
@@ -34,41 +51,72 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 2) {
+    if (version > 3) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
     if (version === 0) {
       this.db.exec(`BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS workspace_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,preferences TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_accounts(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_messages(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_activity(position INTEGER PRIMARY KEY,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_context_revisions(project_id TEXT PRIMARY KEY,revision INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_context_packets(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL CHECK(state IN ('queued','cancelled')),data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL ${DISPATCH_STATE_CHECK},data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_usage_ledger(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,task_id TEXT NOT NULL,dispatch_id TEXT NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,cache_read_tokens INTEGER NOT NULL,total_tokens INTEGER NOT NULL,model TEXT,duration_ms INTEGER,outcome TEXT NOT NULL,created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_commands(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result_version INTEGER NOT NULL);
-        PRAGMA user_version=2;
+        PRAGMA user_version=3;
         COMMIT;`);
-    } else if (version === 1) {
-      this.db.exec(`BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
-        PRAGMA user_version=2;
-        COMMIT;`);
-      if (!this.db.prepare('SELECT id FROM workspace_projects LIMIT 1').get()) {
-        this.db.exec('BEGIN IMMEDIATE');
-        try {
-          for (const [position, project] of defaultProjects.entries()) {
-            this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(project.id, position, JSON.stringify(project));
+    } else {
+      if (version === 1) {
+        this.db.exec(`BEGIN IMMEDIATE;
+          CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
+          PRAGMA user_version=2;
+          COMMIT;`);
+        if (!this.db.prepare('SELECT id FROM workspace_projects LIMIT 1').get()) {
+          this.db.exec('BEGIN IMMEDIATE');
+          try {
+            for (const [position, project] of defaultProjects.entries()) {
+              this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(project.id, position, JSON.stringify(project));
+            }
+            this.db.exec('COMMIT');
+          } catch (error) {
+            try { this.db.exec('ROLLBACK'); } catch {}
+            throw error;
           }
-          this.db.exec('COMMIT');
-        } catch (error) {
-          try { this.db.exec('ROLLBACK'); } catch {}
-          throw error;
+        }
+      }
+      const afterV2 = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      if (afterV2 === 2) {
+        this.db.exec(`PRAGMA foreign_keys=OFF;
+          BEGIN IMMEDIATE;
+          CREATE TABLE IF NOT EXISTS workspace_accounts(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS workspace_usage_ledger(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,task_id TEXT NOT NULL,dispatch_id TEXT NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,cache_read_tokens INTEGER NOT NULL,total_tokens INTEGER NOT NULL,model TEXT,duration_ms INTEGER,outcome TEXT NOT NULL,created_at TEXT NOT NULL);
+          CREATE TABLE workspace_dispatches_v3(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL ${DISPATCH_STATE_CHECK},data TEXT NOT NULL);
+          INSERT INTO workspace_dispatches_v3(id,task_id,account_id,context_id,state,data) SELECT id,task_id,account_id,context_id,state,data FROM workspace_dispatches;
+          DROP TABLE workspace_dispatches;
+          ALTER TABLE workspace_dispatches_v3 RENAME TO workspace_dispatches;
+          PRAGMA user_version=3;
+          COMMIT;
+          PRAGMA foreign_keys=ON;`);
+        if (!this.db.prepare('SELECT id FROM workspace_accounts LIMIT 1').get()) {
+          this.db.exec('BEGIN IMMEDIATE');
+          try {
+            for (const [position, acc] of defaultAccounts.entries()) {
+              this.db.prepare('INSERT INTO workspace_accounts(id,position,data) VALUES(?,?,?)').run(acc.id, position, JSON.stringify(acc));
+            }
+            this.db.exec('COMMIT');
+          } catch (error) {
+            try { this.db.exec('ROLLBACK'); } catch {}
+            throw error;
+          }
         }
       }
     }
+
     this.db.exec(`CREATE TRIGGER IF NOT EXISTS prevent_context_packet_update
       BEFORE UPDATE ON workspace_context_packets
       BEGIN
@@ -93,6 +141,8 @@ export class WorkspaceStore {
   private readSnapshot(): WorkspaceEnvelope {
     const row = this.db.prepare('SELECT version,preferences FROM workspace_meta WHERE id=1').get() as { version: number; preferences: string };
     const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications'>;
+    const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
+    const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
     const projectRows = this.db.prepare('SELECT data FROM workspace_projects ORDER BY position').all() as { data: string }[];
     const projects: Project[] = projectRows.length > 0 ? projectRows.map(r => JSON.parse(r.data)) : structuredClone(defaultProjects);
     const messages = new Map<string, Task['messages']>();
@@ -109,11 +159,72 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    const state = { accounts, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
     if (!isState(state)) {
       throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
     }
-    return { schemaVersion: 1, version: row.version, state, runtime: { connected: false, reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.' } };
+    return { schemaVersion: 1, version: row.version, state, runtime: { ...STANDBY_RUNTIME, usageByAccount: this.readUsageSummaries(accounts) } };
+  }
+
+  private readUsageSummaries(accounts: AccountProfile[]): Record<string, AccountUsageSummary> {
+    const result: Record<string, AccountUsageSummary> = {};
+    for (const acc of accounts) {
+      result[acc.id] = {
+        accountId: acc.id,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 0,
+        turnsCompleted: 0,
+        turnsFailed: 0,
+        rateLimitHits: 0,
+        lastModel: null,
+        lastTurnMs: null,
+        lastUpdatedAt: null,
+        source: 'none',
+      };
+    }
+    const rows = this.db.prepare('SELECT account_id,input_tokens,output_tokens,cache_read_tokens,total_tokens,model,duration_ms,outcome,created_at FROM workspace_usage_ledger ORDER BY rowid').all() as Array<{
+      account_id: string;
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      total_tokens: number;
+      model: string | null;
+      duration_ms: number | null;
+      outcome: string;
+      created_at: string;
+    }>;
+    for (const row of rows) {
+      const target = result[row.account_id];
+      if (!target) continue;
+      target.inputTokens += row.input_tokens;
+      target.outputTokens += row.output_tokens;
+      target.cacheReadTokens += row.cache_read_tokens;
+      target.totalTokens += row.total_tokens;
+      if (row.outcome === 'completed') target.turnsCompleted++;
+      else if (row.outcome === 'rate-limited') target.rateLimitHits++;
+      else if (row.outcome === 'failed') target.turnsFailed++;
+      if (row.model) target.lastModel = row.model;
+      if (row.duration_ms !== null) target.lastTurnMs = row.duration_ms;
+      target.lastUpdatedAt = row.created_at;
+      if (row.total_tokens > 0 || row.input_tokens > 0 || row.output_tokens > 0) target.source = 'stream-json';
+    }
+    return result;
+  }
+
+  usageSummaries(): Record<string, AccountUsageSummary> {
+    this.db.exec('BEGIN DEFERRED');
+    try {
+      const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
+      const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
+      const summaries = this.readUsageSummaries(accounts);
+      this.db.exec('COMMIT');
+      return summaries;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   }
 
   snapshot(): WorkspaceEnvelope {
@@ -131,6 +242,10 @@ export class WorkspaceStore {
   private write(state: State, version: number) {
     this.db.prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,preferences=excluded.preferences')
       .run(version, JSON.stringify({ compact: state.compact, notifications: state.notifications }));
+    this.db.exec('DELETE FROM workspace_accounts;');
+    for (const [position, acc] of state.accounts.entries()) {
+      this.db.prepare('INSERT INTO workspace_accounts(id,position,data) VALUES(?,?,?)').run(acc.id, position, JSON.stringify(acc));
+    }
     this.db.exec('DELETE FROM workspace_projects;');
     for (const [position, proj] of state.projects.entries()) {
       this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(proj.id, position, JSON.stringify(proj));
@@ -179,8 +294,8 @@ export class WorkspaceStore {
       if (current.version !== request.baseVersion) {
         throw new DeckError('VERSION_CONFLICT', 'The workspace changed in another tab. Review the refreshed board before retrying.');
       }
-      if (action.type === 'handoff.approve' && this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state='queued'").get(action.taskId)) {
-        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel this task’s queued instructions before changing its account.');
+      if (action.type === 'handoff.approve' && this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state IN ('queued','dispatching','running')").get(action.taskId)) {
+        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel or wait for this task’s active/queued instructions before changing its account.');
       }
 
       const runtimeContext: RuntimeContext = {};
@@ -216,8 +331,11 @@ export class WorkspaceStore {
       }
 
       const { state, effects } = applyCommand(current.state, action, request.id, runtimeContext);
+      if (effects.createdProfileId) {
+        prepareProfile(this.root, effects.createdProfileId);
+      }
       if (effects.reset) {
-        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages;');
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_usage_ledger;');
       }
       this.write(state, current.version + 1);
       for (const packet of effects.contexts) {
@@ -231,13 +349,187 @@ export class WorkspaceStore {
         const row = this.db.prepare('SELECT data FROM workspace_dispatches WHERE id=?').get(id) as { data: string } | undefined;
         if (row) {
           this.db.prepare("UPDATE workspace_dispatches SET state='cancelled',data=? WHERE id=?")
-            .run(JSON.stringify({ ...JSON.parse(row.data), state: 'cancelled' }), id);
+            .run(JSON.stringify({ ...JSON.parse(row.data), state: 'cancelled', reason: 'cancelled' }), id);
         }
       }
       this.db.prepare('INSERT INTO workspace_commands(id,request_hash,result_version) VALUES(?,?,?)').run(request.id, hash, current.version + 1);
       const result = this.readSnapshot();
       this.db.exec('COMMIT');
       return { ...result, duplicate: false };
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  markDispatchRunning(dispatchId: string, taskId: string, startedAt: string): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const row = this.db.prepare('SELECT data FROM workspace_dispatches WHERE id=?').get(dispatchId) as { data: string } | undefined;
+      if (!row) throw new DeckError('NOT_QUEUED', 'Dispatch record not found.');
+      const dispatch = JSON.parse(row.data) as Dispatch;
+      const updatedDispatch: Dispatch = { ...dispatch, state: 'running', reason: 'dispatched', startedAt };
+      this.db.prepare("UPDATE workspace_dispatches SET state='running',data=? WHERE id=?").run(JSON.stringify(updatedDispatch), dispatchId);
+
+      const task = snap.state.tasks.find(t => t.id === taskId);
+      if (task) {
+        const msg = task.messages.find(m => m.id === dispatchId);
+        if (msg) msg.delivery = 'running';
+        const accName = snap.state.accounts.find(a => a.id === dispatch.account)?.name ?? dispatch.account;
+        snap.state.activity.unshift({ id: randomUUID(), title: 'Agent turn started', detail: `${task.id} · ${accName} (${task.repo})`, time: startedAt });
+        if (snap.state.activity.length > 200) snap.state.activity.length = 200;
+      }
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  finishDispatch(params: {
+    dispatchId: string;
+    taskId: string;
+    accountId: string;
+    contextId: string;
+    revision: number;
+    outcome: 'completed' | 'failed' | 'rate-limited' | 'cancelled' | 'unknown';
+    assistantText?: string;
+    errorMessage?: string;
+    conversationId?: string;
+    usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; totalTokens?: number; model?: string; durationMs?: number };
+    resetAt?: string | null;
+  }): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const now = new Date().toISOString();
+      const row = this.db.prepare('SELECT data FROM workspace_dispatches WHERE id=?').get(params.dispatchId) as { data: string } | undefined;
+      if (row) {
+        const dispatch = JSON.parse(row.data) as Dispatch;
+        const reason: Dispatch['reason'] =
+          params.outcome === 'completed'
+            ? 'completed'
+            : params.outcome === 'rate-limited'
+              ? 'rate-limited'
+              : params.outcome === 'cancelled'
+                ? 'cancelled'
+                : params.outcome === 'failed'
+                  ? 'process-error'
+                  : 'unknown';
+        const updated: Dispatch = { ...dispatch, state: params.outcome, reason, finishedAt: now };
+        this.db.prepare('UPDATE workspace_dispatches SET state=?,data=? WHERE id=?').run(params.outcome, JSON.stringify(updated), params.dispatchId);
+      }
+
+      const task = snap.state.tasks.find(t => t.id === params.taskId);
+      const account = snap.state.accounts.find(a => a.id === params.accountId);
+
+      const inputTokens = params.usage?.inputTokens ?? 0;
+      const outputTokens = params.usage?.outputTokens ?? 0;
+      const cacheReadTokens = params.usage?.cacheReadTokens ?? 0;
+      const totalTokens = params.usage?.totalTokens ?? inputTokens + outputTokens;
+
+      this.db.prepare(`INSERT INTO workspace_usage_ledger(id,account_id,task_id,dispatch_id,input_tokens,output_tokens,cache_read_tokens,total_tokens,model,duration_ms,outcome,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(
+          randomUUID(),
+          params.accountId,
+          params.taskId,
+          params.dispatchId,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          totalTokens,
+          params.usage?.model ?? null,
+          params.usage?.durationMs ?? null,
+          params.outcome,
+          now,
+        );
+
+      if (task) {
+        const userMsg = task.messages.find(m => m.id === params.dispatchId);
+        if (userMsg) userMsg.delivery = params.outcome;
+        if (params.conversationId) task.conversationId = params.conversationId;
+
+        if (params.assistantText) {
+          task.messages.push({
+            id: randomUUID(),
+            role: 'agent',
+            account: params.accountId,
+            text: redactSecrets(params.assistantText),
+            revision: params.revision,
+            time: now,
+            delivery: params.outcome,
+            contextId: params.contextId,
+            ...(totalTokens > 0 || inputTokens > 0 || outputTokens > 0
+              ? {
+                  usage: {
+                    inputTokens,
+                    outputTokens,
+                    totalTokens,
+                    ...(params.usage?.model ? { model: params.usage.model } : {}),
+                  },
+                }
+              : {}),
+          });
+        } else if (params.outcome === 'rate-limited' || params.outcome === 'failed') {
+          const prefix = params.outcome === 'rate-limited' ? 'Provider rate limit hit' : 'Agent run failed';
+          const detail = redactSecrets(params.errorMessage ?? 'No output returned.');
+          task.messages.push({
+            id: randomUUID(),
+            role: 'system',
+            account: params.accountId,
+            text: `${prefix} (${account?.name ?? params.accountId}): ${detail}`,
+            revision: params.revision,
+            time: now,
+            delivery: params.outcome,
+            contextId: params.contextId,
+          });
+        }
+
+        if (params.outcome === 'rate-limited') {
+          task.blocked = 'Account limit';
+        }
+      }
+
+      if (account) {
+        const summaries = this.readUsageSummaries(snap.state.accounts);
+        const cumulativeTokens = summaries[account.id]?.totalTokens ?? 0;
+        if (params.outcome === 'rate-limited') {
+          account.quotaStatus = 'limited';
+          account.quotaResetAt = params.resetAt ?? null;
+          account.quotaNote = redactSecrets(params.errorMessage ?? 'Rate limit reached');
+        } else if (account.tokenBudget && cumulativeTokens >= account.tokenBudget * 0.8 && account.quotaStatus !== 'limited') {
+          account.quotaStatus = 'warning';
+          account.quotaNote = `Used ${cumulativeTokens.toLocaleString()} of ${account.tokenBudget.toLocaleString()} soft token budget`;
+        } else if (account.quotaStatus === 'unknown' && params.outcome === 'completed') {
+          account.quotaStatus = 'ok';
+        }
+      }
+
+      const accName = account?.name ?? params.accountId;
+      snap.state.activity.unshift({
+        id: randomUUID(),
+        title:
+          params.outcome === 'completed'
+            ? 'Agent turn completed'
+            : params.outcome === 'rate-limited'
+              ? 'Account rate limit reached'
+              : params.outcome === 'cancelled'
+                ? 'Agent run stopped'
+                : 'Agent turn failed',
+        detail: `${params.taskId} · ${accName}${totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ''}`,
+        time: now,
+      });
+      if (snap.state.activity.length > 200) snap.state.activity.length = 200;
+
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch {}
       throw error;

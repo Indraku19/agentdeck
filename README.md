@@ -1,6 +1,6 @@
 # AgentDeck
 
-Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), termasuk project/repository onboarding, Git worktree per task, real diff inspection, dan real repository context indexing. Runtime agent nyata, ACP, isolasi dua akun, dan orkestrasi otomatis belum terhubung; MVP stabil belum dirilis.**
+Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), mendukung minimal 2 akun Antigravity terpisah, eksekusi paralel 2 agent (mis. Backend + Frontend pada worktree terpisah), dan monitoring penggunaan token serta rate limit per akun. Isolasi Keychain macOS penuh untuk akun personal tetap memerlukan konfirmasi pengguna setelah login resmi; jalur packaging Tauri dan adapter Codex/Claude menyusul.**
 
 ## Menjalankan UI & Local Workspace Service
 
@@ -16,32 +16,28 @@ npm run build
 npm run serve
 ```
 
-Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127.0.0.1`), bukan LAN. Opsional: atur `AGENTDECK_ALLOWED_ROOTS` (dipisahkan `;` atau `:`) untuk membatasi direktori tempat repository Git lokal dapat ditautkan.
+Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127.0.0.1`), bukan LAN. Opsional: atur `AGENTDECK_ALLOWED_ROOTS` (dipisahkan `:` / `;`) untuk membatasi direktori tempat repository Git lokal dapat ditautkan.
 
 ## Status Implementasi Saat Ini
 
-### 1. Yang sudah berfungsi (UI + Local Service + SQLite + Git Engine)
+### 1. Yang sudah berfungsi (UI + Local Service + SQLite + Parallel Runtime)
 
-- **Persisten di SQLite (`.agentdeck/workspace.db`)**: daftar project dan repository, state board, task, brief, acceptance criteria, percakapan, antrean instruksi, activity log, context revisions per project, immutable context packets, dan preferences tersimpan terpisah dari `metadata.db` CLI (schema v2 dengan migrasi otomatis dari v1).
-- **Project & repository onboarding**: buat/perbarui/hapus project dengan path repository Git lokal nyata (`validateGitRepo`), lengkap dengan guardrail terhadap path relatif, direktori sistem, non-Git, atau penghapusan repo yang masih dipakai task.
-- **Git worktree terisolasi & real Changes tab**: buat/hapus worktree per task (`agentdeck/<task-id>`) di `.agentdeck/worktrees/`, menolak penghapusan worktree kotor tanpa `force`, serta membaca `git status`/diff preview nyata dengan eksklusi file sensitif (`.env*`, `*.pem`, `credentials.json`, dll.) dan redaksi secret.
-- **Real repository context indexer**: membaca daftar file dan cuplikan aman (`README.md`, `AGENTS.md`, `package.json` non-secret, dll.) dari repository tertaut sambil melewati symlink dan file sensitif; snapshot tertaut dibekukan ke dalam `ContextPacket` immutable saat instruksi diantrekan.
-- **Typed command API & sinkronisasi**: optimistic version checking (`409 VERSION_CONFLICT`), command idempotency (`IDEMPOTENCY_CONFLICT` bila payload berbeda), transaksi SQLite `BEGIN IMMEDIATE`, dan SSE invalidation antar-tab (`/api/events`).
-- **Validasi server-side**: aturan lifecycle (`Backlog → Ready → In progress → Review → Done`), dependensi task, batas 2 slot aktif, kepemilikan akun per turn aktif, serta review evidence sebelum `Done`.
-- **Queue, cancel & explicit handoff**: instruksi baru disimpan sebagai antrean lokal (`Queued — runtime not connected`) tanpa membuat balasan agent palsu, dapat dibatalkan (`instruction.cancel`), dan handoff akun ditolak (`PENDING_INSTRUCTIONS`) sampai antrean sumber diselesaikan/dibatalkan.
-- **Keamanan loopback**: validasi `Host`, `Origin`, `Sec-Fetch-Site`, cookie session `HttpOnly; SameSite=Strict`, batas ukuran body 256 KiB, redaksi pola secret, sanitasi error, serta `Reset sample data` yang hanya mereset `workspace.db`.
+- **Multi-account Antigravity & Auth Capability Gate**: profil terisolasi (`account-a`, `account-b`, atau profil tambahan via UI) dengan direktori privat `0700` dan environment `env -i` terpisah (`HOME`/`GEMINI_HOME`/`XDG`). Login tetap lewat CLI resmi `agy` (diluncurkan via `cmux` bila tersedia atau perintah terminal terisolasi), dan dispatch menolak akun `unverified` (`AUTH_UNVERIFIED`) atau `collision-detected` (`AUTH_COLLISION`) sampai pengguna mengonfirmasi identitas.
+- **Eksekusi Paralel 2 Agent ([src/workspace/agy-adapter.ts](file:///Users/indra/Documents/mindrakusuma/agentdeck/src/workspace/agy-adapter.ts), [src/workspace/runtime.ts](file:///Users/indra/Documents/mindrakusuma/agentdeck/src/workspace/runtime.ts))**: menjalankan hingga 2 proses `agy --print --output-format stream-json` secara bersamaan lewat `POST /api/runtime/dispatch` atau `POST /api/runtime/dispatch-parallel` dengan batasan ketat: maks 2 slot aktif (`CAPACITY`), 1 run per akun (`ACCOUNT_BUSY`), dan larangan berbagi direktori kerja (`WORKDIR_COLLISION` — tiap task memakai worktree Git terisolasi).
+- **Monitoring Token & Rate Limit (`workspace_usage_ledger`)**: mencatat input/output/cache/total token, model terakhir, jumlah turn, dan hit `429` rate limit per akun secara persisten di SQLite. Mendukung soft token budget per akun (status `warning` pada >=80%) dan isolasi `429` (`limited` + `task.blocked = 'Account limit'`) **tanpa auto-rotation antar akun** — handoff ke akun lain tetap eksplisit oleh pengguna.
+- **Git worktree terisolasi & real Diff/Indexer**: buat/hapus worktree per task (`agentdeck/<task-id>`) di `.agentdeck/worktrees/`, inspeksi diff nyata tanpa file sensitif, dan indexing repository nyata untuk `ContextPacket` immutable.
+- **Persisten di SQLite (`.agentdeck/workspace.db`)**: schema v3 (migrasi otomatis dari v1/v2), optimistic version checking (`409 VERSION_CONFLICT`), command idempotency, dan SSE invalidation antar-tab (`/api/events`).
 
-### 2. Data sample / fixture yang masih digunakan
+### 2. Data sample & batas yang masih berlaku
 
-- **Profil akun & project bawaan**: akun `Personal` / `Work` dan tiga project seed awal (`Commerce Platform`, `Developer Docs`, `Playground`) masih berupa fixture demo bila belum ditautkan ke repository lokal (`sourceStatus: 'sample-fixture'`).
-- **Recorded checks**: angka `checks` pada kartu task masih data sample; eksekusi test runner otomatis belum dihubungkan ke UI.
+- **Data sample bawaan**: project seed awal (`Commerce Platform`, `Developer Docs`, `Playground`) berstatus `sample-fixture` sampai ditautkan ke repo Git lokal; angka `checks` pada task masih data sample sampai test runner otomatis dihubungkan.
+- **Batasan isolasi & kebijakan consumer**: `HOME`/`GEMINI_HOME` memisahkan file profil lokal saja dan tidak menjamin isolasi macOS Keychain; status akun mengandalkan konfirmasi pengguna setelah login resmi. Lihat [two-account-protocol.md](docs/research/two-account-protocol.md) dan [FAQ Google](https://antigravity.google/docs/faq).
 
-### 3. Yang masih pending (belum terhubung)
+### 3. Yang masih pending (Milestone berikutnya)
 
-- **Isolasi autentikasi dua akun & policy gate (Milestone 3)**: pembuktian isolasi sesi/refresh macOS dan kepatuhan terhadap [FAQ Google](https://antigravity.google/docs/faq) mengenai consumer wrapper belum dinyatakan lulus.
-- **Runtime Dispatcher & Provider Adapter (Milestone 4)**: belum ada proses provider nyata (`agy` / ACP) yang dijalankan dari UI; instruksi hanya mengantre secara lokal.
-- **Orkestrasi & workflow engine nyata (Milestone 5)**: tiga mode workflow pada draft planner saat ini menyimpan metadata rencana ke Backlog saja tanpa mengeksekusi agent otomatis.
-- **Adapter Codex CLI, Claude Code & desktop Tauri (Milestone 6–7)**: direncanakan pada milestone berikutnya.
+- **Recorded test checks & workflow scheduler nyata (Milestone 4.5–5)**: eksekusi otomatis tiga mode workflow (`Manual`, `Plan & approve`, `Automatic`) dan pengisian evidence `checks` dari command test nyata.
+- **Adapter Codex CLI & Claude Code (Milestone 6)**: dukungan multi-provider setelah Antigravity.
+- **Desktop Tauri & soak test macOS ARM64 (Milestone 7)**.
 
 [Panduan UI dan alur persistence](docs/ui-prototype.md).
 
@@ -59,10 +55,6 @@ npm run agentdeck -- start account-a --experimental
 npm run agentdeck -- start account-b --experimental
 npm run agentdeck -- sessions
 ```
-
-Jalankan start/focus/stop dari terminal **cmux** yang diizinkan socket default. `init` membuat profil privat dan SQLite metadata di `.agentdeck/metadata.db`. `plan` hanya menampilkan command. Direktori berbeda **tidak** menjamin isolasi macOS Keychain.
-
-Core yang tersedia: profile registry, maksimal dua managed sessions, create/list/focus/stop/reconcile, initial prompt melalui file, dan recovery reservasi unknown. `workspace-open` mengonfirmasi workspace saja, bukan login/readiness. Tidak ada terminal emulator, daemon, token import atau rotasi akun.
 
 **[Ikuti panduan tes manual](docs/manual-testing.md)** untuk login, popup Keychain, restart, concurrency, dan hasil yang perlu dilaporkan. Terminal yang sudah dibuka manual tidak diimpor/dihentikan oleh manager.
 

@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialState } from './model';
-import type { ContextPacket, ProjectIndexReport, TaskChanges, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/commands.ts';
+import type {
+  ActiveRunSummary,
+  ContextPacket,
+  LoginLaunchResult,
+  ProjectIndexReport,
+  TaskChanges,
+  WorkspaceCommand,
+  WorkspaceEnvelope,
+} from '../../shared/commands.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
@@ -14,7 +22,17 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
   state: initialState,
   runtime: {
     connected: false,
+    mode: 'standby',
     reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.',
+    agyAvailable: false,
+    agyVersion: null,
+    acpSupported: false,
+    printSupported: false,
+    cmuxAvailable: false,
+    cmuxSocketReachable: false,
+    maxConcurrency: 2,
+    activeRuns: [],
+    usageByAccount: {},
   },
 };
 
@@ -267,6 +285,116 @@ export function useWorkspace() {
     [],
   );
 
+  const launchAccountLogin = useCallback(
+    async (accountId: string): Promise<LoginLaunchResult | null> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/launch`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginLaunchResult & { message?: string }) | null;
+        if (!response.ok || !payload) {
+          setError(payload?.message ?? 'Could not prepare official login.');
+          updateStatusKind('error');
+          return null;
+        }
+        return payload;
+      } catch {
+        setError('Could not reach local service to launch login.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const dispatchInstruction = useCallback(
+    async (params: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): Promise<ActiveRunSummary | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch('/api/runtime/dispatch', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const payload = (await response.json().catch(() => null)) as { run?: ActiveRunSummary; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        if (!response.ok || !payload?.run) {
+          setError(payload?.message ?? 'Could not dispatch instruction.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.run;
+      } catch {
+        setError('Could not reach local service to dispatch instruction.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const dispatchParallel = useCallback(
+    async (items: Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }>): Promise<ActiveRunSummary[] | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch('/api/runtime/dispatch-parallel', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        const payload = (await response.json().catch(() => null)) as { runs?: ActiveRunSummary[]; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        if (!response.ok || !payload?.runs) {
+          setError(payload?.message ?? 'Could not start parallel runs.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.runs;
+      } catch {
+        setError('Could not reach local service for parallel dispatch.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const stopRun = useCallback(
+    async (runId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/runtime/runs/${encodeURIComponent(runId)}/stop`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+          setError(payload?.message ?? 'Could not stop active run.');
+          updateStatusKind('error');
+          return false;
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to stop active run.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
   return {
     state: snapshot.state,
     version: snapshot.version,
@@ -281,5 +409,9 @@ export function useWorkspace() {
     fetchContextPacket,
     fetchTaskChanges,
     fetchProjectIndex,
+    launchAccountLogin,
+    dispatchInstruction,
+    dispatchParallel,
+    stopRun,
   };
 }
