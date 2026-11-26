@@ -4,6 +4,7 @@ import type {
   ActiveRunSummary,
   ContextPacket,
   LoginLaunchResult,
+  LoginSessionState,
   ProjectIndexReport,
   TaskChanges,
   WorkspaceCommand,
@@ -32,6 +33,7 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
     cmuxSocketReachable: false,
     maxConcurrency: 2,
     activeRuns: [],
+    activeLogin: null,
     usageByAccount: {},
   },
 };
@@ -106,15 +108,17 @@ export function useWorkspace() {
         }
         events = new EventSource('/api/events');
         events.onmessage = (event) => {
+          let forceRefresh = false;
           try {
-            const payload = JSON.parse(event.data) as { version?: unknown };
-            if (typeof payload.version === 'number' && payload.version <= version.current) {
+            const payload = JSON.parse(event.data) as { version?: unknown; runtimeEvent?: unknown };
+            forceRefresh = payload.runtimeEvent === true;
+            if (!forceRefresh && typeof payload.version === 'number' && payload.version <= version.current) {
               return;
             }
           } catch {
             // Fall through to refresh on malformed event payload.
           }
-          void refresh().catch(() => {
+          void refresh(forceRefresh).catch(() => {
             if (!stopped) setConnection('offline');
           });
         };
@@ -310,6 +314,79 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const startAccountLogin = useCallback(
+    async (accountId: string): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/start`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginSessionState & { message?: string }) | null;
+        if (!response.ok || !payload || !payload.flowId) {
+          return { ok: false, message: payload?.message ?? 'Could not start official Google sign-in.' };
+        }
+        return { ok: true, flow: payload };
+      } catch {
+        return { ok: false, message: 'Could not reach local service to start Google sign-in.' };
+      }
+    },
+    [],
+  );
+
+  const getAccountLoginStatus = useCallback(async (accountId: string): Promise<LoginSessionState | null> => {
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/status`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return null;
+      const payload = (await response.json().catch(() => null)) as { flow?: LoginSessionState | null } | null;
+      return payload?.flow ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const completeAccountLogin = useCallback(
+    async (
+      accountId: string,
+      flowId: string,
+      answer: string,
+    ): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/complete`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ flowId, answer }),
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginSessionState & { message?: string }) | null;
+        if (!response.ok || !payload || !payload.flowId) {
+          return { ok: false, message: payload?.message ?? 'Verification failed. Check the code and try again.' };
+        }
+        return { ok: true, flow: payload };
+      } catch {
+        return { ok: false, message: 'Could not reach local service to verify sign-in.' };
+      }
+    },
+    [],
+  );
+
+  const cancelAccountLogin = useCallback(async (accountId: string, flowId?: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/cancel`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(flowId ? { flowId } : {}),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const dispatchInstruction = useCallback(
     async (params: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): Promise<ActiveRunSummary | null> => {
       setError('');
@@ -410,6 +487,10 @@ export function useWorkspace() {
     fetchTaskChanges,
     fetchProjectIndex,
     launchAccountLogin,
+    startAccountLogin,
+    getAccountLoginStatus,
+    completeAccountLogin,
+    cancelAccountLogin,
     dispatchInstruction,
     dispatchParallel,
     stopRun,

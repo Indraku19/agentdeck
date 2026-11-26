@@ -59,7 +59,13 @@ import {
   defaultAccounts,
 } from "./model";
 import type { AccountId, AccountProfile, Page, Status, Task } from "./model";
-import type { ContextPacket, LoginLaunchResult, ProjectIndexReport, TaskChanges } from "../../shared/commands.ts";
+import type {
+  ContextPacket,
+  LoginLaunchResult,
+  LoginSessionState,
+  ProjectIndexReport,
+  TaskChanges,
+} from "../../shared/commands.ts";
 import { useWorkspace } from "./useWorkspace";
 
 const formatTime = (value: string) => {
@@ -174,6 +180,10 @@ export function App() {
     fetchTaskChanges,
     fetchProjectIndex,
     launchAccountLogin,
+    startAccountLogin,
+    getAccountLoginStatus,
+    completeAccountLogin,
+    cancelAccountLogin,
     dispatchInstruction,
     dispatchParallel,
     stopRun,
@@ -210,6 +220,11 @@ export function App() {
   const [newAccountLabel, setNewAccountLabel] = useState("");
   const [newAccountBudget, setNewAccountBudget] = useState("");
   const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [loginAccountId, setLoginAccountId] = useState<string | null>(null);
+  const [loginFlow, setLoginFlow] = useState<LoginSessionState | null>(null);
+  const [loginCode, setLoginCode] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginModalError, setLoginModalError] = useState("");
   const [loginLaunch, setLoginLaunch] = useState<LoginLaunchResult | null>(null);
   const [handoffAccount, setHandoffAccount] = useState<AccountId>("work");
   const [handoffText, setHandoffText] = useState("");
@@ -298,6 +313,29 @@ export function App() {
       cancelled = true;
     };
   }, [connection, page, activeProjectId, current?.project, tab, fetchProjectIndex]);
+  useEffect(() => {
+    if (
+      dialog !== "google-login" ||
+      !loginAccountId ||
+      !loginFlow ||
+      (loginFlow.phase !== "starting" && loginFlow.phase !== "verifying")
+    ) {
+      return;
+    }
+    let stopped = false;
+    const poll = () => {
+      void getAccountLoginStatus(loginAccountId).then((next) => {
+        if (!stopped && next) {
+          setLoginFlow(next);
+        }
+      });
+    };
+    const timer = setInterval(poll, 1000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [dialog, loginAccountId, loginFlow?.flowId, loginFlow?.phase, getAccountLoginStatus]);
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       const input =
@@ -1169,6 +1207,9 @@ export function App() {
                       <div className="account-card-top">
                         <Avatar account={a.id} accountsList={state.accounts} />
                         <div className="account-badges">
+                          {runtime.activeLogin?.accountId === a.id && (
+                            <span className="badge mint">Signing in…</span>
+                          )}
                           <span
                             className={`badge ${
                               a.authState === "user-confirmed"
@@ -1304,19 +1345,26 @@ export function App() {
                       <div className="account-actions">
                         <button
                           className="button primary"
-                          onClick={async () => {
-                            const launch = await launchAccountLogin(a.id);
-                            if (!launch) return;
-                            setLoginLaunch(launch);
-                            if (launch.launched) {
-                              setToast(`Official login terminal opened in cmux for ${a.name}.`);
-                            } else {
-                              setDialog("login-command");
-                            }
+                          onClick={() => {
+                            setLoginAccountId(a.id);
+                            setLoginFlow(null);
+                            setLoginCode("");
+                            setLoginModalError("");
+                            setLoginLaunch(null);
+                            setLoginBusy(true);
+                            setDialog("google-login");
+                            void startAccountLogin(a.id).then((res) => {
+                              setLoginBusy(false);
+                              if (res.ok) {
+                                setLoginFlow(res.flow);
+                              } else {
+                                setLoginModalError(res.message);
+                              }
+                            });
                           }}
                         >
-                          <Terminal size={14} />
-                          Launch official login
+                          <ExternalLink size={14} />
+                          Sign in with Google
                         </button>
                         {a.authState !== "user-confirmed" && (
                           <button
@@ -2796,34 +2844,274 @@ export function App() {
         </div>
       </Modal>
       <Modal
-        wide
-        open={dialog === "login-command" && loginLaunch !== null}
-        onClose={() => setDialog(null)}
-        title={`Official login · ${loginLaunch?.profileId ?? ""}`}
-        description={loginLaunch?.reason ?? ""}
+        open={dialog === "google-login" && loginAccountId !== null}
+        onClose={() => {
+          const closingAccountId = loginAccountId;
+          const closingFlow = loginFlow;
+          if (
+            closingAccountId &&
+            closingFlow &&
+            (closingFlow.phase === "starting" ||
+              closingFlow.phase === "waiting-code" ||
+              closingFlow.phase === "verifying")
+          ) {
+            void cancelAccountLogin(closingAccountId, closingFlow.flowId);
+          }
+          setDialog(null);
+          setLoginAccountId(null);
+          setLoginFlow(null);
+          setLoginCode("");
+          setLoginModalError("");
+          setLoginBusy(false);
+        }}
+        title={`Sign in to Antigravity · ${state.accounts.find((item) => item.id === loginAccountId)?.name ?? loginAccountId ?? ""}`}
+        description="Sign in directly with Google using the official Antigravity CLI profile, without touching raw tokens."
       >
-        {loginLaunch && (
-          <div className="dialog-form">
-            <div className="notice">
-              <ShieldCheck size={17} />
-              <p>{loginLaunch.warning}</p>
+        {(() => {
+          const targetAccount = state.accounts.find((item) => item.id === loginAccountId);
+          const activePhase = loginFlow?.phase;
+          const isCancellable =
+            activePhase === "starting" ||
+            activePhase === "waiting-code" ||
+            activePhase === "verifying";
+
+          return (
+            <div className="dialog-form">
+              {(loginModalError ||
+                activePhase === "failed" ||
+                activePhase === "expired" ||
+                activePhase === "cancelled") && (
+                <div className="dialog-alert" role="alert">
+                  <AlertCircle size={15} />
+                  <span>{loginModalError || loginFlow?.message}</span>
+                </div>
+              )}
+
+              {(!loginFlow && loginBusy) || activePhase === "starting" ? (
+                <div className="login-status-box">
+                  <LoaderCircle size={17} className="spin" />
+                  <div>
+                    <strong>Preparing official Google sign-in…</strong>
+                    <p>Starting isolated Antigravity sign-in session.</p>
+                  </div>
+                </div>
+              ) : null}
+
+              {activePhase === "waiting-code" && loginFlow && (
+                <div className="login-steps">
+                  <div className="login-step">
+                    <div className="login-step-head">
+                      <span className="login-step-badge">1</span>
+                      <strong>Open Google sign-in in your browser</strong>
+                    </div>
+                    <p className="muted" style={{ fontSize: "12px", margin: 0 }}>
+                      Sign in with your Google account, then copy the verification code or the full callback page URL.
+                    </p>
+                    {loginFlow.authUrl && (
+                      <div>
+                        <a
+                          className="button primary"
+                          href={loginFlow.authUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={14} />
+                          Continue with Google
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  <form
+                    className="login-step"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!loginAccountId || !loginFlow || !loginCode.trim() || loginBusy) return;
+                      setLoginBusy(true);
+                      setLoginModalError("");
+                      const res = await completeAccountLogin(
+                        loginAccountId,
+                        loginFlow.flowId,
+                        loginCode.trim(),
+                      );
+                      setLoginBusy(false);
+                      if (res.ok) {
+                        setLoginCode("");
+                        setLoginFlow(res.flow);
+                      } else {
+                        setLoginModalError(res.message);
+                      }
+                    }}
+                  >
+                    <div className="login-step-head">
+                      <span className="login-step-badge">2</span>
+                      <strong>Paste verification code or callback URL</strong>
+                    </div>
+                    <div className="login-code-row">
+                      <input
+                        autoFocus
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label="Google verification code or callback URL"
+                        placeholder="Paste code or https://antigravity.google/oauth-callback?code=…"
+                        value={loginCode}
+                        onChange={(e) => setLoginCode(e.target.value)}
+                      />
+                      <button
+                        className="button primary"
+                        type="submit"
+                        disabled={loginBusy || !loginCode.trim()}
+                      >
+                        <Check size={14} />
+                        {loginBusy ? "Verifying…" : "Verify & sign in"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {activePhase === "verifying" && (
+                <div className="login-status-box">
+                  <LoaderCircle size={17} className="spin" />
+                  <div>
+                    <strong>Verifying sign-in with Antigravity…</strong>
+                    <p>Completing token exchange inside the official CLI.</p>
+                  </div>
+                </div>
+              )}
+
+              {activePhase === "signed-in" && targetAccount && (
+                <div className="login-success-box">
+                  <CircleCheck size={18} />
+                  <div>
+                    <strong>Google sign-in completed for {targetAccount.name}.</strong>
+                    <p>{loginFlow?.warning}</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="dialog-footer">
+                <span>Profile: {targetAccount?.profileId ?? loginAccountId}</span>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  {isCancellable && loginAccountId && loginFlow && (
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={loginBusy}
+                      onClick={async () => {
+                        setLoginBusy(true);
+                        await cancelAccountLogin(loginAccountId, loginFlow.flowId);
+                        setLoginBusy(false);
+                        setDialog(null);
+                        setLoginAccountId(null);
+                        setLoginFlow(null);
+                        setLoginCode("");
+                        setLoginModalError("");
+                      }}
+                    >
+                      Cancel sign-in
+                    </button>
+                  )}
+
+                  {(activePhase === "failed" ||
+                    activePhase === "expired" ||
+                    activePhase === "cancelled" ||
+                    (!loginFlow && !loginBusy && Boolean(loginModalError))) &&
+                    loginAccountId && (
+                      <button
+                        type="button"
+                        className="button primary"
+                        disabled={loginBusy}
+                        onClick={async () => {
+                          setLoginBusy(true);
+                          setLoginModalError("");
+                          setLoginFlow(null);
+                          setLoginCode("");
+                          const res = await startAccountLogin(loginAccountId);
+                          setLoginBusy(false);
+                          if (res.ok) setLoginFlow(res.flow);
+                          else setLoginModalError(res.message);
+                        }}
+                      >
+                        Try again
+                      </button>
+                    )}
+
+                  {activePhase === "signed-in" && targetAccount && (
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={saving}
+                      onClick={async () => {
+                        const res = await execute({
+                          type: "account.auth.set",
+                          accountId: targetAccount.id,
+                          authState: "user-confirmed",
+                          agyVersion: runtime.agyVersion ?? undefined,
+                        });
+                        if (!res.ok) return;
+                        setDialog(null);
+                        setLoginAccountId(null);
+                        setLoginFlow(null);
+                        setLoginCode("");
+                        setLoginModalError("");
+                        setToast(`${targetAccount.name} signed in and activated for runtime dispatch.`);
+                      }}
+                    >
+                      <Check size={14} />
+                      Confirm & activate account
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <details className="login-advanced">
+                <summary>Advanced: cmux or manual terminal fallback</summary>
+                <div className="login-advanced-body">
+                  <p className="muted" style={{ fontSize: "11px", margin: 0 }}>
+                    {loginFlow?.warning ??
+                      "Separate HOME isolates files only, not macOS Keychain. Never weaken cmux socket security or copy raw OAuth tokens."}
+                  </p>
+                  {!loginLaunch ? (
+                    <div>
+                      <button
+                        type="button"
+                        className="button subtle"
+                        onClick={async () => {
+                          if (!loginAccountId) return;
+                          const launch = await launchAccountLogin(loginAccountId);
+                          if (!launch) return;
+                          setLoginLaunch(launch);
+                          if (launch.launched) {
+                            setToast(`Opened isolated login terminal in cmux for ${targetAccount?.name ?? loginAccountId}.`);
+                          }
+                        }}
+                      >
+                        <Terminal size={13} />
+                        Open in cmux / show terminal command
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="muted" style={{ fontSize: "11px", margin: 0 }}>
+                        {loginLaunch.reason}
+                      </p>
+                      <label>
+                        Isolated profile command
+                        <textarea readOnly className="handoff-text" value={loginLaunch.command} />
+                      </label>
+                      <label>
+                        cmux workspace command
+                        <textarea readOnly value={loginLaunch.cmuxCommand} />
+                      </label>
+                    </>
+                  )}
+                </div>
+              </details>
             </div>
-            <label>
-              Run inside a cmux terminal (isolated profile environment)
-              <textarea readOnly className="handoff-text" value={loginLaunch.command} />
-            </label>
-            <label>
-              Or launch a new cmux workspace from a cmux shell
-              <textarea readOnly value={loginLaunch.cmuxCommand} />
-            </label>
-            <div className="dialog-footer">
-              <span>Profile workspace: {loginLaunch.cwd}</span>
-              <button className="button primary" onClick={() => setDialog(null)}>
-                Done
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
       <Modal
         open={dialog === "new-account"}

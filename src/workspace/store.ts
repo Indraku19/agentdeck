@@ -25,6 +25,7 @@ const STANDBY_RUNTIME = {
   cmuxSocketReachable: false,
   maxConcurrency: 2 as const,
   activeRuns: [],
+  activeLogin: null,
   usageByAccount: {},
 };
 

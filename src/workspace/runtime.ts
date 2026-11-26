@@ -5,9 +5,10 @@ import { executable } from '../doctor.ts';
 import { DeckError } from '../errors.ts';
 import { candidateCommand, shellQuote } from '../poc.ts';
 import { prepareProfile, profilePaths } from '../profiles.ts';
-import type { ActiveRunSummary, LoginLaunchResult, RuntimeStatus } from '../../shared/commands.ts';
+import type { ActiveRunSummary, LoginLaunchResult, LoginSessionState, RuntimeStatus } from '../../shared/commands.ts';
 import { formatTurnPrompt } from './agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
+import { OfficialLoginManager } from './login.ts';
 import type { WorkspaceStore } from './store.ts';
 
 type ActiveRunRecord = {
@@ -21,18 +22,28 @@ export class WorkspaceRuntime {
   private readonly adapter: RuntimeAdapter;
   private readonly cmuxFactory?: (binary: string) => Cmux;
   private readonly onStateChange?: (version: number) => void;
+  private readonly loginManager: OfficialLoginManager;
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
 
   constructor(options: {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
+    agyPath?: string | null;
+    loginDeadlineMs?: number;
     cmuxFactory?: (binary: string) => Cmux;
     onStateChange?: (version: number) => void;
+    onRuntimeChange?: () => void;
   }) {
     this.store = options.store;
     this.adapter = options.adapter;
     this.cmuxFactory = options.cmuxFactory;
     this.onStateChange = options.onStateChange;
+    this.loginManager = new OfficialLoginManager({
+      dataRoot: options.store.root,
+      agyPath: options.agyPath,
+      deadlineMs: options.loginDeadlineMs,
+      onStateChange: options.onRuntimeChange,
+    });
   }
 
   status(): RuntimeStatus {
@@ -47,7 +58,7 @@ export class WorkspaceRuntime {
     if (!caps.agyAvailable) {
       reason = 'Official agy CLI was not detected on this machine. Instructions remain queued.';
     } else if (confirmedCount === 0) {
-      reason = 'agy CLI detected, but no Antigravity account login is confirmed yet. Launch official login in Accounts.';
+      reason = 'agy CLI detected, but no Antigravity account login is confirmed yet. Sign in with Google in Accounts.';
     } else {
       reason = `Runtime ready (${this.adapter.mode}) · ${confirmedCount} confirmed account${confirmedCount === 1 ? '' : 's'} · max 2 concurrent slots.`;
     }
@@ -64,8 +75,60 @@ export class WorkspaceRuntime {
       cmuxSocketReachable: caps.cmuxSocketReachable,
       maxConcurrency: 2,
       activeRuns: Array.from(this.activeRuns.values()).map((r) => ({ ...r.summary })),
+      activeLogin: this.loginManager.summary(),
       usageByAccount,
     };
+  }
+
+  private resolveAccount(accountId: string) {
+    const account = this.store.snapshot().state.accounts.find((a) => a.id === accountId);
+    if (!account) throw new DeckError('ACCOUNT_NOT_FOUND', 'Account not found.');
+    return account;
+  }
+
+  async startOfficialLogin(accountId: string, ownerSession: string): Promise<LoginSessionState> {
+    const account = this.resolveAccount(accountId);
+    return this.loginManager.start({
+      accountId: account.id,
+      profileId: account.profileId,
+      ownerSession,
+    });
+  }
+
+  getOfficialLoginStatus(accountId: string, ownerSession: string): LoginSessionState | null {
+    const account = this.resolveAccount(accountId);
+    return this.loginManager.status({
+      accountId: account.id,
+      ownerSession,
+    });
+  }
+
+  async completeOfficialLogin(
+    accountId: string,
+    ownerSession: string,
+    flowId: string,
+    answer: string,
+  ): Promise<LoginSessionState> {
+    const account = this.resolveAccount(accountId);
+    return this.loginManager.complete({
+      accountId: account.id,
+      ownerSession,
+      flowId,
+      answer,
+    });
+  }
+
+  async cancelOfficialLogin(
+    accountId: string,
+    ownerSession: string,
+    flowId?: string,
+  ): Promise<{ cancelled: boolean; flowId: string }> {
+    const account = this.resolveAccount(accountId);
+    return this.loginManager.cancel({
+      accountId: account.id,
+      ownerSession,
+      flowId,
+    });
   }
 
   launchOfficialLogin(accountId: string): LoginLaunchResult {
@@ -357,6 +420,7 @@ export class WorkspaceRuntime {
   }
 
   close() {
+    this.loginManager.close();
     for (const active of this.activeRuns.values()) {
       active.stopping = true;
       active.handle.stop();

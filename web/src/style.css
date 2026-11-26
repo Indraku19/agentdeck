@@ -3043,3 +3043,101 @@ h1 {
   font-weight: 550;
   text-decoration: underline;
 }
+.login-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.login-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #161a20;
+}
+.login-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.login-step-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  background: #1a2d26;
+  color: var(--mint);
+  border: 1px solid #2e5345;
+  flex-shrink: 0;
+}
+.login-code-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.login-code-row input {
+  flex: 1;
+  min-width: 0;
+}
+.login-status-box,
+.login-success-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #161a20;
+}
+.login-success-box {
+  border-color: #2f5646;
+  background: #182721;
+  color: var(--mint);
+}
+.login-status-box strong,
+.login-success-box strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 3px;
+}
+.login-status-box p,
+.login-success-box p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.login-advanced {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.login-advanced summary {
+  cursor: pointer;
+  user-select: none;
+}
+.login-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.spin {
+  animation: agentdeck-spin 1s linear infinite;
+}
+@keyframes agentdeck-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

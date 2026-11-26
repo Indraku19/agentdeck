@@ -20,7 +20,7 @@ Then open `http://127.0.0.1:4317/`.
 
 ## Implemented flows
 
-- **Multi-account Antigravity management & auth gate**: register isolated `0700` profiles (`account-a`, `account-b`, or new profiles), launch official `agy` login in `cmux` (or copy the strict `env -i` command), and confirm login identity (`user-confirmed`) or report collision (`collision-detected`) before runtime dispatch is allowed.
+- **Multi-account Antigravity management & auth gate**: register isolated `0700` profiles (`account-a`, `account-b`, or new profiles), sign in via the in-app **Sign in with Google** modal backed by official `agy acp --login` (with optional collapsible `cmux`/manual terminal fallback), and confirm login identity (`user-confirmed`) or report collision (`collision-detected`) before runtime dispatch is allowed. Raw OAuth URLs, authorization codes, and tokens are never stored in SQLite or logged.
 - **Parallel 2-agent execution**: run up to 2 confirmed Antigravity accounts simultaneously via `Run now` on queued instructions or `Run 2 queued tasks in parallel` in the runtime slots modal. Server enforces max 2 active runs (`CAPACITY`), 1 run per account (`ACCOUNT_BUSY`), and isolated working directories (`WORKDIR_COLLISION`).
 - **Token & rate-limit monitoring**: displays observed `stream-json` input/output/total tokens, turn counts, rate-limit (`429`) hits, last model, and configurable soft token budgets per account. A rate limit blocks only that account and task without auto-rotating to another account.
 - **Project onboarding, Git worktrees & Context Indexer**: link local Git repositories, isolate per-task worktrees (`agentdeck/<task-id>`), inspect redacted worktree diffs, and freeze indexed repository snapshots into immutable `ContextPacket` records.

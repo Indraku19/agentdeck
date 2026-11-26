@@ -9,7 +9,12 @@ import { AgyPrintAdapter } from './agy-adapter.ts';
 import type { RuntimeAdapter } from './agy-adapter.ts';
 import { WorkspaceRuntime } from './runtime.ts';
 import { WorkspaceStore } from './store.ts';
-import { parseDispatchItem, parseDispatchParallelBody } from './validation.ts';
+import {
+  parseDispatchItem,
+  parseDispatchParallelBody,
+  parseLoginCancelBody,
+  parseLoginCompleteBody,
+} from './validation.ts';
 
 const COOKIE = 'agentdeck_local_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -62,14 +67,15 @@ export function createWorkspaceService(options: {
   devOrigins?: string[];
   allowedRepoRoots?: string[];
   runtimeAdapter?: RuntimeAdapter;
+  agyPath?: string | null;
+  loginDeadlineMs?: number;
   cmuxFactory?: (binary: string) => Cmux;
 }) {
   const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
   const sessions = new Map<string, number>();
   const streams = new Set<ServerResponse>();
 
-  const broadcastVersion = (version: number) => {
-    const payload = `data: ${JSON.stringify({ version })}\n\n`;
+  const writeStreamPayload = (payload: string) => {
     for (const stream of streams) {
       if (stream.destroyed || stream.writableEnded) {
         streams.delete(stream);
@@ -83,12 +89,24 @@ export function createWorkspaceService(options: {
     }
   };
 
-  const adapter = options.runtimeAdapter ?? new AgyPrintAdapter({ dataRoot: store.root });
+  const broadcastVersion = (version: number) => {
+    writeStreamPayload(`data: ${JSON.stringify({ version })}\n\n`);
+  };
+
+  const broadcastRuntime = () => {
+    const version = store.snapshot().version;
+    writeStreamPayload(`data: ${JSON.stringify({ version, runtimeEvent: true })}\n\n`);
+  };
+
+  const adapter = options.runtimeAdapter ?? new AgyPrintAdapter({ dataRoot: store.root, agyPath: options.agyPath });
   const runtime = new WorkspaceRuntime({
     store,
     adapter,
+    agyPath: options.agyPath,
+    loginDeadlineMs: options.loginDeadlineMs,
     cmuxFactory: options.cmuxFactory,
     onStateChange: broadcastVersion,
+    onRuntimeChange: broadcastRuntime,
   });
 
   const authenticated = (req: IncomingMessage) => {
@@ -151,7 +169,8 @@ export function createWorkspaceService(options: {
           json(res, 200, { status: 'connected', runtimeConnected: status.connected });
           return;
         }
-        if (!authenticated(req)) {
+        const sessionToken = authenticated(req);
+        if (!sessionToken) {
           json(res, 401, { code: 'SESSION_REQUIRED', message: 'Reconnect to the local service.' });
           return;
         }
@@ -164,12 +183,33 @@ export function createWorkspaceService(options: {
           json(res, 200, runtime.status());
           return;
         }
-        const loginMatch = /^\/api\/accounts\/([^/]+)\/login\/launch$/.exec(url.pathname);
-        if (loginMatch && req.method === 'POST') {
-          const accountId = decodePathSegment(loginMatch[1]);
+        const loginActionMatch = /^\/api\/accounts\/([^/]+)\/login\/(launch|start|status|complete|cancel)$/.exec(url.pathname);
+        if (loginActionMatch) {
+          const accountId = decodePathSegment(loginActionMatch[1]);
           if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
-          json(res, 200, runtime.launchOfficialLogin(accountId));
-          return;
+          const action = loginActionMatch[2];
+          if (action === 'launch' && req.method === 'POST') {
+            json(res, 200, runtime.launchOfficialLogin(accountId));
+            return;
+          }
+          if (action === 'start' && req.method === 'POST') {
+            json(res, 200, await runtime.startOfficialLogin(accountId, sessionToken));
+            return;
+          }
+          if (action === 'status' && req.method === 'GET') {
+            json(res, 200, { flow: runtime.getOfficialLoginStatus(accountId, sessionToken) });
+            return;
+          }
+          if (action === 'complete' && req.method === 'POST') {
+            const body = parseLoginCompleteBody(await readJsonBody(req));
+            json(res, 200, await runtime.completeOfficialLogin(accountId, sessionToken, body.flowId, body.answer));
+            return;
+          }
+          if (action === 'cancel' && req.method === 'POST') {
+            const body = parseLoginCancelBody(await readJsonBody(req));
+            json(res, 200, await runtime.cancelOfficialLogin(accountId, sessionToken, body.flowId));
+            return;
+          }
         }
         if (url.pathname === '/api/runtime/dispatch' && req.method === 'POST') {
           const input = parseDispatchItem(await readJsonBody(req));
@@ -342,6 +382,8 @@ export function createWorkspaceService(options: {
         'CAPACITY',
         'WORKDIR_COLLISION',
         'ACCOUNT_EXISTS',
+        'LOGIN_IN_PROGRESS',
+        'LOGIN_NOT_ACTIVE',
       ];
       const status =
         safe.code === 'JSON_REQUIRED'
@@ -360,7 +402,7 @@ export function createWorkspaceService(options: {
       json(res, status, { code: safe.code, message: safe.message });
     }
   });
-  server.requestTimeout = 10000;
+  server.requestTimeout = 20000;
   server.headersTimeout = 10000;
   return {
     server,
