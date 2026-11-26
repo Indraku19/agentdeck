@@ -1,0 +1,23 @@
+{
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v24.21.0",
+  "agy": {
+    "path": "/Users/indra/.local/bin/agy",
+    "version": "1.5.18",
+    "printSupported": true,
+    "acpSupported": true
+  },
+  "cmux": {
+    "path": "/opt/homebrew/bin/cmux",
+    "available": true,
+    "version": "0.65.2",
+    "socketReachable": false,
+    "restrictedToCmuxChildren": true
+  },
+  "twoAccountAuthentication": "UNVERIFIED",
+  "blockers": [
+    "cmux socket unavailable to this process; use an authorized cmux terminal, do not weaken socket access",
+    "Two distinct identities, parallel execution, refresh and restart have not been verified"
+  ]
+}

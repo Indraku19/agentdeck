@@ -1,0 +1,41 @@
+{
+  "auditedOn": "2026-11-26",
+  "cloneMode": "depth=1; no reference dependencies installed",
+  "repositories": [
+    {
+      "repository": "https://github.com/mqnoy/orca-antigravity-flow",
+      "commit": "b88a571ee17fbaa331b03f273f35db8b128afe46",
+      "localPath": ".research/references/mqnoy--orca-antigravity-flow",
+      "modified": false,
+      "licenseFilePresent": true
+    },
+    {
+      "repository": "https://github.com/stablyai/orca",
+      "commit": "3e227259249d2daa02ce89f927036bb931fcd1b1",
+      "localPath": ".research/references/stablyai--orca",
+      "modified": false,
+      "licenseFilePresent": true
+    },
+    {
+      "repository": "https://github.com/manaflow-ai/cmux",
+      "commit": "fcb16b6718a5bb1999b06615b3a2d2dc0545654d",
+      "localPath": ".research/references/manaflow-ai--cmux",
+      "modified": false,
+      "licenseFilePresent": true
+    },
+    {
+      "repository": "https://github.com/herdrdev/herdr",
+      "commit": "e8d7d9705a7a2c89cef4dd42079379f05685af87",
+      "localPath": ".research/references/herdrdev--herdr",
+      "modified": false,
+      "licenseFilePresent": true
+    },
+    {
+      "repository": "https://github.com/shyim/agm",
+      "commit": "064861a1e26088fe8ac914188fe883e0fc11b982",
+      "localPath": ".research/references/shyim--agm",
+      "modified": false,
+      "licenseFilePresent": false
+    }
+  ]
+}
