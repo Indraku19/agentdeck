@@ -24,8 +24,8 @@ function decodePathSegment(raw: string): string {
   }
 }
 
-export function createWorkspaceService(options: { root: string; development?: boolean; assets?: string; devOrigins?: string[] }) {
-  const store = new WorkspaceStore(options.root);
+export function createWorkspaceService(options: { root: string; development?: boolean; assets?: string; devOrigins?: string[]; allowedRepoRoots?: string[] }) {
+  const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
   const sessions = new Map<string, number>();
   const streams = new Set<ServerResponse>();
   const authenticated = (req: IncomingMessage) => {
@@ -101,6 +101,20 @@ export function createWorkspaceService(options: { root: string; development?: bo
           const id = decodePathSegment(url.pathname.slice('/api/context/'.length));
           if (!/^[a-zA-Z0-9-]{16,80}$/.test(id)) throw new DeckError('INVALID_COMMAND', 'Invalid context reference.');
           json(res, 200, store.context(id));
+          return;
+        }
+        const changesMatch = /^\/api\/tasks\/([^/]+)\/changes$/.exec(url.pathname);
+        if (changesMatch && req.method === 'GET') {
+          const taskId = decodePathSegment(changesMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          json(res, 200, store.taskChanges(taskId));
+          return;
+        }
+        const indexMatch = /^\/api\/projects\/([^/]+)\/index$/.exec(url.pathname);
+        if (indexMatch && req.method === 'GET') {
+          const projectId = decodePathSegment(indexMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          json(res, 200, store.projectIndex(projectId));
           return;
         }
         if (url.pathname === '/api/events' && req.method === 'GET') {
@@ -252,10 +266,18 @@ export function createWorkspaceService(options: { root: string; development?: bo
         'ACCOUNT_REQUIRED',
         'SAME_ACCOUNT',
         'NOT_QUEUED',
+        'GIT_NO_COMMITS',
+        'WORKTREE_DIRTY',
+        'REPO_IN_USE',
+        'PROJECT_BUSY',
+        'LAST_PROJECT',
+        'NO_LINKED_REPO',
+        'WORKTREE_NOT_FOUND',
+        'PROJECT_EXISTS',
       ];
       const status = conflictCodes.includes(safe.code)
         ? 409
-        : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND'].includes(safe.code)
+        : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND'].includes(safe.code)
           ? 404
           : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
             ? 500

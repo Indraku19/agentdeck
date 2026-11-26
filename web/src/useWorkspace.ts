@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialState } from './model';
-import type { ContextPacket, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/commands.ts';
+import type { ContextPacket, ProjectIndexReport, TaskChanges, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/commands.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
@@ -237,6 +237,36 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const fetchTaskChanges = useCallback(
+    async (taskId: string): Promise<TaskChanges | null> => {
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/changes`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as TaskChanges;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const fetchProjectIndex = useCallback(
+    async (projectId: string): Promise<ProjectIndexReport | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/index`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as ProjectIndexReport;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   return {
     state: snapshot.state,
     version: snapshot.version,
@@ -249,5 +279,7 @@ export function useWorkspace() {
     execute,
     reconnect: () => reconnect.current(true),
     fetchContextPacket,
+    fetchTaskChanges,
+    fetchProjectIndex,
   };
 }

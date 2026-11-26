@@ -2937,3 +2937,52 @@ h1 {
   padding-left: 18px;
   color: #a9b4c4;
 }
+.worktree-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #161a20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.worktree-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.worktree-actions {
+  display: flex;
+  gap: 8px;
+}
+.diff-preview {
+  margin: 0;
+  padding: 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: #111419;
+  color: #b7c2d0;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 280px;
+}
+.indexed-repo-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.repo-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.repo-input-row {
+  display: grid;
+  grid-template-columns: 140px 1fr auto;
+  gap: 8px;
+  align-items: center;
+}

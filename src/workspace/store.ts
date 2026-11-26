@@ -1,20 +1,28 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { privateDirectory } from '../profiles.ts';
 import { DeckError } from '../errors.ts';
-import { initialState, isState, projects } from '../../shared/workspace.ts';
-import type { State, Task } from '../../shared/workspace.ts';
-import type { ContextPacket, Dispatch, WorkspaceEnvelope } from '../../shared/commands.ts';
+import { defaultProjects, initialState, isState } from '../../shared/workspace.ts';
+import type { Project, State, Task } from '../../shared/workspace.ts';
+import type { ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
 import { applyCommand } from './domain.ts';
+import type { RuntimeContext } from './domain.ts';
+import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from './git.ts';
+import { indexProjectRepositories } from './indexer.ts';
 import { canonicalJson, keys, object, parseCommand } from './validation.ts';
 
 export class WorkspaceStore {
   db: DatabaseSync;
-  constructor(root: string) {
-    privateDirectory(root);
-    const path = join(root, 'workspace.db');
+  readonly root: string;
+  readonly allowedRepoRoots?: string[];
+
+  constructor(root: string, options?: { allowedRepoRoots?: string[] }) {
+    this.root = privateDirectory(root);
+    const envRoots = process.env.AGENTDECK_ALLOWED_ROOTS?.split(delimiter).filter(Boolean);
+    this.allowedRepoRoots = options?.allowedRepoRoots ?? (envRoots && envRoots.length > 0 ? envRoots : undefined);
+    const path = join(this.root, 'workspace.db');
     try {
       const stat = lstatSync(path);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new DeckError('UNSAFE_DB', 'Unsafe workspace database path.');
@@ -26,13 +34,14 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 1) {
+    if (version > 2) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
     if (version === 0) {
       this.db.exec(`BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS workspace_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,preferences TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_messages(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_activity(position INTEGER PRIMARY KEY,data TEXT NOT NULL);
@@ -40,8 +49,25 @@ export class WorkspaceStore {
         CREATE TABLE IF NOT EXISTS workspace_context_packets(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL CHECK(state IN ('queued','cancelled')),data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_commands(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result_version INTEGER NOT NULL);
-        PRAGMA user_version=1;
+        PRAGMA user_version=2;
         COMMIT;`);
+    } else if (version === 1) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
+        PRAGMA user_version=2;
+        COMMIT;`);
+      if (!this.db.prepare('SELECT id FROM workspace_projects LIMIT 1').get()) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const [position, project] of defaultProjects.entries()) {
+            this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(project.id, position, JSON.stringify(project));
+          }
+          this.db.exec('COMMIT');
+        } catch (error) {
+          try { this.db.exec('ROLLBACK'); } catch {}
+          throw error;
+        }
+      }
     }
     this.db.exec(`CREATE TRIGGER IF NOT EXISTS prevent_context_packet_update
       BEFORE UPDATE ON workspace_context_packets
@@ -61,10 +87,14 @@ export class WorkspaceStore {
       }
     }
   }
+
   close() { this.db.close(); }
+
   private readSnapshot(): WorkspaceEnvelope {
     const row = this.db.prepare('SELECT version,preferences FROM workspace_meta WHERE id=1').get() as { version: number; preferences: string };
     const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications'>;
+    const projectRows = this.db.prepare('SELECT data FROM workspace_projects ORDER BY position').all() as { data: string }[];
+    const projects: Project[] = projectRows.length > 0 ? projectRows.map(r => JSON.parse(r.data)) : structuredClone(defaultProjects);
     const messages = new Map<string, Task['messages']>();
     for (const msgRow of this.db.prepare('SELECT task_id,data FROM workspace_messages ORDER BY position').all() as { task_id: string; data: string }[]) {
       const list = messages.get(msgRow.task_id) ?? [];
@@ -79,12 +109,13 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
-    if (!isState(state) || projects.some(p => !Number.isInteger(contextRevisions[p.id]))) {
+    const state = { projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    if (!isState(state)) {
       throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
     }
     return { schemaVersion: 1, version: row.version, state, runtime: { connected: false, reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.' } };
   }
+
   snapshot(): WorkspaceEnvelope {
     this.db.exec('BEGIN DEFERRED');
     try {
@@ -96,9 +127,14 @@ export class WorkspaceStore {
       throw error;
     }
   }
+
   private write(state: State, version: number) {
     this.db.prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,preferences=excluded.preferences')
       .run(version, JSON.stringify({ compact: state.compact, notifications: state.notifications }));
+    this.db.exec('DELETE FROM workspace_projects;');
+    for (const [position, proj] of state.projects.entries()) {
+      this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(proj.id, position, JSON.stringify(proj));
+    }
     const ids = state.tasks.map(t => t.id);
     for (const row of this.db.prepare('SELECT id FROM workspace_tasks').all() as { id: string }[]) {
       if (!ids.includes(row.id)) this.db.prepare('DELETE FROM workspace_tasks WHERE id=?').run(row.id);
@@ -116,11 +152,12 @@ export class WorkspaceStore {
     for (const [position, event] of state.activity.entries()) {
       this.db.prepare('INSERT INTO workspace_activity(position,data) VALUES(?,?)').run(position, JSON.stringify(event));
     }
+    this.db.exec('DELETE FROM workspace_context_revisions;');
     for (const [project, revision] of Object.entries(state.contextRevisions)) {
-      this.db.prepare('INSERT INTO workspace_context_revisions(project_id,revision) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET revision=excluded.revision')
-        .run(project, revision);
+      this.db.prepare('INSERT INTO workspace_context_revisions(project_id,revision) VALUES(?,?)').run(project, revision);
     }
   }
+
   command(input: unknown): WorkspaceEnvelope & { duplicate: boolean } {
     const request = object(input);
     keys(request, ['id', 'baseVersion', 'action']);
@@ -145,7 +182,40 @@ export class WorkspaceStore {
       if (action.type === 'handoff.approve' && this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state='queued'").get(action.taskId)) {
         throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel this task’s queued instructions before changing its account.');
       }
-      const { state, effects } = applyCommand(current.state, action, request.id);
+
+      const runtimeContext: RuntimeContext = {};
+      if (action.type === 'project.create' || action.type === 'project.update') {
+        if (action.repositories) {
+          const validatedRepos = new Map<string, { repoRoot: string; defaultBranch: string }>();
+          for (const repo of action.repositories) {
+            if (repo.path !== null) {
+              validatedRepos.set(repo.name, validateGitRepo(repo.path, this.allowedRepoRoots));
+            }
+          }
+          runtimeContext.validatedRepos = validatedRepos;
+        }
+      } else if (action.type === 'instruction.queue' || action.type === 'handoff.approve') {
+        const task = current.state.tasks.find(t => t.id === action.taskId);
+        const proj = task ? current.state.projects.find(p => p.id === task.project) : undefined;
+        if (proj) {
+          const report = indexProjectRepositories(proj);
+          if (report.repositories.length > 0) runtimeContext.indexedSources = report.repositories;
+        }
+      } else if (action.type === 'task.worktree.create') {
+        const task = current.state.tasks.find(t => t.id === action.taskId);
+        if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+        const proj = current.state.projects.find(p => p.id === task.project);
+        const repoEntry = proj?.repositories.find(r => r.name === task.repo);
+        if (!repoEntry?.path) throw new DeckError('NO_LINKED_REPO', 'Link a local Git repository to this project before creating a worktree.');
+        runtimeContext.worktree = createTaskWorktree({ dataRoot: this.root, repoPath: repoEntry.path, taskId: task.id });
+      } else if (action.type === 'task.worktree.remove') {
+        const task = current.state.tasks.find(t => t.id === action.taskId);
+        if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+        if (!task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Task does not have an active worktree.');
+        removeTaskWorktree({ dataRoot: this.root, repoPath: task.worktree.repoPath, worktreePath: task.worktree.path, force: action.force });
+      }
+
+      const { state, effects } = applyCommand(current.state, action, request.id, runtimeContext);
       if (effects.reset) {
         this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages;');
       }
@@ -173,13 +243,53 @@ export class WorkspaceStore {
       throw error;
     }
   }
+
   queue(): Dispatch[] {
     return (this.db.prepare('SELECT data FROM workspace_dispatches ORDER BY rowid').all() as { data: string }[])
       .map(row => JSON.parse(row.data));
   }
+
   context(id: string): ContextPacket {
     const row = this.db.prepare('SELECT data FROM workspace_context_packets WHERE id=?').get(id) as { data: string } | undefined;
     if (!row) throw new DeckError('CONTEXT_NOT_FOUND', 'Context packet not found.');
     return JSON.parse(row.data);
+  }
+
+  taskChanges(taskId: string): TaskChanges {
+    const snap = this.snapshot();
+    const task = snap.state.tasks.find(t => t.id === taskId);
+    if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+    const proj = snap.state.projects.find(p => p.id === task.project);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const repoEntry = proj.repositories.find(r => r.name === task.repo);
+    if (task.worktree) {
+      return inspectWorktreeChanges({
+        taskId: task.id,
+        worktreePath: task.worktree.path,
+        repoPath: task.worktree.repoPath,
+        baseBranch: repoEntry?.defaultBranch,
+      });
+    }
+    return {
+      taskId: task.id,
+      mode: 'sample-fixture',
+      merged: false,
+      branch: `agentdeck/${task.id.toLowerCase()}`,
+      worktreePath: null,
+      repoPath: repoEntry?.path ?? null,
+      commitsAhead: 0,
+      dirty: false,
+      files: [],
+      diffPreview: '',
+      truncated: false,
+      inspectedAt: new Date().toISOString(),
+    };
+  }
+
+  projectIndex(projectId: string): ProjectIndexReport {
+    const snap = this.snapshot();
+    const proj = snap.state.projects.find(p => p.id === projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    return indexProjectRepositories(proj);
   }
 }
