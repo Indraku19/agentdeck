@@ -1,0 +1,10 @@
+.research/
+.agentdeck/
+node_modules/
+dist/
+.DS_Store
+*.db
+*.db-*
+*.log
+.env*
+!.env.example
