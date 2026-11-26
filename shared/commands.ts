@@ -141,6 +141,31 @@ export type ActiveRunSummary = {
   lastEvent?: string;
 };
 
+export type LoginFlowPhase =
+  | 'starting'
+  | 'waiting-code'
+  | 'verifying'
+  | 'signed-in'
+  | 'failed'
+  | 'cancelled'
+  | 'expired';
+
+export type LoginSessionState = {
+  flowId: string;
+  accountId: string;
+  profileId: string;
+  phase: LoginFlowPhase;
+  authUrl?: string;
+  message: string;
+  warning: string;
+};
+
+export type ActiveLoginSummary = {
+  accountId: string;
+  profileId: string;
+  phase: LoginFlowPhase;
+};
+
 export type RuntimeStatus = {
   connected: boolean;
   mode: 'agy-print' | 'cmux' | 'standby';
@@ -153,6 +178,7 @@ export type RuntimeStatus = {
   cmuxSocketReachable: boolean;
   maxConcurrency: 2;
   activeRuns: ActiveRunSummary[];
+  activeLogin: ActiveLoginSummary | null;
   usageByAccount: Record<string, AccountUsageSummary>;
 };
 

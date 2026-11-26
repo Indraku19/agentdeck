@@ -90,6 +90,28 @@ export function parseDispatchParallelBody(input: unknown): Array<{ taskId?: stri
   }
   return data.items.map(parseDispatchItem);
 }
+export function parseLoginCompleteBody(input: unknown): { flowId: string; answer: string } {
+  const data = object(input);
+  keys(data, ['flowId', 'answer']);
+  if (typeof data.flowId !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(data.flowId)) {
+    invalid('Invalid login flow ID.');
+  }
+  if (typeof data.answer !== 'string' || !data.answer.trim() || data.answer.length > 16384 || data.answer.includes('\0')) {
+    invalid('Verification code or callback URL is invalid.');
+  }
+  return { flowId: data.flowId, answer: data.answer };
+}
+export function parseLoginCancelBody(input: unknown): { flowId?: string } {
+  const data = object(input);
+  keys(data, ['flowId']);
+  if ('flowId' in data) {
+    if (typeof data.flowId !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(data.flowId)) {
+      invalid('Invalid login flow ID.');
+    }
+    return { flowId: data.flowId };
+  }
+  return {};
+}
 export function parseCommand(input: unknown): WorkspaceCommand {
   const data = object(input);
   const type = data.type;
