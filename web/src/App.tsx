@@ -57,10 +57,9 @@ import {
 import {
   accounts,
   columns,
-  projects,
 } from "./model";
 import type { AccountId, Page, Status, Task } from "./model";
-import type { ContextPacket } from "../../shared/commands.ts";
+import type { ContextPacket, ProjectIndexReport, TaskChanges } from "../../shared/commands.ts";
 import { useWorkspace } from "./useWorkspace";
 
 const formatTime = (value: string) => {
@@ -170,6 +169,8 @@ export function App() {
     execute,
     reconnect,
     fetchContextPacket,
+    fetchTaskChanges,
+    fetchProjectIndex,
   } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
@@ -193,27 +194,39 @@ export function App() {
   const [editCriteria, setEditCriteria] = useState("");
   const [newRepo, setNewRepo] = useState("storefront");
   const [newAccount, setNewAccount] = useState<AccountId | null>(null);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectDesc, setNewProjectDesc] = useState("");
+  const [newProjectColor, setNewProjectColor] = useState<"mint" | "blue" | "purple">("mint");
+  const [newProjectRepos, setNewProjectRepos] = useState<{ name: string; path: string }[]>([
+    { name: "app", path: "" },
+  ]);
   const [handoffAccount, setHandoffAccount] = useState<AccountId>("work");
   const [handoffText, setHandoffText] = useState("");
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [contextPacket, setContextPacket] = useState<ContextPacket | null>(null);
   const [packetLoading, setPacketLoading] = useState(false);
+  const [taskChanges, setTaskChanges] = useState<TaskChanges | null>(null);
+  const [changesLoading, setChangesLoading] = useState(false);
+  const [projectIndex, setProjectIndex] = useState<ProjectIndexReport | null>(null);
+  const [indexLoading, setIndexLoading] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropColumn, setDropColumn] = useState<Status | null>(null);
   const [fullTask, setFullTask] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const closeTaskButton = useRef<HTMLButtonElement>(null);
-  const p = projects.find((p) => p.id === project)!;
-  const projectRevision = state.contextRevisions[project] ?? 1;
+  const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
+  const activeProjectId = p.id;
+  const projectRevision = state.contextRevisions[activeProjectId] ?? 1;
   const current = state.tasks.find((t) => t.id === selected);
   const currentProject = current
-    ? projects.find((item) => item.id === current.project) ?? p
+    ? state.projects.find((item) => item.id === current.project) ?? p
     : p;
   const taskProjectRevision = current
     ? state.contextRevisions[current.project] ?? 1
     : projectRevision;
-  const tasks = state.tasks.filter((t) => t.project === project);
+  const tasks = state.tasks.filter((t) => t.project === activeProjectId);
   const active = state.tasks.filter((t) => t.status === "In progress");
+  const effectiveNewRepo = p.repos.includes(newRepo) ? newRepo : p.repos[0];
   const filtered = tasks.filter(
     (t) =>
       (!search ||
@@ -235,6 +248,45 @@ export function App() {
   useEffect(() => {
     if (selected) closeTaskButton.current?.focus();
   }, [selected]);
+  useEffect(() => {
+    if (connection !== "connected" || !current || tab !== "Changes") {
+      setTaskChanges(null);
+      return;
+    }
+    let cancelled = false;
+    setChangesLoading(true);
+    void fetchTaskChanges(current.id).then((result) => {
+      if (!cancelled) {
+        setTaskChanges(result);
+        setChangesLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, current?.id, current?.worktree?.path, tab, fetchTaskChanges]);
+  useEffect(() => {
+    const targetProject =
+      current && tab === "Context"
+        ? current.project
+        : page === "Context"
+          ? activeProjectId
+          : null;
+    if (connection !== "connected" || !targetProject) {
+      return;
+    }
+    let cancelled = false;
+    setIndexLoading(true);
+    void fetchProjectIndex(targetProject).then((result) => {
+      if (!cancelled) {
+        setProjectIndex(result);
+        setIndexLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, page, activeProjectId, current?.project, tab, fetchProjectIndex]);
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       const input =
@@ -291,7 +343,32 @@ export function App() {
     setRepoFilter("all");
     setAccountFilter("all");
     setPriorityFilter("all");
-    setNewRepo(projects.find((p) => p.id === next)!.repos[0]);
+    const target = state.projects.find((item) => item.id === next);
+    if (target?.repos[0]) setNewRepo(target.repos[0]);
+  }
+  async function createProject(e: FormEvent) {
+    e.preventDefault();
+    if (!newProjectName.trim() || !newProjectDesc.trim() || saving) return;
+    const repos = newProjectRepos
+      .map((r) => ({ name: r.name.trim(), path: r.path.trim() || null }))
+      .filter((r) => r.name);
+    if (!repos.length) return;
+    const beforeIds = new Set(state.projects.map((item) => item.id));
+    const res = await execute({
+      type: "project.create",
+      name: newProjectName.trim(),
+      description: newProjectDesc.trim(),
+      color: newProjectColor,
+      repositories: repos,
+    });
+    if (!res.ok) return;
+    const created = res.envelope.state.projects.find((item) => !beforeIds.has(item.id));
+    setDialog(null);
+    setNewProjectName("");
+    setNewProjectDesc("");
+    setNewProjectRepos([{ name: "app", path: "" }]);
+    if (created) switchProject(created.id);
+    setToast("Project created and saved to SQLite.");
   }
   async function createTask(e: FormEvent) {
     e.preventDefault();
@@ -299,9 +376,9 @@ export function App() {
     const beforeIds = new Set(state.tasks.map((t) => t.id));
     const res = await execute({
       type: "task.create",
-      project,
+      project: activeProjectId,
       title: newTitle.trim(),
-      repo: newRepo,
+      repo: effectiveNewRepo,
       account: newAccount,
     });
     if (!res.ok) return;
@@ -347,7 +424,7 @@ export function App() {
     const cleanDrafts = drafts.map((d) => ({ ...d, title: d.title.trim() }));
     const res = await execute({
       type: "plan.approve",
-      project,
+      project: activeProjectId,
       goal: goal.trim(),
       mode,
       drafts: cleanDrafts,
@@ -360,7 +437,7 @@ export function App() {
   }
   function openHandoff(task: Task) {
     const rev = state.contextRevisions[task.project] ?? 1;
-    const proj = projects.find((item) => item.id === task.project) ?? p;
+    const proj = state.projects.find((item) => item.id === task.project) ?? p;
     setHandoffAccount(task.account === "personal" ? "work" : "personal");
     setHandoffText(
       `Goal: ${task.title}\n\nProject: ${proj.name}\nRepository: ${task.repo}\nContext revision: ${rev}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
@@ -470,18 +547,18 @@ export function App() {
         <div className="nav-label">
           PROJECTS{" "}
           <button
-            aria-label="Add project information"
+            aria-label="Add project"
             className="icon-button"
-            onClick={() => setDialog("project-info")}
+            onClick={() => setDialog("new-project")}
           >
             <Plus size={13} />
           </button>
         </div>
         <div className="project-nav">
-          {projects.map((item) => (
+          {state.projects.map((item) => (
             <button
               key={item.id}
-              className={`project-link ${project === item.id ? "selected" : ""}`}
+              className={`project-link ${activeProjectId === item.id ? "selected" : ""}`}
               onClick={() => switchProject(item.id)}
               title={item.name}
             >
@@ -489,7 +566,7 @@ export function App() {
                 {item.short}
               </span>
               <span>{item.name}</span>
-              {project === item.id && <ChevronDown size={13} />}
+              {activeProjectId === item.id && <ChevronDown size={13} />}
             </button>
           ))}
         </div>
@@ -916,11 +993,11 @@ export function App() {
                   onClick={async () => {
                     const res = await execute({
                       type: "context.publish",
-                      project,
+                      project: activeProjectId,
                     });
                     if (res.ok) {
                       setToast(
-                        `Published ${p.name} context revision ${res.envelope.state.contextRevisions[project]}. Existing packets stay unchanged.`,
+                        `Published ${p.name} context revision ${res.envelope.state.contextRevisions[activeProjectId]}. Existing packets stay unchanged.`,
                       );
                     }
                   }}
@@ -928,29 +1005,70 @@ export function App() {
                   Publish revision
                 </button>
               </div>
-              <div className="notice">
-                <BookOpen size={17} />
-                <p>
-                  Sample fixture — repository indexing not connected. Context
-                  sources below are static project fixtures, not files read from
-                  your local checkouts.
-                </p>
-              </div>
+              {indexLoading ? (
+                <div className="notice">
+                  <LoaderCircle size={17} />
+                  <p>Indexing linked repositories…</p>
+                </div>
+              ) : projectIndex?.sourceStatus === "indexed-repository" ? (
+                <div className="notice">
+                  <FolderGit2 size={17} />
+                  <p>
+                    Indexed from local repositories ({projectIndex.repositories.length} linked).
+                    Sensitive files and symlinks are excluded automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="notice">
+                  <BookOpen size={17} />
+                  <p>
+                    Sample fixture — repository indexing not connected. Context
+                    sources below are static project fixtures, not files read from
+                    your local checkouts.
+                  </p>
+                </div>
+              )}
+              {projectIndex?.sourceStatus === "indexed-repository" && (
+                <div className="indexed-repo-list">
+                  {projectIndex.repositories.map((repo) => (
+                    <section className="knowledge-card" key={repo.repo}>
+                      <span className="knowledge-icon">
+                        <FolderGit2 />
+                      </span>
+                      <span className="meta-tag">
+                        {repo.branch} · {repo.headSha ?? "unborn"}
+                      </span>
+                      <h3>{repo.repo}</h3>
+                      <p>
+                        {repo.files.length} indexed files
+                        {repo.skippedSensitiveCount > 0
+                          ? ` · ${repo.skippedSensitiveCount} sensitive/symlink skipped`
+                          : ""}
+                      </p>
+                      <p className="muted" style={{ fontSize: "11px" }}>
+                        {repo.repoPath}
+                      </p>
+                    </section>
+                  ))}
+                </div>
+              )}
               <div className="knowledge-grid">
                 {[
                   {
                     icon: <FileText />,
                     title: "Project brief",
-                    tag: "Sample fixture",
+                    tag: projectIndex?.sourceStatus === "indexed-repository" ? "Project config" : "Sample fixture",
                     body:
-                      project === "commerce"
+                      activeProjectId === "commerce"
                         ? "Build a reliable commerce experience. Keep checkout fast, accessible, and consistent across the storefront and API."
                         : p.description,
                   },
                   {
                     icon: <FolderGit2 />,
                     title: "Repository map",
-                    tag: `${p.repos.length} fixture ${p.repos.length === 1 ? "repo" : "repos"}`,
+                    tag: projectIndex?.sourceStatus === "indexed-repository"
+                      ? `${p.repos.length} ${p.repos.length === 1 ? "repo" : "repos"}`
+                      : `${p.repos.length} fixture ${p.repos.length === 1 ? "repo" : "repos"}`,
                     body: p.repos.join(" · "),
                   },
                   {
@@ -1607,6 +1725,59 @@ export function App() {
                       : "Simulate account limit"}
                   </button>
                 </details>
+                {(() => {
+                  const linkedRepo = currentProject.repositories.find(
+                    (r) => r.name === current.repo,
+                  );
+                  if (!linkedRepo?.path && !current.worktree) return null;
+                  return (
+                    <div className="worktree-box">
+                      <div className="worktree-header">
+                        <GitBranch size={15} />
+                        <strong>Isolated Git worktree</strong>
+                      </div>
+                      {current.worktree ? (
+                        <>
+                          <p className="muted" style={{ fontSize: "11px" }}>
+                            {current.worktree.branch} · {current.worktree.path}
+                          </p>
+                          <div className="worktree-actions">
+                            <button
+                              className="button subtle"
+                              disabled={saving}
+                              onClick={async () => {
+                                const res = await execute({
+                                  type: "task.worktree.remove",
+                                  taskId: current.id,
+                                });
+                                if (res.ok) setToast("Task worktree removed.");
+                              }}
+                            >
+                              Remove worktree
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="worktree-actions">
+                          <button
+                            className="button subtle"
+                            disabled={saving}
+                            onClick={async () => {
+                              const res = await execute({
+                                type: "task.worktree.create",
+                                taskId: current.id,
+                              });
+                              if (res.ok) setToast("Isolated Git worktree created.");
+                            }}
+                          >
+                            <GitBranch size={14} />
+                            Create worktree
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </>
             )}
             {tab === "Conversation" && (
@@ -1628,28 +1799,77 @@ export function App() {
             )}
             {tab === "Changes" && (
               <>
-                <div className="notice">
-                  <FileCode2 size={17} />
-                  <p>
-                    This prototype does not read your repositories. File
-                    references and check results below are sample data.
-                  </p>
-                </div>
-                <h3>Change references</h3>
-                <div className="file-row">
-                  <FileCode2 size={15} />
-                  <code>
-                    {current.repo}/src/
-                    {current.tags.includes("Tests")
-                      ? "checkout.test.ts"
-                      : "checkout.ts"}
-                  </code>
-                  <span className="badge neutral">Demo</span>
-                </div>
-                <div className="unmerged">
-                  <GitBranch size={15} />
-                  Not merged · isolated worktree
-                </div>
+                {changesLoading ? (
+                  <div className="notice">
+                    <LoaderCircle size={17} />
+                    <p>Inspecting isolated worktree changes…</p>
+                  </div>
+                ) : taskChanges?.mode === "git-worktree" ? (
+                  <>
+                    <div className="unmerged">
+                      <GitBranch size={15} />
+                      {taskChanges.branch} · Not merged · isolated worktree
+                      {taskChanges.commitsAhead > 0
+                        ? ` · ${taskChanges.commitsAhead} commit${taskChanges.commitsAhead === 1 ? "" : "s"} ahead`
+                        : ""}
+                    </div>
+                    <h3>Changed files ({taskChanges.files.length})</h3>
+                    {taskChanges.files.length === 0 ? (
+                      <p className="muted">
+                        Working tree is clean.
+                      </p>
+                    ) : (
+                      taskChanges.files.map((file) => (
+                        <div className="file-row" key={file.path}>
+                          <FileCode2 size={15} />
+                          <code>{file.path}</code>
+                          <span className="badge neutral">{file.status}</span>
+                          {file.excluded ? (
+                            <span className="badge amber">Excluded (sensitive)</span>
+                          ) : (
+                            <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                              +{file.additions} / -{file.deletions}
+                            </span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                    {taskChanges.diffPreview && (
+                      <>
+                        <h3>
+                          Diff preview{taskChanges.truncated ? " (truncated)" : ""}
+                        </h3>
+                        <pre className="diff-preview">{taskChanges.diffPreview}</pre>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="notice">
+                      <FileCode2 size={17} />
+                      <p>
+                        {taskChanges?.repoPath
+                          ? "No isolated worktree created yet for this task. Create a worktree in Overview to inspect real Git changes."
+                          : "This sample project has no linked local repository. File references and check results below are sample data."}
+                      </p>
+                    </div>
+                    <h3>Change references</h3>
+                    <div className="file-row">
+                      <FileCode2 size={15} />
+                      <code>
+                        {current.repo}/src/
+                        {current.tags.includes("Tests")
+                          ? "checkout.test.ts"
+                          : "checkout.ts"}
+                      </code>
+                      <span className="badge neutral">Sample</span>
+                    </div>
+                    <div className="unmerged">
+                      <GitBranch size={15} />
+                      Not merged · isolated worktree
+                    </div>
+                  </>
+                )}
                 <h3>Recorded checks</h3>
                 {current.checks > 0 ? (
                   <div className="check-result">
@@ -1684,8 +1904,9 @@ export function App() {
                       Context attached · revision {current.contextRevision}
                     </strong>
                     <p>
-                      Sample fixture manifest for {currentProject.name} (repository
-                      indexing not connected).
+                      {projectIndex?.sourceStatus === "indexed-repository"
+                        ? `Indexed from ${currentProject.name} local repositories.`
+                        : `Sample fixture manifest for ${currentProject.name} (repository indexing not connected).`}
                     </p>
                   </div>
                 </div>
@@ -1699,27 +1920,47 @@ export function App() {
                     </p>
                   </div>
                 )}
-                <h3>Included sources (sample fixture)</h3>
-                {[
-                  "Project brief & acceptance criteria",
-                  "Repository map & checkout contract",
-                  "Working rules & scoped permissions",
-                  "Approved architecture decisions",
-                  "Relevant task summaries & artifact references",
-                ].map((s, i) => (
-                  <div className="context-source" key={s}>
-                    <FileText size={15} />
-                    <div>
-                      <strong>{s}</strong>
-                      <span>
-                        {i === 4
-                          ? "Sample fixture · provenance retained"
-                          : "Sample fixture · not repository-indexed"}
-                      </span>
-                    </div>
-                    <Check size={14} />
-                  </div>
-                ))}
+                <h3>
+                  {projectIndex?.sourceStatus === "indexed-repository"
+                    ? "Indexed repository sources"
+                    : "Included sources (sample fixture)"}
+                </h3>
+                {projectIndex?.sourceStatus === "indexed-repository"
+                  ? projectIndex.repositories.map((repo) => (
+                      <div className="context-source" key={repo.repo}>
+                        <FolderGit2 size={15} />
+                        <div>
+                          <strong>
+                            {repo.repo} ({repo.branch} · {repo.headSha ?? "unborn"})
+                          </strong>
+                          <span>
+                            {repo.files.length} files indexed ·{" "}
+                            {repo.skippedSensitiveCount} sensitive/symlink skipped
+                          </span>
+                        </div>
+                        <Check size={14} />
+                      </div>
+                    ))
+                  : [
+                      "Project brief & acceptance criteria",
+                      "Repository map & checkout contract",
+                      "Working rules & scoped permissions",
+                      "Approved architecture decisions",
+                      "Relevant task summaries & artifact references",
+                    ].map((s, i) => (
+                      <div className="context-source" key={s}>
+                        <FileText size={15} />
+                        <div>
+                          <strong>{s}</strong>
+                          <span>
+                            {i === 4
+                              ? "Sample fixture · provenance retained"
+                              : "Sample fixture · not repository-indexed"}
+                          </span>
+                        </div>
+                        <Check size={14} />
+                      </div>
+                    ))}
                 <div className="notice">
                   <GitBranch size={17} />
                   <p>
@@ -1827,7 +2068,7 @@ export function App() {
             <label>
               Repository
               <select
-                value={newRepo}
+                value={effectiveNewRepo}
                 onChange={(e) => setNewRepo(e.target.value)}
               >
                 {p.repos.map((r) => (
@@ -2209,7 +2450,7 @@ export function App() {
                 <span>
                   {t.title}
                   <small>
-                    {projects.find((p) => p.id === t.project)?.name} · {t.id}
+                    {state.projects.find((proj) => proj.id === t.project)?.name} · {t.id}
                   </small>
                 </span>
                 <CornerDownLeft size={14} />
@@ -2265,21 +2506,123 @@ export function App() {
         </div>
       </Modal>
       <Modal
-        open={dialog === "project-info"}
+        wide
+        open={dialog === "new-project"}
         onClose={() => setDialog(null)}
-        title="Projects bring your repositories together."
-        description="This prototype includes three example project workspaces."
+        title="Add a project workspace"
+        description="Connect one or more local Git repositories for worktree isolation and context indexing."
       >
-        <div className="dialog-body">
-          <p>
-            Switch between Commerce Platform, Developer Docs, and Playground in
-            the sidebar. Each has a separate board and repository selection.
-          </p>
-          <p>
-            Connecting real directories and creating projects will use the local
-            application service in the next implementation phase.
-          </p>
-        </div>
+        <form onSubmit={createProject} className="dialog-form">
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <div className="form-grid">
+            <label>
+              Project name
+              <input
+                autoFocus
+                placeholder="e.g. AgentDeck Core"
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                required
+                maxLength={80}
+              />
+            </label>
+            <label>
+              Accent color
+              <select
+                value={newProjectColor}
+                onChange={(e) =>
+                  setNewProjectColor(e.target.value as "mint" | "blue" | "purple")
+                }
+              >
+                <option value="mint">Mint</option>
+                <option value="blue">Blue</option>
+                <option value="purple">Purple</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Project brief
+            <textarea
+              placeholder="Goal and scope for agents working across these repositories…"
+              value={newProjectDesc}
+              onChange={(e) => setNewProjectDesc(e.target.value)}
+              required
+              maxLength={500}
+            />
+          </label>
+          <div className="repo-inputs">
+            <div className="brief-heading">
+              <h3>Repositories</h3>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() =>
+                  setNewProjectRepos((prev) => [...prev, { name: "", path: "" }])
+                }
+              >
+                <Plus size={13} />
+                Add repository
+              </button>
+            </div>
+            {newProjectRepos.map((repo, index) => (
+              <div className="repo-input-row" key={index}>
+                <input
+                  aria-label={`Repository ${index + 1} name`}
+                  placeholder="repo-name"
+                  value={repo.name}
+                  onChange={(e) =>
+                    setNewProjectRepos((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, name: e.target.value } : item,
+                      ),
+                    )
+                  }
+                  required
+                />
+                <input
+                  aria-label={`Repository ${index + 1} local path`}
+                  placeholder="/abs/path/to/git-repo (optional)"
+                  value={repo.path}
+                  onChange={(e) =>
+                    setNewProjectRepos((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, path: e.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                {newProjectRepos.length > 1 && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove repository ${index + 1}`}
+                    onClick={() =>
+                      setNewProjectRepos((prev) => prev.filter((_, i) => i !== index))
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="dialog-footer">
+            <span>Git paths are validated on the local service</span>
+            <button
+              className="button primary"
+              disabled={saving || !newProjectName.trim() || !newProjectDesc.trim()}
+              type="submit"
+            >
+              <Plus size={14} />
+              {saving ? "Creating…" : "Create project"}
+            </button>
+          </div>
+        </form>
       </Modal>
       <Modal
         wide
@@ -2302,7 +2645,9 @@ export function App() {
                 {contextPacket.project} · rev. {contextPacket.revision}
               </span>
               <span className="badge neutral">
-                Sample fixture sources · not indexed
+                {contextPacket.sourceStatus === "indexed-repository"
+                  ? "Indexed repository sources"
+                  : "Sample fixture sources · not indexed"}
               </span>
               <span className="muted">{contextPacket.id}</span>
             </div>
@@ -2313,6 +2658,19 @@ export function App() {
               </p>
               <p className="muted">{contextPacket.task.description}</p>
             </div>
+            {contextPacket.indexedSources && contextPacket.indexedSources.length > 0 && (
+              <div className="context-packet-section">
+                <h4>Indexed repositories</h4>
+                <ul>
+                  {contextPacket.indexedSources.map((src) => (
+                    <li key={src.repo}>
+                      {src.repo} ({src.branch} · {src.headSha ?? "unborn"}) —{" "}
+                      {src.files.length} files, {src.skippedSensitiveCount} sensitive skipped
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="context-packet-section">
               <h4>Rules</h4>
               <ul>

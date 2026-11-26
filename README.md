@@ -1,6 +1,6 @@
 # AgentDeck
 
-Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`). Runtime agent nyata, ACP, isolasi dua akun, dan orkestrasi otomatis belum terhubung; MVP stabil belum dirilis.**
+Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), termasuk project/repository onboarding, Git worktree per task, real diff inspection, dan real repository context indexing. Runtime agent nyata, ACP, isolasi dua akun, dan orkestrasi otomatis belum terhubung; MVP stabil belum dirilis.**
 
 ## Menjalankan UI & Local Workspace Service
 
@@ -16,31 +16,32 @@ npm run build
 npm run serve
 ```
 
-Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127.0.0.1`), bukan LAN.
+Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127.0.0.1`), bukan LAN. Opsional: atur `AGENTDECK_ALLOWED_ROOTS` (dipisahkan `;` atau `:`) untuk membatasi direktori tempat repository Git lokal dapat ditautkan.
 
 ## Status Implementasi Saat Ini
 
-### 1. Yang sudah berfungsi (UI + Local Service + SQLite)
+### 1. Yang sudah berfungsi (UI + Local Service + SQLite + Git Engine)
 
-- **Persisten di SQLite (`.agentdeck/workspace.db`)**: state board, task, brief, acceptance criteria, percakapan, antrean instruksi, activity log, context revisions per project, immutable context packets, dan preferences tersimpan terpisah dari `metadata.db` CLI.
+- **Persisten di SQLite (`.agentdeck/workspace.db`)**: daftar project dan repository, state board, task, brief, acceptance criteria, percakapan, antrean instruksi, activity log, context revisions per project, immutable context packets, dan preferences tersimpan terpisah dari `metadata.db` CLI (schema v2 dengan migrasi otomatis dari v1).
+- **Project & repository onboarding**: buat/perbarui/hapus project dengan path repository Git lokal nyata (`validateGitRepo`), lengkap dengan guardrail terhadap path relatif, direktori sistem, non-Git, atau penghapusan repo yang masih dipakai task.
+- **Git worktree terisolasi & real Changes tab**: buat/hapus worktree per task (`agentdeck/<task-id>`) di `.agentdeck/worktrees/`, menolak penghapusan worktree kotor tanpa `force`, serta membaca `git status`/diff preview nyata dengan eksklusi file sensitif (`.env*`, `*.pem`, `credentials.json`, dll.) dan redaksi secret.
+- **Real repository context indexer**: membaca daftar file dan cuplikan aman (`README.md`, `AGENTS.md`, `package.json` non-secret, dll.) dari repository tertaut sambil melewati symlink dan file sensitif; snapshot tertaut dibekukan ke dalam `ContextPacket` immutable saat instruksi diantrekan.
 - **Typed command API & sinkronisasi**: optimistic version checking (`409 VERSION_CONFLICT`), command idempotency (`IDEMPOTENCY_CONFLICT` bila payload berbeda), transaksi SQLite `BEGIN IMMEDIATE`, dan SSE invalidation antar-tab (`/api/events`).
 - **Validasi server-side**: aturan lifecycle (`Backlog → Ready → In progress → Review → Done`), dependensi task, batas 2 slot aktif, kepemilikan akun per turn aktif, serta review evidence sebelum `Done`.
-- **Queue, cancel & explicit handoff**: instruksi baru disimpan sebagai antrean lokal (`Queued — runtime not connected`) tanpa membuat balasan agent palsu, dapat dibatalkan (`instruction.cancel`), dan handoff akun ditolak (`PENDING_INSTRUCTIONS`) sampai antrean sumber diselesaikan/dibatalkan. Pesan lama mempertahankan identitas akun asalnya.
-- **Per-project context revisions & immutable packets**: publikasi revisi konteks terpisah per project (`contextRevisions`), dan context packet yang terikat ke instruksi/handoff bersifat immutable di SQLite.
-- **Keamanan loopback**: validasi `Host`, `Origin`, `Sec-Fetch-Site`, cookie session `HttpOnly; SameSite=Strict`, batas ukuran body 256 KiB, redaksi pola secret sebelum penyimpanan, sanitasi error, serta `Reset sample data` yang hanya mereset `workspace.db` (tanpa menyentuh `metadata.db` atau `profiles/` CLI).
+- **Queue, cancel & explicit handoff**: instruksi baru disimpan sebagai antrean lokal (`Queued — runtime not connected`) tanpa membuat balasan agent palsu, dapat dibatalkan (`instruction.cancel`), dan handoff akun ditolak (`PENDING_INSTRUCTIONS`) sampai antrean sumber diselesaikan/dibatalkan.
+- **Keamanan loopback**: validasi `Host`, `Origin`, `Sec-Fetch-Site`, cookie session `HttpOnly; SameSite=Strict`, batas ukuran body 256 KiB, redaksi pola secret, sanitasi error, serta `Reset sample data` yang hanya mereset `workspace.db`.
 
 ### 2. Data sample / fixture yang masih digunakan
 
-- **Profil akun & project awal**: akun `Personal` / `Work` dan tiga project contoh (`Commerce Platform`, `Developer Docs`, `Playground`) masih berupa fixture demo, bukan hasil onboarding direktori atau verifikasi akun nyata.
-- **Context sources & bukti perubahan**: isi context packet ditandai `sample-fixture` (belum melakukan indexing repository nyata); daftar file berubah dan jumlah `checks` pada kartu task masih data sample.
+- **Profil akun & project bawaan**: akun `Personal` / `Work` dan tiga project seed awal (`Commerce Platform`, `Developer Docs`, `Playground`) masih berupa fixture demo bila belum ditautkan ke repository lokal (`sourceStatus: 'sample-fixture'`).
+- **Recorded checks**: angka `checks` pada kartu task masih data sample; eksekusi test runner otomatis belum dihubungkan ke UI.
 
 ### 3. Yang masih pending (belum terhubung)
 
-- **Runtime Antigravity & ACP**: tidak ada proses provider nyata yang dijalankan dari UI; instruksi hanya mengantre secara lokal.
-- **Isolasi autentikasi dua akun & policy gate**: pembuktian isolasi sesi/refresh macOS dan kepatuhan terhadap [FAQ Google](https://antigravity.google/docs/faq) mengenai consumer wrapper belum dinyatakan lulus.
-- **Context indexing & Git worktree nyata**: pembacaan repository, diff/worktree tracking, dan eksekusi test runner nyata.
-- **Orkestrasi & workflow engine nyata**: tiga mode workflow pada draft planner saat ini menyimpan metadata rencana ke Backlog saja tanpa mengeksekusi agent otomatis.
-- **Adapter Codex CLI, Claude Code & desktop Tauri**: direncanakan pada milestone berikutnya.
+- **Isolasi autentikasi dua akun & policy gate (Milestone 3)**: pembuktian isolasi sesi/refresh macOS dan kepatuhan terhadap [FAQ Google](https://antigravity.google/docs/faq) mengenai consumer wrapper belum dinyatakan lulus.
+- **Runtime Dispatcher & Provider Adapter (Milestone 4)**: belum ada proses provider nyata (`agy` / ACP) yang dijalankan dari UI; instruksi hanya mengantre secara lokal.
+- **Orkestrasi & workflow engine nyata (Milestone 5)**: tiga mode workflow pada draft planner saat ini menyimpan metadata rencana ke Backlog saja tanpa mengeksekusi agent otomatis.
+- **Adapter Codex CLI, Claude Code & desktop Tauri (Milestone 6–7)**: direncanakan pada milestone berikutnya.
 
 [Panduan UI dan alur persistence](docs/ui-prototype.md).
 

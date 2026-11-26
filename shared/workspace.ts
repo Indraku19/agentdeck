@@ -25,6 +25,27 @@ export type Message = {
   delivery?: "queued" | "cancelled" | "context-approved";
   contextId?: string;
 };
+export type TaskWorktree = {
+  path: string;
+  branch: string;
+  repoPath: string;
+  createdAt: string;
+};
+export type Repository = {
+  name: string;
+  path: string | null;
+  defaultBranch?: string;
+};
+export type Project = {
+  id: string;
+  name: string;
+  short: string;
+  color: "mint" | "blue" | "purple";
+  repos: string[];
+  repositories: Repository[];
+  description: string;
+  isSample?: boolean;
+};
 export type Task = {
   id: string;
   project: string;
@@ -41,6 +62,7 @@ export type Task = {
   acceptance: string[];
   messages: Message[];
   contextRevision: number;
+  worktree?: TaskWorktree;
 };
 export type Activity = {
   id: string;
@@ -50,6 +72,7 @@ export type Activity = {
   account?: AccountId | null;
 };
 export type State = {
+  projects: Project[];
   tasks: Task[];
   activity: Activity[];
   notifications: boolean;
@@ -72,14 +95,20 @@ export const accounts = [
     color: "blue",
   },
 ];
-export const projects = [
+export const defaultProjects: Project[] = [
   {
     id: "commerce",
     name: "Commerce Platform",
     short: "C",
     color: "mint",
     repos: ["storefront", "commerce-api", "shared-ui"],
+    repositories: [
+      { name: "storefront", path: null },
+      { name: "commerce-api", path: null },
+      { name: "shared-ui", path: null },
+    ],
     description: "A thoughtful checkout, from storefront to API.",
+    isSample: true,
   },
   {
     id: "docs",
@@ -87,7 +116,9 @@ export const projects = [
     short: "D",
     color: "blue",
     repos: ["documentation"],
+    repositories: [{ name: "documentation", path: null }],
     description: "Clear, useful documentation for the people building with us.",
+    isSample: true,
   },
   {
     id: "playground",
@@ -95,9 +126,12 @@ export const projects = [
     short: "P",
     color: "purple",
     repos: ["experiments"],
+    repositories: [{ name: "experiments", path: null }],
     description: "A little room for the next big idea.",
+    isSample: true,
   },
 ];
+export const projects = defaultProjects;
 const task = (
   id: string,
   title: string,
@@ -128,6 +162,7 @@ const task = (
   ...extra,
 });
 export const initialState: State = {
+  projects: structuredClone(defaultProjects),
   contextRevisions: { commerce: 12, docs: 1, playground: 1 },
   notifications: true,
   compact: false,
@@ -336,6 +371,34 @@ export function isState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
   if (
+    !Array.isArray(s.projects) ||
+    s.projects.length === 0 ||
+    !s.projects.every(
+      (p) =>
+        Boolean(p) &&
+        typeof p.id === "string" &&
+        typeof p.name === "string" &&
+        typeof p.short === "string" &&
+        ["mint", "blue", "purple"].includes(p.color) &&
+        typeof p.description === "string" &&
+        Array.isArray(p.repos) &&
+        p.repos.length > 0 &&
+        p.repos.every((r) => typeof r === "string") &&
+        Array.isArray(p.repositories) &&
+        p.repositories.length === p.repos.length &&
+        p.repositories.every(
+          (repo) =>
+            Boolean(repo) &&
+            typeof repo.name === "string" &&
+            (repo.path === null || typeof repo.path === "string") &&
+            (repo.defaultBranch === undefined ||
+              typeof repo.defaultBranch === "string"),
+        ),
+    )
+  ) {
+    return false;
+  }
+  if (
     !s.contextRevisions ||
     typeof s.contextRevisions !== "object" ||
     Array.isArray(s.contextRevisions)
@@ -345,7 +408,7 @@ export function isState(value: unknown): value is State {
   const revEntries = Object.entries(s.contextRevisions);
   if (
     revEntries.some(([, v]) => !Number.isInteger(v) || v <= 0) ||
-    projects.some(
+    s.projects.some(
       (p) =>
         !Number.isInteger(s.contextRevisions[p.id]) ||
         s.contextRevisions[p.id] <= 0,
@@ -377,6 +440,12 @@ export function isState(value: unknown): value is State {
         ["High", "Medium", "Low"].includes(t.priority) &&
         (t.account === null || accounts.some((a) => a.id === t.account)) &&
         (t.blocked === undefined || typeof t.blocked === "string") &&
+        (t.worktree === undefined ||
+          (Boolean(t.worktree) &&
+            typeof t.worktree.path === "string" &&
+            typeof t.worktree.branch === "string" &&
+            typeof t.worktree.repoPath === "string" &&
+            typeof t.worktree.createdAt === "string")) &&
         columns.includes(t.status) &&
         Array.isArray(t.tags) &&
         t.tags.every((x) => typeof x === "string") &&
