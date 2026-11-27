@@ -6,6 +6,12 @@ export const columns = [
   "Done",
 ] as const;
 export type Status = (typeof columns)[number];
+export const workflowModes = [
+  "Manual workflow",
+  "Plan & approve",
+  "Automatic",
+] as const;
+export type WorkflowMode = (typeof workflowModes)[number];
 export type Page =
   | "Board"
   | "Conversations"
@@ -70,6 +76,7 @@ export type Repository = {
   name: string;
   path: string | null;
   defaultBranch?: string;
+  checkCommand?: string | null;
 };
 export type Project = {
   id: string;
@@ -79,6 +86,7 @@ export type Project = {
   repos: string[];
   repositories: Repository[];
   description: string;
+  workflowMode?: WorkflowMode;
   isSample?: boolean;
 };
 export type Task = {
@@ -420,6 +428,29 @@ export function transitionError(
   }
   return null;
 }
+export function hasDependencyCycle(
+  tasks: Task[],
+  taskId: string,
+  nextDeps: string[],
+): boolean {
+  if (nextDeps.includes(taskId)) return true;
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const visited = new Set<string>();
+  const stack = [...nextDeps];
+  while (stack.length > 0) {
+    const currentId = stack.pop()!;
+    if (currentId === taskId) return true;
+    if (visited.has(currentId)) continue;
+    visited.add(currentId);
+    const depTask = byId.get(currentId);
+    if (depTask) {
+      for (const upstream of depTask.dependencies) {
+        if (!visited.has(upstream)) stack.push(upstream);
+      }
+    }
+  }
+  return false;
+}
 const VALID_DELIVERIES = new Set([
   "queued",
   "dispatching",
@@ -470,6 +501,7 @@ export function isState(value: unknown): value is State {
         typeof p.short === "string" &&
         ["mint", "blue", "purple"].includes(p.color) &&
         typeof p.description === "string" &&
+        (p.workflowMode === undefined || workflowModes.includes(p.workflowMode)) &&
         Array.isArray(p.repos) &&
         p.repos.length > 0 &&
         p.repos.every((r) => typeof r === "string") &&
@@ -481,7 +513,10 @@ export function isState(value: unknown): value is State {
             typeof repo.name === "string" &&
             (repo.path === null || typeof repo.path === "string") &&
             (repo.defaultBranch === undefined ||
-              typeof repo.defaultBranch === "string"),
+              typeof repo.defaultBranch === "string") &&
+            (repo.checkCommand === undefined ||
+              repo.checkCommand === null ||
+              typeof repo.checkCommand === "string"),
         ),
     )
   ) {

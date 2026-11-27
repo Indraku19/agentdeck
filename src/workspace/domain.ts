@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { initialState, transitionError } from '../../shared/workspace.ts';
+import { hasDependencyCycle, initialState, transitionError } from '../../shared/workspace.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree } from '../../shared/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/commands.ts';
 import { DeckError } from '../errors.ts';
@@ -48,10 +48,11 @@ export function buildContext(state: State, task: Task, indexedSources?: IndexedR
 
 function buildRepositories(inputs: ProjectRepoInput[], validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>): Repository[] {
   return inputs.map(item => {
-    if (item.path === null) return { name: item.name, path: null };
+    const check = item.checkCommand !== undefined ? { checkCommand: item.checkCommand } : {};
+    if (item.path === null) return { name: item.name, path: null, ...check };
     const validated = validatedRepos?.get(item.name);
     if (!validated) throw new DeckError('INVALID_GIT_REPO', 'Repository could not be validated.');
-    return { name: item.name, path: validated.repoRoot, defaultBranch: validated.defaultBranch };
+    return { name: item.name, path: validated.repoRoot, defaultBranch: validated.defaultBranch, ...check };
   });
 }
 
@@ -223,6 +224,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         repos: repositories.map(r => r.name),
         repositories,
         description: command.description,
+        workflowMode: command.workflowMode ?? 'Plan & approve',
         isSample: false,
       };
       state.projects.push(project);
@@ -247,6 +249,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         proj.short = command.name.trim()[0]?.toUpperCase() || proj.short;
       }
       if (command.description !== undefined) proj.description = command.description;
+      if (command.workflowMode !== undefined) proj.workflowMode = command.workflowMode;
       activity('Project updated', proj.name);
       break;
     }
@@ -264,11 +267,23 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       activity('Project removed', proj.name);
       break;
     }
+    case 'workflow.mode.set': {
+      const proj = requireProject(command.projectId);
+      proj.workflowMode = command.mode;
+      activity('Workflow mode updated', `${proj.name} · ${command.mode}`);
+      break;
+    }
     case 'task.create': {
       const proj = requireProject(command.project);
       requireRepoInProject(proj, command.repo);
       if (command.account !== null) requireAccount(command.account);
       const task = newTask(command.project, command.title, command.repo, command.account);
+      if (command.dependencies?.length) {
+        for (const depId of command.dependencies) {
+          requireTask(depId);
+        }
+        task.dependencies = [...command.dependencies];
+      }
       state.tasks.push(task);
       activity('Task added to backlog', `${task.id} · ${task.title}`);
       break;
@@ -282,8 +297,16 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
         if (task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the account of an active task or conversation.');
       }
-      if ((command.patch.description || command.patch.acceptance) && task.status === 'Done') {
+      if ((command.patch.description || command.patch.acceptance || command.patch.dependencies !== undefined) && task.status === 'Done') {
         throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its acceptance criteria.');
+      }
+      if ('dependencies' in command.patch && command.patch.dependencies !== undefined) {
+        for (const depId of command.patch.dependencies) {
+          requireTask(depId);
+        }
+        if (hasDependencyCycle(state.tasks, task.id, command.patch.dependencies)) {
+          throw new DeckError('DEPENDENCY_CYCLE', 'Task dependencies cannot form a cycle.');
+        }
       }
       Object.assign(task, command.patch);
       activity('Task details updated', task.id);
@@ -369,6 +392,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'plan.approve': {
       const proj = requireProject(command.project);
+      proj.workflowMode = command.mode;
       for (const draft of command.drafts) {
         requireRepoInProject(proj, draft.repo);
         requireAccount(draft.account);
@@ -391,11 +415,32 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (command.notifications !== undefined) state.notifications = command.notifications;
       break;
     }
-    case 'workspace.reset':
+    case 'workspace.reset': {
+      const preservedAccounts = structuredClone(state.accounts);
       state = structuredClone(initialState);
+      if (preservedAccounts.length > 0) {
+        state.accounts = preservedAccounts;
+        const validIds = new Set(preservedAccounts.map(a => a.id));
+        const fallbackPrimary = preservedAccounts[0].id;
+        const fallbackSecondary = preservedAccounts[1]?.id ?? fallbackPrimary;
+        const remapAccount = (accId: string | null | undefined): string | null => {
+          if (accId === null || accId === undefined) return accId ?? null;
+          if (validIds.has(accId)) return accId;
+          return accId === 'work' ? fallbackSecondary : fallbackPrimary;
+        };
+        for (const t of state.tasks) {
+          t.account = remapAccount(t.account);
+          for (const m of t.messages) {
+            if (m.account !== undefined && m.account !== null) {
+              m.account = remapAccount(m.account);
+            }
+          }
+        }
+      }
       effects.reset = true;
-      activity('Sample workspace restored', 'Only the separate sample workspace database was reset. CLI profiles and real files are untouched.');
+      activity('Sample workspace restored', 'Sample projects, tasks, and queues were reset. Accounts, CLI profiles, and real files are preserved.');
       break;
+    }
   }
   return { state, effects };
 }

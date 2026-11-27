@@ -6,7 +6,7 @@ import { prepareProfile, privateDirectory } from '../profiles.ts';
 import { DeckError } from '../errors.ts';
 import { defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
 import type { AccountProfile, Project, State, Task } from '../../shared/workspace.ts';
-import type { AccountUsageSummary, ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
+import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
 import { applyCommand } from './domain.ts';
 import type { RuntimeContext } from './domain.ts';
 import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from './git.ts';
@@ -25,11 +25,14 @@ const STANDBY_RUNTIME = {
   cmuxSocketReachable: false,
   maxConcurrency: 2 as const,
   activeRuns: [],
+  activeChecks: [],
+  scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
   activeLogin: null,
   usageByAccount: {},
 };
 
 const DISPATCH_STATE_CHECK = "CHECK(state IN ('queued','dispatching','running','completed','failed','rate-limited','cancelled','unknown'))";
+const CHECK_STATUS_CHECK = "CHECK(status IN ('running','passed','failed','cancelled','timed-out'))";
 
 export class WorkspaceStore {
   db: DatabaseSync;
@@ -52,7 +55,7 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 3) {
+    if (version > 4) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
@@ -68,8 +71,9 @@ export class WorkspaceStore {
         CREATE TABLE IF NOT EXISTS workspace_context_packets(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL ${DISPATCH_STATE_CHECK},data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_usage_ledger(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,task_id TEXT NOT NULL,dispatch_id TEXT NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,cache_read_tokens INTEGER NOT NULL,total_tokens INTEGER NOT NULL,model TEXT,duration_ms INTEGER,outcome TEXT NOT NULL,created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_check_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,project_id TEXT NOT NULL,status TEXT NOT NULL ${CHECK_STATUS_CHECK},data TEXT NOT NULL,created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_commands(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result_version INTEGER NOT NULL);
-        PRAGMA user_version=3;
+        PRAGMA user_version=4;
         COMMIT;`);
     } else {
       if (version === 1) {
@@ -115,6 +119,36 @@ export class WorkspaceStore {
             throw error;
           }
         }
+      }
+      const afterV3 = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      if (afterV3 === 3) {
+        this.db.exec(`BEGIN IMMEDIATE;
+          CREATE TABLE IF NOT EXISTS workspace_check_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,project_id TEXT NOT NULL,status TEXT NOT NULL ${CHECK_STATUS_CHECK},data TEXT NOT NULL,created_at TEXT NOT NULL);
+          PRAGMA user_version=4;
+          COMMIT;`);
+      }
+    }
+
+    // Reconcile stale running check runs from previous service process.
+    const staleChecks = this.db.prepare("SELECT id,data FROM workspace_check_runs WHERE status='running'").all() as { id: string; data: string }[];
+    if (staleChecks.length > 0) {
+      const now = new Date().toISOString();
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const row of staleChecks) {
+          const parsed = JSON.parse(row.data) as CheckRun;
+          const updated: CheckRun = {
+            ...parsed,
+            status: 'cancelled',
+            finishedAt: now,
+            outputPreview: parsed.outputPreview || 'Check interrupted when local service restarted.',
+          };
+          this.db.prepare("UPDATE workspace_check_runs SET status='cancelled',data=? WHERE id=?").run(JSON.stringify(updated), row.id);
+        }
+        this.db.exec('COMMIT');
+      } catch (error) {
+        try { this.db.exec('ROLLBACK'); } catch {}
+        throw error;
       }
     }
 
@@ -336,7 +370,7 @@ export class WorkspaceStore {
         prepareProfile(this.root, effects.createdProfileId);
       }
       if (effects.reset) {
-        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_usage_ledger;');
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs;');
       }
       this.write(state, current.version + 1);
       for (const packet of effects.contexts) {
@@ -375,6 +409,9 @@ export class WorkspaceStore {
 
       const task = snap.state.tasks.find(t => t.id === taskId);
       if (task) {
+        if (task.status === 'Backlog' || task.status === 'Ready') {
+          task.status = 'In progress';
+        }
         const msg = task.messages.find(m => m.id === dispatchId);
         if (msg) msg.delivery = 'running';
         const accName = snap.state.accounts.find(a => a.id === dispatch.account)?.name ?? dispatch.account;
@@ -494,6 +531,9 @@ export class WorkspaceStore {
         if (params.outcome === 'rate-limited') {
           task.blocked = 'Account limit';
         }
+        if (task.status === 'In progress') {
+          task.status = params.outcome === 'completed' ? 'Review' : 'Ready';
+        }
       }
 
       if (account) {
@@ -539,6 +579,110 @@ export class WorkspaceStore {
 
   queue(): Dispatch[] {
     return (this.db.prepare('SELECT data FROM workspace_dispatches ORDER BY rowid').all() as { data: string }[])
+      .map(row => JSON.parse(row.data));
+  }
+
+  taskDispatches(taskId: string): Dispatch[] {
+    return (this.db.prepare('SELECT data FROM workspace_dispatches WHERE task_id=? ORDER BY rowid').all(taskId) as { data: string }[])
+      .map(row => JSON.parse(row.data));
+  }
+
+  startCheckRun(check: CheckRun): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const task = snap.state.tasks.find(t => t.id === check.taskId);
+      if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+      const cleanCheck: CheckRun = {
+        ...check,
+        outputPreview: redactSecrets(check.outputPreview),
+      };
+      this.db.prepare('INSERT INTO workspace_check_runs(id,task_id,project_id,status,data,created_at) VALUES(?,?,?,?,?,?)')
+        .run(cleanCheck.id, cleanCheck.taskId, cleanCheck.projectId, cleanCheck.status, JSON.stringify(cleanCheck), cleanCheck.startedAt);
+      snap.state.activity.unshift({
+        id: randomUUID(),
+        title: 'Check run started',
+        detail: `${cleanCheck.taskId} · ${cleanCheck.command}`,
+        time: cleanCheck.startedAt,
+      });
+      if (snap.state.activity.length > 200) snap.state.activity.length = 200;
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  finishCheckRun(params: {
+    checkId: string;
+    taskId: string;
+    status: Exclude<CheckRunStatus, 'running'>;
+    exitCode: number | null;
+    durationMs: number;
+    outputPreview: string;
+    truncated: boolean;
+    finishedAt: string;
+  }): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const row = this.db.prepare('SELECT data FROM workspace_check_runs WHERE id=?').get(params.checkId) as { data: string } | undefined;
+      if (!row) throw new DeckError('CHECK_NOT_FOUND', 'Check run record not found.');
+      const prev = JSON.parse(row.data) as CheckRun;
+      const updated: CheckRun = {
+        ...prev,
+        status: params.status,
+        exitCode: params.exitCode,
+        durationMs: params.durationMs,
+        outputPreview: redactSecrets(params.outputPreview),
+        truncated: params.truncated,
+        finishedAt: params.finishedAt,
+      };
+      this.db.prepare('UPDATE workspace_check_runs SET status=?,data=? WHERE id=?').run(params.status, JSON.stringify(updated), params.checkId);
+
+      const countRow = this.db.prepare("SELECT COUNT(*) AS count FROM workspace_check_runs WHERE task_id=? AND status='passed'").get(params.taskId) as { count: number } | undefined;
+      const passedCount = Number(countRow?.count ?? 0);
+
+      const task = snap.state.tasks.find(t => t.id === params.taskId);
+      if (task) {
+        task.checks = passedCount;
+      }
+
+      const title =
+        params.status === 'passed'
+          ? 'Check passed'
+          : params.status === 'failed'
+            ? 'Check failed'
+            : params.status === 'timed-out'
+              ? 'Check timed out'
+              : 'Check cancelled';
+      snap.state.activity.unshift({
+        id: randomUUID(),
+        title,
+        detail: `${params.taskId} · ${prev.command} · ${params.durationMs}ms`,
+        time: params.finishedAt,
+      });
+      if (snap.state.activity.length > 200) snap.state.activity.length = 200;
+
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  taskChecks(taskId: string): CheckRun[] {
+    const snap = this.snapshot();
+    if (!snap.state.tasks.some(t => t.id === taskId)) {
+      throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+    }
+    return (this.db.prepare('SELECT data FROM workspace_check_runs WHERE task_id=? ORDER BY rowid DESC LIMIT 30').all(taskId) as { data: string }[])
       .map(row => JSON.parse(row.data));
   }
 

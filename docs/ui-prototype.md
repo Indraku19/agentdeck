@@ -26,7 +26,10 @@ Then open `http://127.0.0.1:4317/`.
 - **Project onboarding, Git worktrees & Context Indexer**: link local Git repositories, isolate per-task worktrees (`agentdeck/<task-id>`), inspect redacted worktree diffs, and freeze indexed repository snapshots into immutable `ContextPacket` records.
 - **Explicit handoff**: clears `task.conversationId` so the destination account starts a fresh session with the reviewed `ContextPacket` rather than resuming the previous account's native conversation.
 
+- **Recorded check runner**: execute real test/lint commands inside task worktrees or linked repositories via the `Changes` tab (`POST /api/tasks/:taskId/checks/run`) with isolated env and secret redaction, updating `task.checks` from real `passed` runs to unlock `Review → Done`.
+- **DAG workflow engine & scheduler**: manage task dependencies (with cycle rejection), switch project workflow mode (`Manual workflow`, `Plan & approve`, `Automatic`), run ready batches, or start/pause the event-driven automatic scheduler.
+
 ## Sample data & pending integrations
 
-- **Still sample/fixture data**: unlinked seed projects (`sourceStatus: 'sample-fixture'`) and recorded check counts on task cards.
-- **Still pending**: automated test-runner evidence capture, DAG workflow auto-scheduler, Codex/Claude adapters, and Tauri desktop packaging.
+- **Still sample/fixture data**: unlinked seed projects (`sourceStatus: 'sample-fixture'`) until linked to local Git repositories via Project settings.
+- **Still pending**: Codex/Claude adapters and Tauri desktop packaging.

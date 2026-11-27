@@ -10,6 +10,7 @@ import type { RuntimeAdapter } from './agy-adapter.ts';
 import { WorkspaceRuntime } from './runtime.ts';
 import { WorkspaceStore } from './store.ts';
 import {
+  parseCheckRunBody,
   parseDispatchItem,
   parseDispatchParallelBody,
   parseLoginCancelBody,
@@ -69,6 +70,7 @@ export function createWorkspaceService(options: {
   runtimeAdapter?: RuntimeAdapter;
   agyPath?: string | null;
   loginDeadlineMs?: number;
+  checkTimeoutMs?: number;
   cmuxFactory?: (binary: string) => Cmux;
 }) {
   const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
@@ -104,6 +106,7 @@ export function createWorkspaceService(options: {
     adapter,
     agyPath: options.agyPath,
     loginDeadlineMs: options.loginDeadlineMs,
+    checkTimeoutMs: options.checkTimeoutMs,
     cmuxFactory: options.cmuxFactory,
     onStateChange: broadcastVersion,
     onRuntimeChange: broadcastRuntime,
@@ -247,6 +250,49 @@ export function createWorkspaceService(options: {
           json(res, 200, store.taskChanges(taskId));
           return;
         }
+        const checksMatch = /^\/api\/tasks\/([^/]+)\/checks$/.exec(url.pathname);
+        if (checksMatch && req.method === 'GET') {
+          const taskId = decodePathSegment(checksMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          json(res, 200, { checks: store.taskChecks(taskId) });
+          return;
+        }
+        const runCheckMatch = /^\/api\/tasks\/([^/]+)\/checks\/run$/.exec(url.pathname);
+        if (runCheckMatch && req.method === 'POST') {
+          const taskId = decodePathSegment(runCheckMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          const body = parseCheckRunBody(await readJsonBody(req));
+          const check = runtime.runTaskCheck(taskId, body.command);
+          json(res, 200, { check, runtime: runtime.status() });
+          return;
+        }
+        const stopCheckMatch = /^\/api\/runtime\/checks\/([^/]+)\/stop$/.exec(url.pathname);
+        if (stopCheckMatch && req.method === 'POST') {
+          const checkId = decodePathSegment(stopCheckMatch[1]);
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(checkId)) throw new DeckError('INVALID_COMMAND', 'Invalid check ID.');
+          const stopped = runtime.stopCheck(checkId);
+          json(res, 200, { ...stopped, runtime: runtime.status() });
+          return;
+        }
+        const workflowMatch = /^\/api\/projects\/([^/]+)\/workflow\/(step|start|pause)$/.exec(url.pathname);
+        if (workflowMatch && req.method === 'POST') {
+          const projectId = decodePathSegment(workflowMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          const action = workflowMatch[2];
+          if (action === 'step') {
+            const result = runtime.runWorkflowStep(projectId);
+            json(res, 200, { result, runtime: runtime.status() });
+            return;
+          }
+          if (action === 'start') {
+            const result = runtime.startScheduler(projectId);
+            json(res, 200, { result, runtime: runtime.status() });
+            return;
+          }
+          runtime.pauseScheduler(projectId);
+          json(res, 200, { paused: true, runtime: runtime.status() });
+          return;
+        }
         const indexMatch = /^\/api\/projects\/([^/]+)\/index$/.exec(url.pathname);
         if (indexMatch && req.method === 'GET') {
           const projectId = decodePathSegment(indexMatch[1]);
@@ -295,6 +341,9 @@ export function createWorkspaceService(options: {
         if (url.pathname === '/api/commands' && req.method === 'POST') {
           const input = await readJsonBody(req);
           const snapshot = store.command(input);
+          if (!snapshot.duplicate) {
+            runtime.onWorkspaceChanged();
+          }
           const envelope = { ...snapshot, runtime: runtime.status() };
           json(res, 200, envelope);
           if (!snapshot.duplicate) {
@@ -384,6 +433,9 @@ export function createWorkspaceService(options: {
         'ACCOUNT_EXISTS',
         'LOGIN_IN_PROGRESS',
         'LOGIN_NOT_ACTIVE',
+        'DEPENDENCY_CYCLE',
+        'CHECK_BUSY',
+        'CHECK_CAPACITY',
       ];
       const status =
         safe.code === 'JSON_REQUIRED'
@@ -394,7 +446,7 @@ export function createWorkspaceService(options: {
               ? 503
               : conflictCodes.includes(safe.code)
                 ? 409
-                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'RUN_NOT_FOUND'].includes(safe.code)
+                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND'].includes(safe.code)
                   ? 404
                   : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
                     ? 500

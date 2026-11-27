@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialState } from './model';
 import type {
   ActiveRunSummary,
+  CheckRun,
   ContextPacket,
   LoginLaunchResult,
   LoginSessionState,
   ProjectIndexReport,
   TaskChanges,
+  WorkflowStepResult,
   WorkspaceCommand,
   WorkspaceEnvelope,
 } from '../../shared/commands.ts';
@@ -33,6 +35,8 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
     cmuxSocketReachable: false,
     maxConcurrency: 2,
     activeRuns: [],
+    activeChecks: [],
+    scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
     activeLogin: null,
     usageByAccount: {},
   },
@@ -274,6 +278,186 @@ export function useWorkspace() {
     [],
   );
 
+  const fetchTaskChecks = useCallback(
+    async (taskId: string): Promise<CheckRun[]> => {
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checks`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return [];
+        const payload = (await response.json().catch(() => null)) as { checks?: CheckRun[] } | null;
+        return payload?.checks ?? [];
+      } catch {
+        return [];
+      }
+    },
+    [],
+  );
+
+  const runTaskCheck = useCallback(
+    async (taskId: string, command?: string): Promise<CheckRun | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checks/run`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(command ? { command } : {}),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          check?: CheckRun;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.check) {
+          setError(payload?.message ?? 'Could not start check command.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.check;
+      } catch {
+        setError('Could not reach local service to run check.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const stopTaskCheck = useCallback(
+    async (checkId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/runtime/checks/${encodeURIComponent(checkId)}/stop`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not stop check.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to stop check.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const runWorkflowStep = useCallback(
+    async (projectId: string): Promise<WorkflowStepResult | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/step`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          result?: WorkflowStepResult;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.result) {
+          setError(payload?.message ?? 'Could not run workflow step.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.result;
+      } catch {
+        setError('Could not reach local service to run workflow step.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const startWorkflowScheduler = useCallback(
+    async (projectId: string): Promise<WorkflowStepResult | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/start`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          result?: WorkflowStepResult;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.result) {
+          setError(payload?.message ?? 'Could not start automatic scheduler.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.result;
+      } catch {
+        setError('Could not reach local service to start scheduler.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const pauseWorkflowScheduler = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/pause`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not pause scheduler.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to pause scheduler.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
   const fetchProjectIndex = useCallback(
     async (projectId: string): Promise<ProjectIndexReport | null> => {
       try {
@@ -485,6 +669,12 @@ export function useWorkspace() {
     reconnect: () => reconnect.current(true),
     fetchContextPacket,
     fetchTaskChanges,
+    fetchTaskChecks,
+    runTaskCheck,
+    stopTaskCheck,
+    runWorkflowStep,
+    startWorkflowScheduler,
+    pauseWorkflowScheduler,
     fetchProjectIndex,
     launchAccountLogin,
     startAccountLogin,

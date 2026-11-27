@@ -1,17 +1,18 @@
-import type { AccountId, AuthGateState, Status, Task } from './workspace.ts';
+import type { AccountId, AuthGateState, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
-export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account'>>;
-export type ProjectRepoInput = { name: string; path: string | null };
+export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'dependencies'>>;
+export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
 
 export type WorkspaceCommand =
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; agyVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
-  | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; repositories: ProjectRepoInput[] }
-  | { type: 'project.update'; projectId: string; name?: string; description?: string; repositories?: ProjectRepoInput[] }
+  | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; workflowMode?: WorkflowMode; repositories: ProjectRepoInput[] }
+  | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
-  | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null }
+  | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
+  | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; dependencies?: string[] }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.move'; taskId: string; status: Status }
   | { type: 'task.blocker'; taskId: string; blocked: boolean }
@@ -21,7 +22,7 @@ export type WorkspaceCommand =
   | { type: 'instruction.queue'; taskId: string; text: string }
   | { type: 'handoff.approve'; taskId: string; account: AccountId; text: string }
   | { type: 'context.publish'; project: string }
-  | { type: 'plan.approve'; project: string; goal: string; mode: 'Plan & approve' | 'Manual workflow' | 'Automatic'; drafts: DraftTask[] }
+  | { type: 'plan.approve'; project: string; goal: string; mode: WorkflowMode; drafts: DraftTask[] }
   | { type: 'preferences.update'; compact?: boolean; notifications?: boolean }
   | { type: 'workspace.reset' };
 
@@ -166,6 +167,50 @@ export type ActiveLoginSummary = {
   phase: LoginFlowPhase;
 };
 
+export type CheckRunStatus = 'running' | 'passed' | 'failed' | 'cancelled' | 'timed-out';
+
+export type CheckRun = {
+  id: string;
+  taskId: string;
+  projectId: string;
+  repo: string;
+  command: string;
+  cwd: string;
+  status: CheckRunStatus;
+  exitCode: number | null;
+  durationMs: number | null;
+  outputPreview: string;
+  truncated: boolean;
+  startedAt: string;
+  finishedAt?: string;
+};
+
+export type ActiveCheckSummary = {
+  checkId: string;
+  taskId: string;
+  projectId: string;
+  repo: string;
+  command: string;
+  cwd: string;
+  startedAt: string;
+};
+
+export type WorkflowSchedulerState = {
+  activeProjectIds: string[];
+  lastTickAt: string | null;
+  lastSummary: string | null;
+};
+
+export type WorkflowStepResult = {
+  projectId: string;
+  mode: WorkflowMode;
+  promotedTaskIds: string[];
+  worktreesCreated: string[];
+  queuedTaskIds: string[];
+  dispatchedRuns: ActiveRunSummary[];
+  skipped: Array<{ taskId: string; reason: string }>;
+};
+
 export type RuntimeStatus = {
   connected: boolean;
   mode: 'agy-print' | 'cmux' | 'standby';
@@ -178,6 +223,8 @@ export type RuntimeStatus = {
   cmuxSocketReachable: boolean;
   maxConcurrency: 2;
   activeRuns: ActiveRunSummary[];
+  activeChecks: ActiveCheckSummary[];
+  scheduler: WorkflowSchedulerState;
   activeLogin: ActiveLoginSummary | null;
   usageByAccount: Record<string, AccountUsageSummary>;
 };
