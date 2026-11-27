@@ -180,10 +180,10 @@ test('SQLite v3 migrates non-destructively to v4 and workspace.reset preserves c
       INSERT INTO workspace_meta(id,version,preferences) VALUES(1,12,'{"compact":false,"notifications":true}');
       INSERT INTO workspace_accounts(id,position,data) VALUES('personal',0,'{"id":"personal","profileId":"account-a","name":"PM","email":"pm@example.com","letter":"P","color":"mint","provider":"antigravity","authState":"user-confirmed","tokenBudget":null,"quotaStatus":"ok","quotaResetAt":null,"quotaNote":null,"agyVersion":"1.5.18"}');
       INSERT INTO workspace_accounts(id,position,data) VALUES('work',1,'{"id":"work","profileId":"account-b","name":"Backend","email":"be@example.com","letter":"B","color":"blue","provider":"antigravity","authState":"user-confirmed","tokenBudget":null,"quotaStatus":"ok","quotaResetAt":null,"quotaNote":null,"agyVersion":"1.5.18"}');
-      INSERT INTO workspace_accounts(id,position,data) VALUES('serbaai',2,'{"id":"serbaai","profileId":"account-c","name":"serbaai","email":"serbaai","letter":"S","color":"purple","provider":"antigravity","authState":"user-confirmed","tokenBudget":null,"quotaStatus":"ok","quotaResetAt":null,"quotaNote":null,"agyVersion":"1.5.18"}');
+      INSERT INTO workspace_accounts(id,position,data) VALUES('client-c',2,'{"id":"client-c","profileId":"account-c","name":"Client C","email":"client-c@example.com","letter":"C","color":"purple","provider":"antigravity","authState":"user-confirmed","tokenBudget":null,"quotaStatus":"ok","quotaResetAt":null,"quotaNote":null,"agyVersion":"1.5.18"}');
       INSERT INTO workspace_projects(id,position,data) VALUES('commerce',0,'{"id":"commerce","name":"Commerce","short":"C","color":"mint","repos":["app"],"repositories":[{"name":"app","path":null}],"description":"v3 proj"}');
       INSERT INTO workspace_context_revisions(project_id,revision) VALUES('commerce',4);
-      INSERT INTO workspace_tasks(id,project_id,data) VALUES('AD-90','commerce','{"id":"AD-90","project":"commerce","title":"Keep v3 task","description":"Preserved","status":"Backlog","priority":"Medium","repo":"app","account":"serbaai","tags":[],"dependencies":[],"checks":0,"acceptance":["OK"],"contextRevision":4}');
+      INSERT INTO workspace_tasks(id,project_id,data) VALUES('AD-90','commerce','{"id":"AD-90","project":"commerce","title":"Keep v3 task","description":"Preserved","status":"Backlog","priority":"Medium","repo":"app","account":"client-c","tags":[],"dependencies":[],"checks":0,"acceptance":["OK"],"contextRevision":4}');
       INSERT INTO workspace_usage_ledger(id,account_id,task_id,dispatch_id,input_tokens,output_tokens,cache_read_tokens,total_tokens,model,duration_ms,outcome,created_at) VALUES('u1','work','AD-90','d1',10,20,0,30,'gemini-3-pro',500,'completed','2026-11-27T00:00:00.000Z');
       PRAGMA user_version=3;
       COMMIT;`);
@@ -199,7 +199,7 @@ test('SQLite v3 migrates non-destructively to v4 and workspace.reset preserves c
       let snap = await client.workspace();
       assert.equal(snap.version, 12);
       assert.equal(snap.state.accounts.length, 3);
-      assert.equal(snap.state.accounts[2].id, 'serbaai');
+      assert.equal(snap.state.accounts[2].id, 'client-c');
       assert.equal(snap.state.accounts[2].authState, 'user-confirmed');
       assert.equal(snap.runtime.usageByAccount.work.totalTokens, 30);
       assert.ok(snap.state.tasks.some((t) => t.id === 'AD-90'));
@@ -212,7 +212,7 @@ test('SQLite v3 migrates non-destructively to v4 and workspace.reset preserves c
         [
           ['personal', 'user-confirmed', 'pm@example.com'],
           ['work', 'user-confirmed', 'be@example.com'],
-          ['serbaai', 'user-confirmed', 'serbaai'],
+          ['client-c', 'user-confirmed', 'client-c@example.com'],
         ],
       );
       assert.equal(snap.runtime.usageByAccount.work.totalTokens, 30);

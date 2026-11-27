@@ -3,7 +3,7 @@
   "arch": "arm64",
   "node": "v24.21.0",
   "agy": {
-    "path": "/Users/indra/.local/bin/agy",
+    "path": "~/.local/bin/agy",
     "version": "1.5.18",
     "printSupported": true,
     "acpSupported": true

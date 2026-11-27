@@ -9,7 +9,7 @@ Gunakan **satu tab terminal kontrol di cmux**. Socket default menolak proses dar
 Tutup proses uji lama memakai Ctrl-C di terminal masing-masing, tanpa `/logout`. AgentDeck hanya mengetahui sesi yang dibuat melalui registry-nya; tiga terminal yang sebelumnya dibuka manual tidak diimpor dan tidak akan dihentikan oleh manager. Ini menghindari dua proses memakai profil yang sama di luar registry.
 
 ```sh
-cd /Users/indra/Documents/mindrakusuma/agentdeck
+cd /path/to/agentdeck
 npm ci --ignore-scripts
 npm run build
 npm test
@@ -76,7 +76,7 @@ Stop menutup **seluruh workspace milik sesi itu**, termasuk proses/tab yang ada 
 CLI tidak berjalan sebagai daemon. Menutup tab kontrol tidak otomatis menghentikan agent. Saat membuka kembali tab kontrol:
 
 ```sh
-cd /Users/indra/Documents/mindrakusuma/agentdeck
+cd /path/to/agentdeck
 npm run agentdeck -- reconcile
 npm run agentdeck -- sessions
 ```
