@@ -4,8 +4,8 @@ import { mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { candidateEnvironment, prepare } from '../src/core/profiles.ts';
-import { plan, shellQuote } from '../src/cli/poc.ts';
+import { candidateEnvironment, prepare } from '../../src/core/profiles.ts';
+import { plan, shellQuote } from '../../src/cli/poc.ts';
 
 test('two profile directories are private, distinct and idempotent', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agentdeck-')));

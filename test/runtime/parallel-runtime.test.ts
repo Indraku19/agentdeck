@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { Cmux } from '../src/cli/cmux.ts';
-import type { Runner } from '../src/cli/cmux.ts';
-import { AgyPrintAdapter, parseAgyStreamLine } from '../src/runtime/providers/agy-adapter.ts';
-import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../src/runtime/providers/agy-adapter.ts';
-import { createWorkspaceService } from '../src/server/http.ts';
-import type { ActiveRunSummary, LoginLaunchResult, RuntimeStatus, WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
+import { Cmux } from '../../src/cli/cmux.ts';
+import type { Runner } from '../../src/cli/cmux.ts';
+import { AgyPrintAdapter, parseAgyStreamLine } from '../../src/runtime/providers/agy-adapter.ts';
+import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../../src/runtime/providers/agy-adapter.ts';
+import { createWorkspaceService } from '../../src/server/http.ts';
+import type { ActiveRunSummary, LoginLaunchResult, RuntimeStatus, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-m3-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

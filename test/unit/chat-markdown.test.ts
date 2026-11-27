@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInline, parseMarkdown } from '../web/src/lib/markdown.ts';
+import { parseInline, parseMarkdown } from '../../web/src/lib/markdown.ts';
 
 test('renders Indonesian agent replies with @mentions, emphasis, and inline code cleanly', () => {
   const sample =

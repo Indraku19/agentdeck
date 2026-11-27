@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "build": "tsc --noEmit && tsc -p web/tsconfig.json && vite build",
     "check": "tsc --noEmit && tsc -p web/tsconfig.json",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/unit/*.test.ts test/workspace/*.test.ts test/runtime/*.test.ts test/cli/*.test.ts",
     "doctor": "node src/cli/index.ts doctor",
     "poc:prepare": "node src/cli/index.ts prepare",
     "poc:plan": "node src/cli/index.ts plan"

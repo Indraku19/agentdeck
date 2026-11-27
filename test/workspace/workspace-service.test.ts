@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createWorkspaceService } from '../src/server/http.ts';
-import { Store } from '../src/cli/cli-store.ts';
-import { prepare, profilePaths } from '../src/core/profiles.ts';
-import type { ContextPacket, Dispatch, WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
+import { createWorkspaceService } from '../../src/server/http.ts';
+import { Store } from '../../src/cli/cli-store.ts';
+import { prepare, profilePaths } from '../../src/core/profiles.ts';
+import type { ContextPacket, Dispatch, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 
 function makeTempRoot() {
   return realpathSync(mkdtempSync(join(tmpdir(), 'agentdeck-ws-test-')));

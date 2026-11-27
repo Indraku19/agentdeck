@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { initialState, isState, transitionError } from '../web/src/model.ts';
+import { initialState, isState, transitionError } from '../../web/src/model.ts';
 
 const snapshot = () => structuredClone(initialState);
 test('persisted demo state validates and rejects broken storage', () => {
