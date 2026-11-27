@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { parseMarkdown } from "../lib/markdown";
-import type { MdBlock, MdInline, MdListBlock } from "../lib/markdown";
+import { parseMarkdown } from "../../lib/markdown";
+import type { MdBlock, MdInline, MdListBlock } from "../../lib/markdown";
 
 function CodeBlock({ lang, content }: { lang: string; content: string }) {
   const [copied, setCopied] = useState(false);

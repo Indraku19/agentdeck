@@ -8,14 +8,14 @@ import {
   MessageSquare,
   MoreHorizontal,
 } from "lucide-react";
-import { columns } from "../model";
+import { columns } from "../../model";
 import type {
   AccountProfile,
   Status,
   Task,
   WorkspaceAgent,
-} from "../model";
-import { Avatar, StatusIcon } from "./ui";
+} from "../../model";
+import { Avatar, StatusIcon } from "../../components/common/ui";
 
 export function TaskCard({
   task,

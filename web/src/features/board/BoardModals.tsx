@@ -1,0 +1,667 @@
+import type { FormEvent } from "react";
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  CircleDashed,
+  LockKeyhole,
+  Play,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import type {
+  AccountId,
+  AccountProfile,
+  ActiveRunSummary,
+  Draft,
+  Project,
+  RuntimeStatus,
+  Task,
+  WorkflowMode,
+} from "./boardTypes";
+import type { CommandResult } from "../../api/useWorkspace";
+import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
+import { Avatar, Modal } from "../../components/common/ui";
+
+export function BoardModals({
+  dialog,
+  current,
+  currentProject,
+  project,
+  accounts,
+  tasks,
+  taskProjectRevision,
+  runtime,
+  saving,
+  error,
+  editDescription,
+  editCriteria,
+  editDependencies,
+  newTitle,
+  effectiveNewRepo,
+  newAccount,
+  goal,
+  mode,
+  effectivePlannerAccount,
+  drafts,
+  defaultPrimaryAccount,
+  handoffAccount,
+  handoffText,
+  onClose,
+  onEditDescriptionChange,
+  onEditCriteriaChange,
+  onEditDependenciesChange,
+  onNewTitleChange,
+  onNewRepoChange,
+  onNewAccountChange,
+  onCreateTask,
+  onGoalChange,
+  onModeChange,
+  onPlannerAccountChange,
+  onGeneratePlan,
+  onDraftsChange,
+  onApprovePlan,
+  onHandoffAccountChange,
+  onHandoffTextChange,
+  onConfirmHandoff,
+  onExecute,
+  onStopRun,
+  onDispatchParallel,
+  onNavigateToAccounts,
+  onToast,
+}: {
+  dialog: string | null;
+  current: Task | undefined;
+  currentProject: Project;
+  project: Project;
+  accounts: AccountProfile[];
+  tasks: Task[];
+  taskProjectRevision: number;
+  runtime: RuntimeStatus;
+  saving: boolean;
+  error: string;
+  editDescription: string;
+  editCriteria: string;
+  editDependencies: string[];
+  newTitle: string;
+  effectiveNewRepo: string;
+  newAccount: AccountId | null;
+  goal: string;
+  mode: WorkflowMode;
+  effectivePlannerAccount: AccountId;
+  drafts: Draft[];
+  defaultPrimaryAccount: AccountId;
+  handoffAccount: AccountId;
+  handoffText: string;
+  onClose: () => void;
+  onEditDescriptionChange: (value: string) => void;
+  onEditCriteriaChange: (value: string) => void;
+  onEditDependenciesChange: (updater: (prev: string[]) => string[]) => void;
+  onNewTitleChange: (value: string) => void;
+  onNewRepoChange: (value: string) => void;
+  onNewAccountChange: (value: AccountId | null) => void;
+  onCreateTask: (e: FormEvent) => Promise<void>;
+  onGoalChange: (value: string) => void;
+  onModeChange: (value: WorkflowMode) => void;
+  onPlannerAccountChange: (value: AccountId) => void;
+  onGeneratePlan: (e: FormEvent) => void;
+  onDraftsChange: (updater: (prev: Draft[]) => Draft[]) => void;
+  onApprovePlan: () => Promise<void>;
+  onHandoffAccountChange: (value: AccountId) => void;
+  onHandoffTextChange: (value: string) => void;
+  onConfirmHandoff: () => Promise<void>;
+  onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
+  onStopRun: (runId: string) => Promise<boolean>;
+  onDispatchParallel: (items: { taskId: string; dispatchId: string }[]) => Promise<ActiveRunSummary[] | null>;
+  onNavigateToAccounts: () => void;
+  onToast: (message: string) => void;
+}) {
+  return (
+    <>
+      <Modal
+        open={dialog === "edit-task"}
+        onClose={onClose}
+        title="Edit task brief"
+        description="Update the goal, acceptance criteria, and dependencies for this task."
+      >
+        <form
+          className="dialog-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!current || saving) return;
+            const res = await onExecute({
+              type: "task.update",
+              taskId: current.id,
+              patch: {
+                description: editDescription.trim(),
+                acceptance: editCriteria
+                  .split("\n")
+                  .map((v) => v.trim())
+                  .filter(Boolean),
+                ...(current.status !== "Done" ? { dependencies: editDependencies } : {}),
+              },
+            });
+            if (!res.ok) return;
+            onClose();
+            onToast("Task brief saved to SQLite.");
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <label>
+            Description
+            <textarea
+              value={editDescription}
+              onChange={(e) => onEditDescriptionChange(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Acceptance criteria · one per line
+            <textarea
+              value={editCriteria}
+              onChange={(e) => onEditCriteriaChange(e.target.value)}
+              required
+            />
+          </label>
+          {current && current.status !== "Done" && (
+            <div className="dep-picker">
+              <span className="dep-picker-label">Dependencies (must be Done before starting)</span>
+              <div className="dep-picker-list">
+                {tasks
+                  .filter((item) => item.project === current.project && item.id !== current.id)
+                  .map((item) => {
+                    const checked = editDependencies.includes(item.id);
+                    return (
+                      <label className="checkbox-label" key={item.id}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            onEditDependenciesChange((prev) =>
+                              e.target.checked
+                                ? [...prev, item.id]
+                                : prev.filter((id) => id !== item.id),
+                            )
+                          }
+                        />
+                        <span>
+                          <code>{item.id}</code> · {item.title} ({item.status})
+                        </span>
+                      </label>
+                    );
+                  })}
+                {tasks.filter((item) => item.project === current.project && item.id !== current.id).length === 0 && (
+                  <p className="muted-sm">No other tasks in this project yet.</p>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="dialog-footer">
+            <span>Saved to workspace.db</span>
+            <button
+              className="button primary"
+              disabled={saving || !editDescription.trim() || !editCriteria.trim()}
+              type="submit"
+            >
+              {saving ? "Saving…" : "Save brief"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={dialog === "new"}
+        onClose={onClose}
+        title="New task"
+        description="Add a task to the project backlog. Execution starts only when dispatched."
+      >
+        <form onSubmit={(e) => void onCreateTask(e)} className="dialog-form">
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <label>
+            Task title
+            <input
+              autoFocus
+              placeholder="What needs to get done?"
+              value={newTitle}
+              onChange={(e) => onNewTitleChange(e.target.value)}
+              required
+              maxLength={160}
+            />
+          </label>
+          <div className="form-grid">
+            <label>
+              Repository
+              <select
+                value={effectiveNewRepo}
+                onChange={(e) => onNewRepoChange(e.target.value)}
+              >
+                {project.repos.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Account
+              <select
+                value={newAccount ?? ""}
+                onChange={(e) =>
+                  onNewAccountChange((e.target.value || null) as AccountId | null)
+                }
+              >
+                <option value="">Assign later</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="dialog-footer">
+            <span>
+              <CircleDashed size={13} />
+              Starts in Backlog
+            </span>
+            <button
+              className="button primary"
+              disabled={saving || !newTitle.trim()}
+              type="submit"
+            >
+              <Plus size={14} />
+              {saving ? "Creating…" : "Create task"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={dialog === "plan"}
+        onClose={onClose}
+        title="Plan work"
+        description="Generate an editable backlog proposal from a goal. No model request is sent."
+      >
+        <form onSubmit={onGeneratePlan} className="dialog-form">
+          <label>
+            Project goal
+            <textarea
+              autoFocus
+              placeholder="e.g. Make checkout resilient to stale prices and out-of-stock items…"
+              value={goal}
+              onChange={(e) => onGoalChange(e.target.value)}
+              required
+              maxLength={500}
+            />
+          </label>
+          <div className="form-grid">
+            <label>
+              Workflow mode
+              <select
+                value={mode}
+                onChange={(e) =>
+                  onModeChange(
+                    e.target.value as
+                      | "Plan & approve"
+                      | "Manual workflow"
+                      | "Automatic",
+                  )
+                }
+              >
+                {["Plan & approve", "Manual workflow", "Automatic"].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Planner account
+              <select
+                value={effectivePlannerAccount}
+                onChange={(e) => onPlannerAccountChange(e.target.value as AccountId)}
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="permission-preview">
+            <ShieldCheck size={15} />
+            <span>
+              Local edit & test only. Commit, merge, push, and deploy require
+              separate approval.
+            </span>
+          </div>
+          <div className="dialog-footer">
+            <span>
+              <Sparkles size={13} />
+              Draft planner · no model call
+            </span>
+            <button
+              className="button primary"
+              disabled={!goal.trim()}
+              type="submit"
+            >
+              Generate draft
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        wide
+        open={dialog === "review-plan"}
+        onClose={onClose}
+        title="Review execution plan"
+        description="Edit tasks, repositories, accounts, and dependencies before saving to SQLite."
+      >
+        {error && (
+          <div className="dialog-alert" role="alert">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+        <div className="plan-goal">
+          <Sparkles size={16} />
+          <span>{goal}</span>
+          <span className="badge neutral">{mode}</span>
+        </div>
+        <div className="draft-list">
+          {drafts.map((d, index) => (
+            <div className="draft-item" key={index}>
+              <span className="draft-number">{index + 1}</span>
+              <div>
+                <input
+                  aria-label={`Task ${index + 1} title`}
+                  value={d.title}
+                  onChange={(e) =>
+                    onDraftsChange((ds) =>
+                      ds.map((item, i) =>
+                        i === index ? { ...item, title: e.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <div className="draft-options">
+                  <select
+                    aria-label={`Task ${index + 1} repository`}
+                    value={d.repo}
+                    onChange={(e) =>
+                      onDraftsChange((ds) =>
+                        ds.map((item, i) =>
+                          i === index
+                            ? { ...item, repo: e.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {project.repos.map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`Task ${index + 1} account`}
+                    value={d.account}
+                    onChange={(e) =>
+                      onDraftsChange((ds) =>
+                        ds.map((item, i) =>
+                          i === index
+                            ? { ...item, account: e.target.value as AccountId }
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        Gemini · {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  {index > 0 && (
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={d.depends}
+                        onChange={(e) =>
+                          onDraftsChange((ds) =>
+                            ds.map((item, i) =>
+                              i === index
+                                ? { ...item, depends: e.target.checked }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                      After task 1
+                    </label>
+                  )}
+                </div>
+              </div>
+              <button
+                className="icon-button"
+                aria-label={`Remove draft task ${index + 1}`}
+                onClick={() =>
+                  onDraftsChange((ds) => ds.filter((_, i) => i !== index))
+                }
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          className="text-button add-draft"
+          onClick={() =>
+            onDraftsChange((ds) => [
+              ...ds,
+              {
+                title: "New task",
+                repo: project.repos[0],
+                account: defaultPrimaryAccount,
+                depends: false,
+              },
+            ])
+          }
+        >
+          <Plus size={14} />
+          Add another task
+        </button>
+        <div className="dialog-footer">
+          <span>
+            <LockKeyhole size={14} />
+            No tasks dispatched
+          </span>
+          <button
+            className="button primary"
+            disabled={saving || !drafts.length || drafts.some((d) => !d.title.trim())}
+            onClick={() => void onApprovePlan()}
+          >
+            <Check size={15} />
+            {saving ? "Saving…" : `Approve ${drafts.length} tasks`}
+          </button>
+        </div>
+      </Modal>
+      <Modal
+        wide
+        open={dialog === "handoff"}
+        onClose={onClose}
+        title="Hand off task"
+        description="Review the context packet for an explicit account handoff. Native history and credentials are never transferred."
+      >
+        <div className="dialog-form">
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          {current?.messages.some((m) => m.delivery === "queued") && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>
+                This task has queued instructions bound to the current account.
+                Cancel queued instructions before approving a handoff.
+              </span>
+            </div>
+          )}
+          <label>
+            Destination account
+            <select
+              value={handoffAccount}
+              onChange={(e) => onHandoffAccountChange(e.target.value as AccountId)}
+            >
+              {accounts
+                .filter((a) => a.id !== current?.account)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Handoff context
+            <textarea
+              className="handoff-text"
+              value={handoffText}
+              onChange={(e) => onHandoffTextChange(e.target.value)}
+            />
+          </label>
+          <div className="dialog-footer">
+            <span>
+              <BookOpen size={14} />
+              {currentProject.name} revision {taskProjectRevision}
+            </span>
+            <button
+              className="button primary"
+              onClick={() => void onConfirmHandoff()}
+              disabled={saving || !handoffText.trim()}
+            >
+              {saving ? "Saving…" : "Approve handoff context"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+      <Modal
+        wide
+        open={dialog === "agents"}
+        onClose={onClose}
+        title="Parallel agent slots & token monitor"
+        description="Run up to 2 Antigravity accounts simultaneously (e.g. backend + frontend in isolated worktrees)."
+      >
+        <div className="agent-list">
+          {accounts.map((a) => {
+            const run = runtime.activeRuns.find((r) => r.accountId === a.id);
+            const usage = runtime.usageByAccount[a.id];
+            return (
+              <div className="agent-row" key={a.id}>
+                <Avatar account={a.id} accountsList={accounts} />
+                <div>
+                  <strong>
+                    Gemini · {a.name} ({a.profileId})
+                  </strong>
+                  <span>
+                    {run
+                      ? `${run.taskId} · ${run.repo} · ${run.lastEvent ?? "Running"}`
+                      : a.authState === "user-confirmed"
+                        ? `Idle · ${usage?.totalTokens.toLocaleString() ?? 0} tokens used`
+                        : "Auth unverified — confirm login in Accounts"}
+                  </span>
+                </div>
+                {run ? (
+                  <button
+                    className="button subtle"
+                    onClick={async () => {
+                      if (await onStopRun(run.runId)) {
+                        onToast(`Stopped ${run.taskId} on ${a.name}.`);
+                      }
+                    }}
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <span
+                    className={`badge ${
+                      a.quotaStatus === "limited"
+                        ? "amber"
+                        : a.authState === "user-confirmed"
+                          ? "mint"
+                          : "neutral"
+                    }`}
+                  >
+                    {a.quotaStatus === "limited"
+                      ? "Limited"
+                      : a.authState === "user-confirmed"
+                        ? "Ready"
+                        : "Unverified"}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {(() => {
+          const candidates: { taskId: string; dispatchId: string; accountId: string }[] = [];
+          const seenAccounts = new Set(runtime.activeRuns.map((r) => r.accountId));
+          for (const t of tasks) {
+            if (candidates.length >= 2 - runtime.activeRuns.length) break;
+            if (!t.account || t.blocked || seenAccounts.has(t.account)) continue;
+            const acc = accounts.find((a) => a.id === t.account);
+            if (!acc || acc.authState !== "user-confirmed" || acc.quotaStatus === "limited") continue;
+            const queuedMsg = [...t.messages].reverse().find((m) => m.delivery === "queued");
+            if (!queuedMsg) continue;
+            seenAccounts.add(t.account);
+            candidates.push({ taskId: t.id, dispatchId: queuedMsg.id, accountId: t.account });
+          }
+          return (
+            <div className="dialog-footer">
+              <span>
+                {runtime.activeRuns.length}/2 slots running ·{" "}
+                {runtime.agyAvailable ? `agy ${runtime.agyVersion ?? "ready"}` : "agy not found"}
+              </span>
+              <div className="dialog-footer-actions">
+                {candidates.length >= 2 && runtime.agyAvailable && (
+                  <button
+                    className="button primary"
+                    onClick={async () => {
+                      const runs = await onDispatchParallel(
+                        candidates.map((c) => ({ taskId: c.taskId, dispatchId: c.dispatchId })),
+                      );
+                      if (runs) {
+                        onClose();
+                        onToast(`Started ${runs.length} agents in parallel.`);
+                      }
+                    }}
+                  >
+                    <Play size={14} />
+                    Run {candidates.length} queued tasks in parallel
+                  </button>
+                )}
+                <button
+                  className="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigateToAccounts();
+                  }}
+                >
+                  Manage accounts
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+    </>
+  );
+}

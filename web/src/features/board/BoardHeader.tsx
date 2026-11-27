@@ -11,13 +11,13 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { workflowModes } from "../model";
+import { workflowModes } from "../../model";
 import type {
   AccountProfile,
   Project,
   WorkflowMode,
-} from "../model";
-import { Avatar } from "./ui";
+} from "../../model";
+import { Avatar } from "../../components/common/ui";
 
 export function BoardHeader({
   project,

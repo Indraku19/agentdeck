@@ -8,7 +8,7 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import type { Page, Project, Task } from "../model";
+import type { Page, Project, Task } from "../../model";
 
 const projectPages: Page[] = [
   "Board",

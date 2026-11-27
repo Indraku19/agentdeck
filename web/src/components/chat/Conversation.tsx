@@ -6,9 +6,10 @@ import {
   Send,
   ShieldCheck,
 } from "lucide-react";
-import type { AccountProfile, Task } from "../model";
-import type { ActiveRunSummary } from "../../../shared/types/commands.ts";
-import { formatTime, GeminiMark } from "./ui";
+import type { AccountProfile, Task } from "../../model";
+import type { ActiveRunSummary } from "../../../../shared/types/commands.ts";
+import { formatTime } from "../../lib/format";
+import { GeminiMark } from "../common/ui";
 
 export function Conversation({
   task,

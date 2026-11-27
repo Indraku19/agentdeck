@@ -1,0 +1,853 @@
+import type { RefObject } from "react";
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  CheckCheck,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  FileCode2,
+  FileText,
+  FolderGit2,
+  GitBranch,
+  LoaderCircle,
+  Maximize2,
+  Pause,
+  Play,
+  Square,
+  Terminal,
+  Users,
+  X,
+} from "lucide-react";
+import type {
+  AccountId,
+  AccountProfile,
+  CheckRun,
+  Project,
+  ProjectIndexReport,
+  RuntimeStatus,
+  Status,
+  Task,
+  TaskChanges,
+  WorkspaceAgent,
+} from "./boardTypes";
+import type { CommandResult } from "../../api/useWorkspace";
+import type { ActiveRunSummary, WorkspaceCommand } from "../../../../shared/types/commands.ts";
+import { Conversation } from "../../components/chat/Conversation";
+import { DiffView, StatusIcon } from "../../components/common/ui";
+import { formatTime, statusClass } from "../../lib/format";
+
+export function TaskDrawer({
+  current,
+  currentProject,
+  taskProjectRevision,
+  accounts,
+  agents,
+  allTasks,
+  tab,
+  fullTask,
+  closeTaskButton,
+  saving,
+  runtime,
+  changesLoading,
+  taskChanges,
+  checksLoading,
+  taskChecks,
+  checkCommandDraft,
+  checkBusy,
+  indexLoading,
+  projectIndex,
+  composerDraft,
+  onChangeTab,
+  onToggleFullTask,
+  onClose,
+  onChangeCheckCommandDraft,
+  onSetCheckBusy,
+  onRunTaskCheck,
+  onStopTaskCheck,
+  onFetchTaskChecks,
+  onSetTaskChecks,
+  onExecute,
+  onMoveTask,
+  onOpenTask,
+  onOpenEditBrief,
+  onOpenHandoff,
+  onOpenEditProject,
+  onComposerDraftChange,
+  onSendMessage,
+  onDispatchInstruction,
+  onStopRun,
+  onCancelQueuedInstruction,
+  onOpenContextPacket,
+  onToast,
+}: {
+  current: Task;
+  currentProject: Project;
+  taskProjectRevision: number;
+  accounts: AccountProfile[];
+  agents: WorkspaceAgent[];
+  allTasks: Task[];
+  tab: string;
+  fullTask: boolean;
+  closeTaskButton: RefObject<HTMLButtonElement | null>;
+  saving: boolean;
+  runtime: RuntimeStatus;
+  changesLoading: boolean;
+  taskChanges: TaskChanges | null;
+  checksLoading: boolean;
+  taskChecks: CheckRun[];
+  checkCommandDraft: string;
+  checkBusy: boolean;
+  indexLoading: boolean;
+  projectIndex: ProjectIndexReport | null;
+  composerDraft: string;
+  onChangeTab: (next: string) => void;
+  onToggleFullTask: () => void;
+  onClose: () => void;
+  onChangeCheckCommandDraft: (next: string) => void;
+  onSetCheckBusy: (busy: boolean) => void;
+  onRunTaskCheck: (taskId: string, command: string) => Promise<CheckRun | null>;
+  onStopTaskCheck: (checkId: string) => Promise<boolean>;
+  onFetchTaskChecks: (taskId: string) => Promise<CheckRun[]>;
+  onSetTaskChecks: (checks: CheckRun[]) => void;
+  onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
+  onMoveTask: (task: Task, to: Status) => Promise<void>;
+  onOpenTask: (taskId: string, initialTab?: string) => void;
+  onOpenEditBrief: () => void;
+  onOpenHandoff: (task: Task) => void;
+  onOpenEditProject: () => void;
+  onComposerDraftChange: (value: string) => void;
+  onSendMessage: (text: string) => Promise<boolean>;
+  onDispatchInstruction: (opts: { taskId: string; dispatchId: string }) => Promise<ActiveRunSummary | null>;
+  onStopRun: (runId: string) => Promise<boolean>;
+  onCancelQueuedInstruction: (instructionId: string) => Promise<void>;
+  onOpenContextPacket: (contextId: string) => Promise<void>;
+  onToast: (message: string) => void;
+}) {
+  return (
+    <aside
+      className={`task-panel ${fullTask ? "full-task" : ""}`}
+      aria-label={`Task ${current.id}`}
+    >
+      <div className="task-panel-top">
+        <span className="task-breadcrumb">
+          {currentProject.short}
+          <ChevronRight size={13} />
+          {current.id}
+        </span>
+        <span className="toolbar-spacer" />
+        <button
+          className="icon-button"
+          aria-label={
+            fullTask ? "Exit full task view" : "Open full task view"
+          }
+          onClick={onToggleFullTask}
+        >
+          <Maximize2 size={15} />
+        </button>
+        <button
+          className="icon-button"
+          ref={closeTaskButton}
+          onClick={onClose}
+          aria-label="Close task"
+        >
+          <X size={18} />
+        </button>
+      </div>
+      <div className="task-title">
+        <div className={`task-status ${statusClass(current.status)}`}>
+          <StatusIcon status={current.status} />
+          {current.status}
+          {current.blocked && (
+            <span className="badge amber">{current.blocked}</span>
+          )}
+        </div>
+        <h2>{current.title}</h2>
+        <div className="task-repo">
+          <FolderGit2 size={13} />
+          {current.repo}
+          <span>·</span>
+          <GitBranch size={13} />
+          agentdeck/{current.id.toLowerCase()}
+        </div>
+      </div>
+      <div className="task-tabs" role="tablist" aria-label="Task details">
+        {["Overview", "Conversation", "Changes", "Context"].map((t) => (
+          <button
+            id={`tab-${t}`}
+            role="tab"
+            aria-selected={tab === t}
+            tabIndex={tab === t ? 0 : -1}
+            aria-controls="task-tab-content"
+            key={t}
+            onClick={() => onChangeTab(t)}
+            onKeyDown={(e) => {
+              if (
+                ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
+              ) {
+                e.preventDefault();
+                const items = [
+                  "Overview",
+                  "Conversation",
+                  "Changes",
+                  "Context",
+                ];
+                const index =
+                  e.key === "Home"
+                    ? 0
+                    : e.key === "End"
+                      ? 3
+                      : (items.indexOf(t) +
+                          (e.key === "ArrowRight" ? 1 : 3)) %
+                        4;
+                onChangeTab(items[index]);
+                document.getElementById("tab-" + items[index])?.focus();
+              }
+            }}
+          >
+            {t}
+            {t === "Conversation" && current.messages.length > 0 && (
+              <span>{current.messages.length}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      <div
+        className="task-panel-content"
+        id="task-tab-content"
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+      >
+        {tab === "Overview" && (
+          <>
+            <div className="task-properties">
+              <label>
+                Account
+                <select
+                  value={current.account ?? ""}
+                  disabled={
+                    saving ||
+                    current.status === "In progress" ||
+                    current.status === "Done" ||
+                    current.messages.length > 0
+                  }
+                  title={
+                    current.status === "In progress" ||
+                    current.messages.length > 0
+                      ? "Use Hand off task to change the account of an active task or conversation."
+                      : undefined
+                  }
+                  onChange={(e) =>
+                    void onExecute({
+                      type: "task.update",
+                      taskId: current.id,
+                      patch: {
+                        account: (e.target.value ||
+                          null) as AccountId | null,
+                      },
+                    })
+                  }
+                >
+                  <option value="">Unassigned</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      Gemini · {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Agent
+                <select
+                  value={current.agentId ?? ""}
+                  disabled={
+                    saving ||
+                    current.status === "In progress" ||
+                    current.status === "Done" ||
+                    current.messages.length > 0
+                  }
+                  onChange={(e) =>
+                    void onExecute({
+                      type: "task.update",
+                      taskId: current.id,
+                      patch: {
+                        agentId: e.target.value || null,
+                      },
+                    })
+                  }
+                >
+                  <option value="">Any / Account default</option>
+                  {agents.map((ag) => (
+                    <option key={ag.id} value={ag.id}>
+                      @{ag.handle} · {ag.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Priority
+                <select
+                  value={current.priority}
+                  disabled={saving}
+                  onChange={(e) =>
+                    void onExecute({
+                      type: "task.update",
+                      taskId: current.id,
+                      patch: {
+                        priority: e.target.value as Task["priority"],
+                      },
+                    })
+                  }
+                >
+                  {["High", "Medium", "Low"].map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {(current.status === "In progress" ||
+              current.messages.length > 0) &&
+              current.status !== "Done" && (
+                <p className="hint-inline">
+                  Account changes on active conversations require an explicit handoff.
+                </p>
+              )}
+            <div className="brief-heading">
+              <h3>Description</h3>
+              <button
+                className="text-button"
+                onClick={onOpenEditBrief}
+              >
+                Edit brief
+              </button>
+            </div>
+            <p className="task-description">{current.description}</p>
+            <h3>Acceptance criteria</h3>
+            <ul className="acceptance-list">
+              {current.acceptance.map((a, i) => (
+                <li key={i}>
+                  <Square size={13} />
+                  <span>{a}</span>
+                </li>
+              ))}
+            </ul>
+            {current.dependencies.length > 0 && (
+              <>
+                <h3>Dependencies</h3>
+                {current.dependencies.map((dep) => (
+                  <button
+                    className="dependency"
+                    key={dep}
+                    onClick={() => onOpenTask(dep)}
+                  >
+                    <StatusIcon
+                      status={
+                        allTasks.find((t) => t.id === dep)?.status ??
+                        "Backlog"
+                      }
+                    />
+                    <span>{dep}</span>
+                    {allTasks.find((t) => t.id === dep)?.title}
+                    <ChevronRight size={13} />
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="context-attached">
+              <BookOpen size={17} />
+              <div>
+                <strong>Shared project context</strong>
+                <p>
+                  Brief, working rules, decisions, and relevant work memory.
+                </p>
+              </div>
+              <button
+                className="text-button"
+                onClick={() => onChangeTab("Context")}
+              >
+                Inspect
+              </button>
+            </div>
+            <div className="task-action-group">
+              {current.status === "Backlog" && (
+                <button
+                  className="button primary"
+                  disabled={saving}
+                  onClick={() => void onMoveTask(current, "Ready")}
+                >
+                  <Check size={14} />
+                  Mark ready
+                </button>
+              )}
+              {current.status === "Ready" && (
+                <button
+                  className="button primary"
+                  disabled={saving}
+                  onClick={() => void onMoveTask(current, "In progress")}
+                >
+                  <Play size={14} />
+                  Start task
+                </button>
+              )}
+              {current.status === "In progress" && (
+                <>
+                  <button
+                    className="button"
+                    disabled={saving}
+                    onClick={() => void onMoveTask(current, "Ready")}
+                  >
+                    <Pause size={14} />
+                    Pause task
+                  </button>
+                  <button
+                    className="button"
+                    disabled={saving}
+                    onClick={() => void onMoveTask(current, "Review")}
+                  >
+                    Prepare review
+                  </button>
+                </>
+              )}
+              {current.status === "Review" && (
+                <button
+                  className="button primary"
+                  disabled={saving}
+                  onClick={() => void onMoveTask(current, "Done")}
+                >
+                  <CheckCheck size={15} />
+                  Accept result
+                </button>
+              )}
+              {current.status === "Done" && (
+                <button
+                  className="button"
+                  disabled={saving}
+                  onClick={() => void onMoveTask(current, "Backlog")}
+                >
+                  Reopen to backlog
+                </button>
+              )}
+              <button
+                className="button"
+                onClick={() => onOpenHandoff(current)}
+              >
+                <Users size={14} />
+                Hand off task
+              </button>
+            </div>
+            <details className="demo-controls">
+              <summary>Demo scenarios</summary>
+              <p>
+                Simulate a blocked task to review the handoff experience.
+              </p>
+              <button
+                className="button"
+                disabled={saving}
+                onClick={() =>
+                  void onExecute({
+                    type: "task.blocker",
+                    taskId: current.id,
+                    blocked: !current.blocked,
+                  })
+                }
+              >
+                {" "}
+                {current.blocked
+                  ? "Clear demo blocker"
+                  : "Simulate account limit"}
+              </button>
+            </details>
+            {(() => {
+              const linkedRepo = currentProject.repositories.find(
+                (r) => r.name === current.repo,
+              );
+              if (!linkedRepo?.path && !current.worktree) return null;
+              return (
+                <div className="worktree-box">
+                  <div className="worktree-header">
+                    <GitBranch size={15} />
+                    <strong>Isolated Git worktree</strong>
+                  </div>
+                  {current.worktree ? (
+                    <>
+                      <p className="muted-sm">
+                        {current.worktree.branch} · {current.worktree.path}
+                      </p>
+                      <div className="worktree-actions">
+                        <button
+                          className="button subtle"
+                          disabled={saving}
+                          onClick={async () => {
+                            const res = await onExecute({
+                              type: "task.worktree.remove",
+                              taskId: current.id,
+                            });
+                            if (res.ok) onToast("Task worktree removed.");
+                          }}
+                        >
+                          Remove worktree
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="worktree-actions">
+                      <button
+                        className="button subtle"
+                        disabled={saving}
+                        onClick={async () => {
+                          const res = await onExecute({
+                            type: "task.worktree.create",
+                            taskId: current.id,
+                          });
+                          if (res.ok) onToast("Isolated Git worktree created.");
+                        }}
+                      >
+                        <GitBranch size={14} />
+                        Create worktree
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </>
+        )}
+        {tab === "Conversation" && (
+          <Conversation
+            key={current.id}
+            task={current}
+            accountsList={accounts}
+            activeRun={runtime.activeRuns.find((r) => r.taskId === current.id) ?? null}
+            runtimeConnected={runtime.connected}
+            revision={taskProjectRevision}
+            saving={saving}
+            draft={composerDraft}
+            onDraftChange={onComposerDraftChange}
+            onSend={onSendMessage}
+            onRun={async (instructionId) => {
+              const run = await onDispatchInstruction({
+                dispatchId: instructionId,
+                taskId: current.id,
+              });
+              if (run) onToast(`Started ${current.id} on ${run.profileId}.`);
+            }}
+            onStop={async (runId) => {
+              if (await onStopRun(runId)) onToast(`Stop signal sent for ${current.id}.`);
+            }}
+            onCancel={(instructionId) => void onCancelQueuedInstruction(instructionId)}
+            onInspect={() => onChangeTab("Context")}
+            onInspectPacket={(contextId) => void onOpenContextPacket(contextId)}
+            onHandoff={() => onOpenHandoff(current)}
+          />
+        )}
+        {tab === "Changes" && (
+          <>
+            {changesLoading ? (
+              <div className="notice">
+                <LoaderCircle size={17} />
+                <p>Inspecting isolated worktree changes…</p>
+              </div>
+            ) : taskChanges?.mode === "git-worktree" ? (
+              <>
+                <div className="unmerged">
+                  <GitBranch size={15} />
+                  {taskChanges.branch} · Not merged · isolated worktree
+                  {taskChanges.commitsAhead > 0
+                    ? ` · ${taskChanges.commitsAhead} commit${taskChanges.commitsAhead === 1 ? "" : "s"} ahead`
+                    : ""}
+                </div>
+                <h3>Changed files ({taskChanges.files.length})</h3>
+                {taskChanges.files.length === 0 ? (
+                  <p className="muted">
+                    Working tree is clean.
+                  </p>
+                ) : (
+                  taskChanges.files.map((file) => (
+                    <div className="file-row" key={file.path}>
+                      <FileCode2 size={15} />
+                      <code>{file.path}</code>
+                      <span className="badge neutral">{file.status}</span>
+                      {file.excluded ? (
+                        <span className="badge amber">Excluded (sensitive)</span>
+                      ) : (
+                        <span className="muted-sm ml-auto">
+                          +{file.additions} / -{file.deletions}
+                        </span>
+                      )}
+                    </div>
+                  ))
+                )}
+                {taskChanges.diffPreview && (
+                  <>
+                    <h3>
+                      Diff preview{taskChanges.truncated ? " (truncated)" : ""}
+                    </h3>
+                    <DiffView diff={taskChanges.diffPreview} />
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="notice">
+                  <FileCode2 size={17} />
+                  <p>
+                    {taskChanges?.repoPath
+                      ? "No isolated worktree created yet for this task. Create a worktree in Overview to inspect real Git changes."
+                      : "This sample project has no linked local repository. File references and check results below are sample data."}
+                  </p>
+                </div>
+                <h3>Change references</h3>
+                <div className="file-row">
+                  <FileCode2 size={15} />
+                  <code>
+                    {current.repo}/src/
+                    {current.tags.includes("Tests")
+                      ? "checkout.test.ts"
+                      : "checkout.ts"}
+                  </code>
+                  <span className="badge neutral">Sample</span>
+                </div>
+                <div className="unmerged">
+                  <GitBranch size={15} />
+                  Not merged · isolated worktree
+                </div>
+              </>
+            )}
+            <h3>Recorded checks ({current.checks} passed)</h3>
+            {(() => {
+              const linkedRepo = currentProject.repositories.find((r) => r.name === current.repo);
+              const activeCheck = runtime.activeChecks.find((c) => c.taskId === current.id);
+              const hasCwd = Boolean(current.worktree?.path || linkedRepo?.path);
+              return (
+                <>
+                  {hasCwd ? (
+                    <form
+                      className="check-runner-box"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (checkBusy || activeCheck) return;
+                        const cmd = checkCommandDraft.trim() || linkedRepo?.checkCommand?.trim() || "";
+                        if (!cmd) {
+                          onToast("Enter a check command (e.g. npm test).");
+                          return;
+                        }
+                        onSetCheckBusy(true);
+                        const started = await onRunTaskCheck(current.id, cmd);
+                        onSetCheckBusy(false);
+                        if (started) {
+                          onToast(`Check started for ${current.id}: ${started.command}`);
+                          const refreshed = await onFetchTaskChecks(current.id);
+                          onSetTaskChecks(refreshed);
+                        }
+                      }}
+                    >
+                      <div className="check-runner-row">
+                        <input
+                          aria-label="Check command"
+                          placeholder={linkedRepo?.checkCommand || "e.g. npm test"}
+                          value={checkCommandDraft}
+                          onChange={(e) => onChangeCheckCommandDraft(e.target.value)}
+                          maxLength={500}
+                        />
+                        {activeCheck ? (
+                          <button
+                            type="button"
+                            className="button danger"
+                            onClick={async () => {
+                              if (await onStopTaskCheck(activeCheck.checkId)) {
+                                onToast(`Stop signal sent to check for ${current.id}.`);
+                              }
+                            }}
+                          >
+                            <Square size={13} />
+                            Stop check
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            className="button primary"
+                            disabled={checkBusy || (!checkCommandDraft.trim() && !linkedRepo?.checkCommand?.trim())}
+                          >
+                            <Play size={13} />
+                            {checkBusy ? "Starting…" : "Run check"}
+                          </button>
+                        )}
+                      </div>
+                      <div className="check-preset-row">
+                        {["npm test", "npm run check", "npm run build"].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className="text-button"
+                            onClick={() => onChangeCheckCommandDraft(preset)}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                        <span className="muted-sm ml-auto">
+                          Runs in {current.worktree ? current.worktree.branch : "linked repo"}
+                        </span>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="notice">
+                      <Terminal size={17} />
+                      <p>
+                        Link a local Git repository in{" "}
+                        <button type="button" className="text-button" onClick={onOpenEditProject}>
+                          Project settings
+                        </button>{" "}
+                        to execute and record real test checks.
+                      </p>
+                    </div>
+                  )}
+                  {checksLoading && taskChecks.length === 0 ? (
+                    <div className="notice">
+                      <LoaderCircle size={17} className="spin" />
+                      <p>Loading recorded check runs…</p>
+                    </div>
+                  ) : taskChecks.length > 0 ? (
+                    <div className="check-run-list">
+                      {taskChecks.map((check) => (
+                        <div className="check-run-card" key={check.id}>
+                          <div className="check-run-head">
+                            <span
+                              className={`badge ${
+                                check.status === "passed"
+                                  ? "mint"
+                                  : check.status === "running"
+                                    ? "neutral"
+                                    : "amber"
+                              }`}
+                            >
+                              {check.status}
+                            </span>
+                            <code>{check.command}</code>
+                            <span className="muted-sm ml-auto">
+                              {check.durationMs !== null ? `${check.durationMs}ms · ` : ""}
+                              {formatTime(check.startedAt)}
+                            </span>
+                          </div>
+                          {check.outputPreview && (
+                            <details className="check-output-details" open={check.status === "failed" || check.status === "timed-out"}>
+                              <summary>
+                                Output preview{check.truncated ? " (truncated)" : ""}
+                                {check.exitCode !== null ? ` · exit ${check.exitCode}` : ""}
+                              </summary>
+                              <pre className="diff-preview check-output-pre">{check.outputPreview}</pre>
+                            </details>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : current.checks > 0 ? (
+                    <div className="check-result">
+                      <CircleCheck size={19} />
+                      <div>
+                        <strong>{current.checks} checks in the demo snapshot</strong>
+                        <p>Sample evidence only. Run a real check command above to record live verification.</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="empty-evidence">
+                      <CircleDashed size={22} />
+                      <strong>No checks recorded</strong>
+                      <p>An agent’s message is not evidence that checks passed.</p>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </>
+        )}
+        {tab === "Context" && (
+          <>
+            <div className="context-revision">
+              <BookOpen size={18} />
+              <div>
+                <strong>
+                  Context attached · revision {current.contextRevision}
+                </strong>
+                <p>
+                  {projectIndex?.sourceStatus === "indexed-repository"
+                    ? `Indexed from ${currentProject.name} local repositories.`
+                    : `Sample fixture manifest for ${currentProject.name} (repository indexing not connected).`}
+                </p>
+              </div>
+            </div>
+            {current.contextRevision !== taskProjectRevision && (
+              <div className="notice amber-notice">
+                <AlertCircle size={17} />
+                <p>
+                  Revision {taskProjectRevision} is available for{" "}
+                  {currentProject.name}. It will be attached to the next
+                  queued instruction; existing packets remain immutable.
+                </p>
+              </div>
+            )}
+            <h3>
+              {projectIndex?.sourceStatus === "indexed-repository"
+                ? "Indexed repository sources"
+                : "Included sources (sample fixture)"}
+            </h3>
+            {indexLoading && (
+              <div className="notice">
+                <LoaderCircle size={17} className="spin" />
+                <p>Loading repository context index…</p>
+              </div>
+            )}
+            {projectIndex?.sourceStatus === "indexed-repository"
+              ? projectIndex.repositories.map((repo) => (
+                  <div className="context-source" key={repo.repo}>
+                    <FolderGit2 size={15} />
+                    <div>
+                      <strong>
+                        {repo.repo} ({repo.branch} · {repo.headSha ?? "unborn"})
+                      </strong>
+                      <span>
+                        {repo.files.length} files indexed ·{" "}
+                        {repo.skippedSensitiveCount} sensitive/symlink skipped
+                      </span>
+                    </div>
+                    <Check size={14} />
+                  </div>
+                ))
+              : [
+                  "Project brief & acceptance criteria",
+                  "Repository map & checkout contract",
+                  "Working rules & scoped permissions",
+                  "Approved architecture decisions",
+                  "Relevant task summaries & artifact references",
+                ].map((s, i) => (
+                  <div className="context-source" key={s}>
+                    <FileText size={15} />
+                    <div>
+                      <strong>{s}</strong>
+                      <span>
+                        {i === 4
+                          ? "Sample fixture · provenance retained"
+                          : "Sample fixture · not repository-indexed"}
+                      </span>
+                    </div>
+                    <Check size={14} />
+                  </div>
+                ))}
+            <div className="notice">
+              <GitBranch size={17} />
+              <p>
+                Other agents’ worktree changes are references only. They are
+                not assumed present in this checkout.
+              </p>
+            </div>
+            <h3>Not shared</h3>
+            <p className="muted">
+              Raw conversations, private notes, credential files, and
+              authorization output.
+            </p>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

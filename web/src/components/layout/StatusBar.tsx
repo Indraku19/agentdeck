@@ -1,5 +1,5 @@
 import { BookOpen, Command, GitBranch } from "lucide-react";
-import type { ConnectionState } from "../useWorkspace";
+import type { ConnectionState } from "../../api/useWorkspace";
 
 export function StatusBar({
   connection,

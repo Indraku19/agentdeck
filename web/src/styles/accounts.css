@@ -1,0 +1,462 @@
+/* Accounts & Agents Cards */
+.accounts-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.accounts-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.account-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.account-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.account-card-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.account-card-head .avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.account-card-identity {
+  min-width: 0;
+  flex: 1;
+}
+
+.account-card-identity h2 {
+  font-size: 15.5px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.account-card-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-pro-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+}
+
+.account-pro-row > svg {
+  color: var(--text-muted);
+}
+
+.account-pro-row > .badge,
+.account-pro-trigger > .badge {
+  margin-left: auto;
+}
+
+.account-pro-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  text-align: left;
+  color: var(--text-muted);
+  padding: 0;
+}
+
+.account-pro-trigger:hover {
+  color: var(--text-primary);
+}
+
+.account-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.account-limit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.account-limit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.account-limit-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.account-limit-reset {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.account-limit-value {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.token-budget-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.token-budget-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.token-progress-track {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.token-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+
+.token-progress-fill.warn {
+  background: var(--amber);
+}
+
+.token-progress-fill.danger {
+  background: var(--danger);
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.account-action-right {
+  margin-left: auto;
+}
+
+.account-quota-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-subtle);
+  background: var(--bg-rail);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.account-quota-empty.is-error {
+  border-color: var(--amber-border);
+  background: var(--amber-surface);
+  color: var(--text-primary);
+}
+
+.account-secondary-quota {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-quota-synced {
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.future-provider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+}
+
+.future-provider strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.future-provider p {
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.future-provider > .badge {
+  margin-left: auto;
+}
+
+.agent-roster-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.agent-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.agent-handle-tag {
+  color: var(--accent);
+  background: var(--accent-surface);
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* Activity & Conversations */
+.activity-list {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0 18px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.activity-event {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.activity-event:last-child {
+  border: 0;
+}
+
+.event-icon {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--accent-border);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  background: var(--accent-surface);
+  flex-shrink: 0;
+}
+
+.activity-event strong {
+  font-size: 13px;
+  font-weight: 540;
+}
+
+.activity-event p {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.activity-event time {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.conversation-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.conversation-row:hover {
+  background: var(--bg-surface);
+}
+
+.conversation-row > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.conversation-row strong {
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.conversation-row p {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 640px;
+  margin-top: 4px;
+}
+
+.large-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--text-muted);
+  gap: 10px;
+}
+
+.large-empty h2 {
+  font-size: 17px;
+  color: var(--text-primary);
+}
+
+.large-empty h3 {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.large-empty p {
+  font-size: 12.5px;
+  line-height: 1.6;
+  max-width: 380px;
+}
+
+/* Settings */
+.settings-page {
+  max-width: 860px;
+}
+
+.settings-section {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.settings-section h2 {
+  font-size: 14px;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+
+.settings-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-row strong {
+  font-size: 13px;
+  font-weight: 540;
+}
+
+.settings-row p {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  line-height: 1.5;
+}
+
+.switch {
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: rgba(255, 255, 255, 0.1);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.switch span {
+  display: block;
+  height: 14px;
+  width: 14px;
+  background: var(--text-secondary);
+  border-radius: 50%;
+  transition: transform var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.switch.on {
+  background: var(--accent-surface);
+  border-color: var(--accent-border);
+}
+
+.switch.on span {
+  background: var(--accent);
+  transform: translateX(16px);
+}
+
