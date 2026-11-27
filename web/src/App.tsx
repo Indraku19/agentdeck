@@ -24,6 +24,7 @@ import {
   Maximize2,
   MessageSquare,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -42,6 +43,7 @@ import {
 import {
   agentRoles,
   columns,
+  resolveProjectContext,
   workflowModes,
 } from "./model";
 import type {
@@ -255,6 +257,11 @@ export function App() {
   const [editAccountProExpires, setEditAccountProExpires] = useState("");
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
   const [pickingFolder, setPickingFolder] = useState<string | null>(null);
+  const [editingContext, setEditingContext] = useState(false);
+  const [ctxBrief, setCtxBrief] = useState("");
+  const [ctxRules, setCtxRules] = useState("");
+  const [ctxArch, setCtxArch] = useState("");
+  const [ctxExclusions, setCtxExclusions] = useState("");
   const [newAgentHandle, setNewAgentHandle] = useState("");
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentRole, setNewAgentRole] = useState<AgentRole>("developer");
@@ -445,6 +452,44 @@ export function App() {
     );
     setDialog("edit-project");
   };
+  const openContextEditor = () => {
+    clearError();
+    const resolved = resolveProjectContext(p);
+    setCtxBrief(resolved.brief);
+    setCtxRules(resolved.workingRules.join("\n"));
+    setCtxArch(resolved.architectureDecisions);
+    setCtxExclusions(resolved.exclusions.join("\n"));
+    setEditingContext(true);
+  };
+  const saveProjectContext = async (publishRevision: boolean) => {
+    const brief = ctxBrief.trim();
+    if (!brief || saving) return;
+    const workingRules = ctxRules
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const exclusions = ctxExclusions
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const res = await execute({
+      type: "context.update",
+      project: activeProjectId,
+      brief,
+      workingRules,
+      architectureDecisions: ctxArch.trim(),
+      exclusions,
+      publishRevision,
+    });
+    if (!res.ok) return;
+    setEditingContext(false);
+    const nextRev = res.envelope.state.contextRevisions[activeProjectId];
+    setToast(
+      publishRevision
+        ? `Saved ${p.name} context and published revision ${nextRev}.`
+        : `Saved ${p.name} context. Click Publish revision when ready to bump revision.`,
+    );
+  };
   const current = state.tasks.find((t) => t.id === selected);
   const currentProject = current
     ? state.projects.find((item) => item.id === current.project) ?? p
@@ -493,6 +538,9 @@ export function App() {
       cancelled = true;
     };
   }, [connection, current?.id, current?.worktree?.path, tab, fetchTaskChanges]);
+  useEffect(() => {
+    setEditingContext(false);
+  }, [activeProjectId]);
   useEffect(() => {
     if (!current) return;
     const repoCfg = currentProject.repositories.find((r) => r.name === current.repo);
@@ -1171,148 +1219,307 @@ export function App() {
             </>
           )}
 
-          {page === "Context" && (
-            <div className="content-page">
-              <PageHeading
-                eyebrow="KNOWLEDGE"
-                title="Project Context"
-                description="Context revisions are tracked per project and attached as immutable packets to queued instructions."
-              />
-              <div className="context-summary">
-                <span className="context-orb">
-                  <BookOpen size={23} />
-                </span>
-                <div>
-                  <h2>
-                    Project context{" "}
-                    <span className="badge mint">
-                      Revision {projectRevision}
-                    </span>
-                  </h2>
-                  <p>
-                    Context revisions are tracked per project and attached as
-                    immutable packets to queued instructions.
+          {page === "Context" && (() => {
+            const resolvedContext = resolveProjectContext(p);
+            const hasCustomContext = Boolean(p.context);
+            const isIndexedRepo = projectIndex?.sourceStatus === "indexed-repository";
+            const contextCards = [
+              {
+                icon: <FileText />,
+                title: "Project brief",
+                tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Project config" : "Sample fixture",
+                custom: hasCustomContext,
+                editable: true,
+                body: <p>{resolvedContext.brief}</p>,
+              },
+              {
+                icon: <FolderGit2 />,
+                title: "Repository map",
+                tag: isIndexedRepo
+                  ? `${p.repos.length} ${p.repos.length === 1 ? "repo" : "repos"}`
+                  : `${p.repos.length} fixture ${p.repos.length === 1 ? "repo" : "repos"}`,
+                custom: false,
+                editable: false,
+                body: <p>{p.repos.join(" · ")}</p>,
+              },
+              {
+                icon: <ShieldCheck />,
+                title: "Working rules",
+                tag: hasCustomContext ? "Custom" : "Default rules",
+                custom: hasCustomContext,
+                editable: true,
+                body:
+                  resolvedContext.workingRules.length > 0 ? (
+                    <ul className="knowledge-list">
+                      {resolvedContext.workingRules.map((rule, idx) => (
+                        <li key={idx}>{rule}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted">No working rules configured.</p>
+                  ),
+              },
+              {
+                icon: <GitBranch />,
+                title: "Architecture decisions",
+                tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Editable" : "Sample fixture",
+                custom: hasCustomContext,
+                editable: true,
+                body: resolvedContext.architectureDecisions ? (
+                  <p>{resolvedContext.architectureDecisions}</p>
+                ) : (
+                  <p className="muted">
+                    No architecture notes yet. Click Edit context to document API contracts, modules, or invariants.
                   </p>
-                </div>
-                <button
-                  className="button"
-                  disabled={saving}
-                  onClick={async () => {
-                    const res = await execute({
-                      type: "context.publish",
-                      project: activeProjectId,
-                    });
-                    if (res.ok) {
-                      setToast(
-                        `Published ${p.name} context revision ${res.envelope.state.contextRevisions[activeProjectId]}. Existing packets stay unchanged.`,
-                      );
-                    }
-                  }}
-                >
-                  Publish revision
-                </button>
-              </div>
-              {indexLoading ? (
-                <div className="notice">
-                  <LoaderCircle size={17} />
-                  <p>Indexing linked repositories…</p>
-                </div>
-              ) : projectIndex?.sourceStatus === "indexed-repository" ? (
-                <div className="notice">
-                  <FolderGit2 size={17} />
+                ),
+              },
+              {
+                icon: <Workflow />,
+                title: "Work memory",
+                tag: "Derived from board",
+                custom: false,
+                editable: false,
+                body: (
                   <p>
-                    Indexed from local repositories ({projectIndex.repositories.length} linked).
-                    Sensitive files and symlinks are excluded automatically.
+                    {tasks.filter((t) => t.status === "Done").length} completed tasks,{" "}
+                    {tasks.filter((t) => t.status === "In progress").length} in progress. Unmerged work remains a reference, not an integrated change.
                   </p>
-                </div>
-              ) : (
-                <div className="notice">
-                  <BookOpen size={17} />
-                  <p>
-                    Sample fixture — repository indexing not connected. Context
-                    sources below are static project fixtures, not files read from
-                    your local checkouts.
-                  </p>
-                </div>
-              )}
-              {projectIndex?.sourceStatus === "indexed-repository" && (
-                <div className="indexed-repo-list">
-                  {projectIndex.repositories.map((repo) => (
-                    <section className="knowledge-card" key={repo.repo}>
-                      <span className="knowledge-icon">
-                        <FolderGit2 />
+                ),
+              },
+              {
+                icon: <LockKeyhole />,
+                title: "Excluded by default",
+                tag: hasCustomContext ? "Custom" : "Private",
+                custom: hasCustomContext,
+                editable: true,
+                body:
+                  resolvedContext.exclusions.length > 0 ? (
+                    <p>{resolvedContext.exclusions.join(" · ")}</p>
+                  ) : (
+                    <p className="muted">No exclusions configured.</p>
+                  ),
+              },
+            ];
+
+            return (
+              <div className="content-page">
+                <PageHeading
+                  eyebrow="KNOWLEDGE"
+                  title="Project Context"
+                  description="Context revisions are tracked per project and attached as immutable packets to queued instructions."
+                />
+                <div className="context-summary">
+                  <span className="context-orb">
+                    <BookOpen size={23} />
+                  </span>
+                  <div>
+                    <h2>
+                      Project context{" "}
+                      <span className="badge mint">
+                        Revision {projectRevision}
                       </span>
-                      <span className="meta-tag">
-                        {repo.branch} · {repo.headSha ?? "unborn"}
-                      </span>
-                      <h3>{repo.repo}</h3>
-                      <p>
-                        {repo.files.length} indexed files
-                        {repo.skippedSensitiveCount > 0
-                          ? ` · ${repo.skippedSensitiveCount} sensitive/symlink skipped`
-                          : ""}
-                      </p>
-                      <p className="muted-sm">
-                        {repo.repoPath}
-                      </p>
-                    </section>
-                  ))}
+                    </h2>
+                    <p>
+                      Edit the brief, working rules, architecture decisions, and exclusions used by agents across tasks and Team room.
+                    </p>
+                  </div>
+                  <div className="context-summary-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={saving}
+                      onClick={() =>
+                        editingContext ? setEditingContext(false) : openContextEditor()
+                      }
+                    >
+                      <Pencil size={13} />
+                      {editingContext ? "Close editor" : "Edit context"}
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={saving}
+                      onClick={async () => {
+                        const res = await execute({
+                          type: "context.publish",
+                          project: activeProjectId,
+                        });
+                        if (res.ok) {
+                          setToast(
+                            `Published ${p.name} context revision ${res.envelope.state.contextRevisions[activeProjectId]}. Existing packets stay unchanged.`,
+                          );
+                        }
+                      }}
+                    >
+                      Publish revision
+                    </button>
+                  </div>
                 </div>
-              )}
-              <div className="knowledge-grid">
-                {[
-                  {
-                    icon: <FileText />,
-                    title: "Project brief",
-                    tag: projectIndex?.sourceStatus === "indexed-repository" ? "Project config" : "Sample fixture",
-                    body:
-                      activeProjectId === "commerce"
-                        ? "Build a reliable commerce experience. Keep checkout fast, accessible, and consistent across the storefront and API."
-                        : p.description,
-                  },
-                  {
-                    icon: <FolderGit2 />,
-                    title: "Repository map",
-                    tag: projectIndex?.sourceStatus === "indexed-repository"
-                      ? `${p.repos.length} ${p.repos.length === 1 ? "repo" : "repos"}`
-                      : `${p.repos.length} fixture ${p.repos.length === 1 ? "repo" : "repos"}`,
-                    body: p.repos.join(" · "),
-                  },
-                  {
-                    icon: <ShieldCheck />,
-                    title: "Working rules",
-                    tag: "Sample fixture",
-                    body: "Keep changes in the assigned worktree. Never access credential files. Record test evidence and request approval for external actions.",
-                  },
-                  {
-                    icon: <GitBranch />,
-                    title: "Architecture decisions",
-                    tag: "Sample fixture",
-                    body: "The API owns checkout validation. Shared types live in shared-ui. Provider identities remain independent from project context.",
-                  },
-                  {
-                    icon: <Workflow />,
-                    title: "Work memory",
-                    tag: "Derived from board",
-                    body: `${tasks.filter((t) => t.status === "Done").length} completed tasks, ${tasks.filter((t) => t.status === "In progress").length} in progress. Unmerged work remains a reference, not an integrated change.`,
-                  },
-                  {
-                    icon: <LockKeyhole />,
-                    title: "Excluded by default",
-                    tag: "Private",
-                    body: "OAuth credentials, .env files, raw authorization output, dependencies, and private session notes are not shared.",
-                  },
-                ].map((item) => (
-                  <section className="knowledge-card" key={item.title}>
-                    <span className="knowledge-icon">{item.icon}</span>
-                    <span className="meta-tag">{item.tag}</span>
-                    <h3>{item.title}</h3>
-                    <p>{item.body}</p>
-                  </section>
-                ))}
+                {editingContext ? (
+                  <form
+                    className="context-editor"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveProjectContext(false);
+                    }}
+                  >
+                    <div className="context-editor-head">
+                      <div>
+                        <h3>Edit project context · {p.name}</h3>
+                        <p>
+                          Changes apply to new ContextPackets and Team room prompts; already queued packets keep their captured snapshot.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="context-editor-grid">
+                      <label>
+                        Project brief
+                        <textarea
+                          rows={4}
+                          value={ctxBrief}
+                          onChange={(e) => setCtxBrief(e.target.value)}
+                          placeholder="Goal, product scope, and quality bar for agents working on this project…"
+                          required
+                          maxLength={4000}
+                        />
+                      </label>
+                      <label>
+                        Architecture decisions
+                        <textarea
+                          rows={4}
+                          value={ctxArch}
+                          onChange={(e) => setCtxArch(e.target.value)}
+                          placeholder="Key boundaries, API contracts, shared modules, or technical invariants…"
+                          maxLength={4000}
+                        />
+                      </label>
+                      <label>
+                        Working rules (one per line)
+                        <textarea
+                          rows={4}
+                          value={ctxRules}
+                          onChange={(e) => setCtxRules(e.target.value)}
+                          placeholder="One rule per line…"
+                        />
+                      </label>
+                      <label>
+                        Excluded by default (one per line)
+                        <textarea
+                          rows={4}
+                          value={ctxExclusions}
+                          onChange={(e) => setCtxExclusions(e.target.value)}
+                          placeholder="One exclusion per line…"
+                        />
+                      </label>
+                    </div>
+                    <div className="context-editor-footer">
+                      <span className="muted">Current revision: {projectRevision}</span>
+                      <div className="dialog-footer-actions">
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={saving}
+                          onClick={() => setEditingContext(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="button"
+                          disabled={saving || !ctxBrief.trim()}
+                        >
+                          Save changes
+                        </button>
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={saving || !ctxBrief.trim()}
+                          onClick={() => void saveProjectContext(true)}
+                        >
+                          Save &amp; publish revision
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    {indexLoading ? (
+                      <div className="notice">
+                        <LoaderCircle size={17} />
+                        <p>Indexing linked repositories…</p>
+                      </div>
+                    ) : projectIndex?.sourceStatus === "indexed-repository" ? (
+                      <div className="notice">
+                        <FolderGit2 size={17} />
+                        <p>
+                          Indexed from local repositories ({projectIndex.repositories.length} linked).
+                          Sensitive files and symlinks are excluded automatically.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="notice">
+                        <BookOpen size={17} />
+                        <p>
+                          Sample fixture — repository indexing not connected. You can still edit the brief, rules, and architecture notes manually, or link a local Git repo in Project settings.
+                        </p>
+                      </div>
+                    )}
+                    {projectIndex?.sourceStatus === "indexed-repository" && (
+                      <div className="indexed-repo-list">
+                        {projectIndex.repositories.map((repo) => (
+                          <section className="knowledge-card" key={repo.repo}>
+                            <span className="knowledge-icon">
+                              <FolderGit2 />
+                            </span>
+                            <span className="meta-tag">
+                              {repo.branch} · {repo.headSha ?? "unborn"}
+                            </span>
+                            <h3>{repo.repo}</h3>
+                            <p>
+                              {repo.files.length} indexed files
+                              {repo.skippedSensitiveCount > 0
+                                ? ` · ${repo.skippedSensitiveCount} sensitive/symlink skipped`
+                                : ""}
+                            </p>
+                            <p className="muted-sm">
+                              {repo.repoPath}
+                            </p>
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                    <div className="knowledge-grid">
+                      {contextCards.map((item) => (
+                        <section className="knowledge-card" key={item.title}>
+                          <div className="knowledge-card-head">
+                            <span className="knowledge-icon">{item.icon}</span>
+                            <div className="knowledge-card-tags">
+                              <span className={`meta-tag ${item.custom ? "is-custom" : ""}`}>
+                                {item.tag}
+                              </span>
+                              {item.editable && (
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  aria-label={`Edit ${item.title}`}
+                                  title={`Edit ${item.title}`}
+                                  onClick={openContextEditor}
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <h3>{item.title}</h3>
+                          {item.body}
+                        </section>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
           {page === "Accounts" && (
             <div className="content-page">
               <div className="accounts-header-row">
@@ -4391,6 +4598,12 @@ export function App() {
                 ))}
               </ul>
             </div>
+            {contextPacket.architectureDecisions && (
+              <div className="context-packet-section">
+                <h4>Architecture decisions</h4>
+                <p className="muted">{contextPacket.architectureDecisions}</p>
+              </div>
+            )}
             {contextPacket.dependencies.length > 0 && (
               <div className="context-packet-section">
                 <h4>Dependencies at capture</h4>

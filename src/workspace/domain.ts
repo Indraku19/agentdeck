@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, transitionError } from '../../shared/workspace.ts';
+import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, resolveProjectContext, transitionError } from '../../shared/workspace.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/commands.ts';
 import { DeckError } from '../errors.ts';
@@ -20,6 +20,7 @@ export type RuntimeContext = {
 export function buildContext(state: State, task: Task, indexedSources?: IndexedRepoSummary[]): ContextPacket {
   const p = state.projects.find(proj => proj.id === task.project);
   if (!p) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+  const ctx = resolveProjectContext(p);
   const hasIndexed = Boolean(indexedSources && indexedSources.length > 0);
   return {
     id: randomUUID(),
@@ -27,21 +28,17 @@ export function buildContext(state: State, task: Task, indexedSources?: IndexedR
     taskId: task.id,
     revision: state.contextRevisions[p.id],
     sourceStatus: hasIndexed ? 'indexed-repository' : 'sample-fixture',
-    brief: p.description,
+    brief: ctx.brief,
     repositories: [...p.repos],
     ...(hasIndexed ? { indexedSources } : {}),
-    rules: [
-      'Work only in the assigned repository and worktree.',
-      'Other agents’ changes are references until actually integrated.',
-      'Model statements do not prove tests passed.',
-      'Request approval for external actions; do not rotate accounts.',
-    ],
+    rules: [...ctx.workingRules],
+    ...(ctx.architectureDecisions ? { architectureDecisions: ctx.architectureDecisions } : {}),
     task: { title: task.title, description: task.description, acceptance: [...task.acceptance], repo: task.repo },
     dependencies: task.dependencies.map(id => {
       const d = state.tasks.find(t => t.id === id);
       return d ? { id: d.id, title: d.title, status: d.status } : { id, title: 'Unknown task', status: 'Backlog' as const };
     }),
-    exclusions: ['Credential files', '.env files', 'Raw conversations from other tasks', 'Private notes', 'Unmerged file contents from other worktrees'],
+    exclusions: [...ctx.exclusions],
     createdAt: new Date().toISOString(),
   };
 }
@@ -495,6 +492,25 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       requireProject(command.project);
       state.contextRevisions[command.project]++;
       activity('Project context revision published', `${command.project} · revision ${state.contextRevisions[command.project]} · Existing packets unchanged`);
+      break;
+    }
+    case 'context.update': {
+      const proj = requireProject(command.project);
+      proj.context = {
+        brief: command.brief,
+        workingRules: [...command.workingRules],
+        architectureDecisions: command.architectureDecisions,
+        exclusions: [...command.exclusions],
+      };
+      if (command.publishRevision === true) {
+        state.contextRevisions[command.project]++;
+        activity(
+          'Project context updated & published',
+          `${proj.name} · revision ${state.contextRevisions[command.project]}`,
+        );
+      } else {
+        activity('Project context updated', proj.name);
+      }
       break;
     }
     case 'plan.approve': {

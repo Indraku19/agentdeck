@@ -290,6 +290,9 @@ export function formatTurnPrompt(packet: ContextPacket, instruction: string): st
     sections.push('', '## Dependencies', ...packet.dependencies.map((d) => `- ${d.id}: ${d.title} (${d.status})`));
   }
   sections.push('', '## Working rules', ...packet.rules.map((r) => `- ${r}`));
+  if (packet.architectureDecisions) {
+    sections.push('', '## Architecture decisions', packet.architectureDecisions);
+  }
   sections.push('', '## Excluded by default', ...packet.exclusions.map((e) => `- ${e}`));
   if (packet.indexedSources && packet.indexedSources.length > 0) {
     sections.push('', '## Indexed repository snapshots');

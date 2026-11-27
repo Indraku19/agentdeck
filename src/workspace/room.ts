@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/commands.ts';
-import { parseMentions } from '../../shared/workspace.ts';
+import { parseMentions, resolveProjectContext } from '../../shared/workspace.ts';
 import type { Project, Task, WorkspaceAgent } from '../../shared/workspace.ts';
 import { DeckError } from '../errors.ts';
 import { prepareProfile } from '../profiles.ts';
@@ -43,6 +43,7 @@ export function formatRoomTurnPrompt(params: {
   extraDirective?: string;
 }): string {
   const { project, agent, roster, history, triggerMessage, extraDirective } = params;
+  const ctx = resolveProjectContext(project);
   const recent = history.slice(-MAX_ROOM_HISTORY_IN_PROMPT);
   const lines: string[] = [
     `# AgentDeck Team Group Chat (${project.name})`,
@@ -55,8 +56,10 @@ export function formatRoomTurnPrompt(params: {
     '',
     `## Project context`,
     `Project: ${project.name}`,
-    `Brief: ${project.description}`,
+    `Brief: ${ctx.brief}`,
     `Repositories: ${project.repos.join(', ')}`,
+    ...(ctx.architectureDecisions ? [`Architecture decisions: ${ctx.architectureDecisions}`] : []),
+    ...(ctx.workingRules.length > 0 ? ['Working rules:', ...ctx.workingRules.map((r) => `- ${r}`)] : []),
     '',
     '## Active team members in this group room',
     ...roster
