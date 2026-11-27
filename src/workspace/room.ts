@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/commands.ts';
 import { parseMentions } from '../../shared/workspace.ts';
-import type { Project, WorkspaceAgent } from '../../shared/workspace.ts';
+import type { Project, Task, WorkspaceAgent } from '../../shared/workspace.ts';
 import { DeckError } from '../errors.ts';
 import { prepareProfile } from '../profiles.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
@@ -86,6 +86,69 @@ export function formatRoomTurnPrompt(params: {
   }
 
   return lines.join('\n');
+}
+
+export type ExtractedDelegationItem = {
+  agentId: string;
+  handle: string;
+  accountId: string;
+  title: string;
+  repo: string;
+};
+
+export function extractDelegationItems(
+  text: string,
+  agents: WorkspaceAgent[],
+  repos: string[],
+): ExtractedDelegationItem[] {
+  const byHandle = new Map(
+    agents.filter((a) => a.active && a.role !== 'orchestrator').map((a) => [a.handle, a]),
+  );
+  const fallbackRepo = repos[0] ?? 'app';
+  const items: ExtractedDelegationItem[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const handles = parseMentions(line).filter((h) => byHandle.has(h));
+    if (handles.length === 0) continue;
+
+    let detectedRepo = fallbackRepo;
+    const bracketMatch = /\[([a-zA-Z0-9._-]+)\]/.exec(line);
+    if (bracketMatch && repos.includes(bracketMatch[1])) {
+      detectedRepo = bracketMatch[1];
+    } else {
+      const lower = line.toLowerCase();
+      const matchedRepo = repos.find((r) => lower.includes(r.toLowerCase()));
+      if (matchedRepo) detectedRepo = matchedRepo;
+    }
+
+    let cleaned = line
+      .replace(/^[-*•\d.)\s]+/, '')
+      .replace(/\[[a-zA-Z0-9._-]+\]/g, '')
+      .replace(/@[a-z0-9][a-z0-9_-]{0,23}/gi, '')
+      .replace(/^[:\-–—\s]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    for (const handle of handles) {
+      const agent = byHandle.get(handle)!;
+      const title = (cleaned || `Delegated task for @${handle}`).slice(0, 160);
+      const dedupeKey = `${agent.id}::${title.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      items.push({
+        agentId: agent.id,
+        handle: agent.handle,
+        accountId: agent.accountId,
+        title,
+        repo: detectedRepo,
+      });
+    }
+  }
+
+  return items;
 }
 
 export type QueuedAgentInfo = {
@@ -531,6 +594,20 @@ export class GroupRoomCoordinator {
                 this.onRuntimeChange?.();
 
                 if (outcome === 'completed' && appendedMessage?.senderType === 'agent') {
+                  if (item.depth === 0 && item.autoDelegate && agent.role === 'orchestrator') {
+                    const devTargets = resolveTargetAgents(snap.state.agents, appendedMessage.text).filter(
+                      (target) => target.id !== agent.id && target.role !== 'orchestrator',
+                    );
+                    if (devTargets.length > 0) {
+                      this.enqueueTargets({
+                        projectId: proj.id,
+                        targets: devTargets,
+                        triggerMessage: appendedMessage,
+                        depth: 1,
+                        autoDelegate: false,
+                      });
+                    }
+                  }
                   this.onAfterAgentReply?.({
                     projectId: proj.id,
                     agent,
@@ -576,6 +653,101 @@ export class GroupRoomCoordinator {
     if (launchedAny) {
       this.onRuntimeChange?.();
     }
+  }
+
+  delegateViaPm(input: {
+    projectId: string;
+    goal: string;
+    autoDelegate?: boolean;
+  }): { message: RoomMessage; queuedAgents: QueuedAgentInfo[]; pmAgent: WorkspaceAgent } {
+    const snap = this.store.snapshot();
+    const proj = snap.state.projects.find((p) => p.id === input.projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const pmAgent =
+      snap.state.agents.find((a) => a.active && a.role === 'orchestrator') ??
+      snap.state.agents.find((a) => a.active);
+    if (!pmAgent) {
+      throw new DeckError('AGENT_NOT_FOUND', 'No active agent is available to orchestrate this goal.');
+    }
+
+    const res = this.postUserMessage({
+      projectId: proj.id,
+      text: `@${pmAgent.handle} ${input.goal}`,
+      explicitHandles: [pmAgent.handle],
+      autoDelegate: input.autoDelegate ?? true,
+      kind: 'delegation',
+      extraDirective: `Decompose this goal and delegate tasks by tagging active developers on separate lines using "- @<handle> [<repo>]: <clear task title>". Available repos: ${proj.repos.join(', ')}.`,
+    });
+    return { ...res, pmAgent };
+  }
+
+  createTasksFromMessage(projectId: string, messageId: string): {
+    createdTasks: Task[];
+    message: RoomMessage;
+  } {
+    const snap = this.store.snapshot();
+    const proj = snap.state.projects.find((p) => p.id === projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const messages = this.store.roomMessages(projectId);
+    const targetMsg = messages.find((m) => m.id === messageId);
+    if (!targetMsg) throw new DeckError('NOT_FOUND', 'Room message not found.');
+
+    const items = extractDelegationItems(targetMsg.text, snap.state.agents, proj.repos);
+    if (items.length === 0) {
+      throw new DeckError(
+        'INVALID_COMMAND',
+        'No tagged developer tasks (@handle) found in this message.',
+      );
+    }
+
+    const createdTasks: Task[] = [];
+    for (const item of items) {
+      const baseVersion = this.store.snapshot().version;
+      const beforeIds = new Set(this.store.snapshot().state.tasks.map((t) => t.id));
+      const res = this.store.command({
+        id: randomUUID(),
+        baseVersion,
+        action: {
+          type: 'task.create',
+          project: proj.id,
+          title: item.title,
+          repo: item.repo,
+          account: item.accountId,
+          agentId: item.agentId,
+        },
+      });
+      const created = res.state.tasks.find((t) => !beforeIds.has(t.id));
+      if (created) createdTasks.push(created);
+    }
+
+    const createdIds = createdTasks.map((t) => t.id);
+    const mergedIds = Array.from(new Set([...(targetMsg.delegatedTaskIds ?? []), ...createdIds]));
+    const v1 = this.store.updateRoomMessage(proj.id, targetMsg.id, { delegatedTaskIds: mergedIds });
+    this.onStateChange?.(v1);
+
+    const sysMsg: RoomMessage = {
+      id: randomUUID(),
+      projectId: proj.id,
+      senderType: 'system',
+      agentId: null,
+      accountId: null,
+      senderName: 'Team room',
+      kind: 'system',
+      text: `Created ${createdIds.length} Kanban task${createdIds.length === 1 ? '' : 's'}: ${createdIds.join(', ')}`,
+      mentions: [],
+      replyToId: targetMsg.id,
+      delegatedTaskIds: createdIds,
+      delivery: 'sent',
+      time: new Date().toISOString(),
+    };
+    const v2 = this.store.appendRoomMessage(sysMsg);
+    this.onStateChange?.(v2);
+
+    const updatedMsg = this.store.roomMessages(proj.id).find((m) => m.id === targetMsg.id) ?? {
+      ...targetMsg,
+      delegatedTaskIds: mergedIds,
+    };
+    return { createdTasks, message: updatedMsg };
   }
 
   stopProjectTurns(projectId: string) {

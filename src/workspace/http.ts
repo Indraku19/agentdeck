@@ -15,6 +15,7 @@ import {
   parseDispatchParallelBody,
   parseLoginCancelBody,
   parseLoginCompleteBody,
+  parseRoomDelegateBody,
   parseRoomMessageBody,
 } from './validation.ts';
 
@@ -304,7 +305,17 @@ export function createWorkspaceService(options: {
           });
           return;
         }
-        const roomActionMatch = /^\/api\/projects\/([^/]+)\/room\/(messages|stop|clear)$/.exec(url.pathname);
+        const roomCreateTasksMatch = /^\/api\/projects\/([^/]+)\/room\/messages\/([^/]+)\/create-tasks$/.exec(url.pathname);
+        if (roomCreateTasksMatch && req.method === 'POST') {
+          const projectId = decodePathSegment(roomCreateTasksMatch[1]);
+          const messageId = decodePathSegment(roomCreateTasksMatch[2]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(messageId)) throw new DeckError('INVALID_COMMAND', 'Invalid message reference.');
+          const created = runtime.createTasksFromRoomMessage(projectId, messageId);
+          json(res, 200, { ...created, workspace: { ...store.snapshot(), runtime: runtime.status() } });
+          return;
+        }
+        const roomActionMatch = /^\/api\/projects\/([^/]+)\/room\/(messages|delegate|stop|clear)$/.exec(url.pathname);
         if (roomActionMatch && req.method === 'POST') {
           const projectId = decodePathSegment(roomActionMatch[1]);
           if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
@@ -312,6 +323,12 @@ export function createWorkspaceService(options: {
           if (action === 'messages') {
             const body = parseRoomMessageBody(await readJsonBody(req));
             const resPayload = runtime.postRoomMessage(projectId, body.text, body.autoDelegate);
+            json(res, 200, { ...resPayload, runtime: runtime.status() });
+            return;
+          }
+          if (action === 'delegate') {
+            const body = parseRoomDelegateBody(await readJsonBody(req));
+            const resPayload = runtime.delegateViaPmInRoom(projectId, body.goal, body.autoDelegate);
             json(res, 200, { ...resPayload, runtime: runtime.status() });
             return;
           }
@@ -480,7 +497,7 @@ export function createWorkspaceService(options: {
               ? 503
               : conflictCodes.includes(safe.code)
                 ? 409
-                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'AGENT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND'].includes(safe.code)
+                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'AGENT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND', 'NOT_FOUND'].includes(safe.code)
                   ? 404
                   : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
                     ? 500

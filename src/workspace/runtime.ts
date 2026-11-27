@@ -741,6 +741,14 @@ export class WorkspaceRuntime {
     return this.room.postUserMessage({ projectId, text, autoDelegate });
   }
 
+  delegateViaPmInRoom(projectId: string, goal: string, autoDelegate?: boolean) {
+    return this.room.delegateViaPm({ projectId, goal, autoDelegate });
+  }
+
+  createTasksFromRoomMessage(projectId: string, messageId: string) {
+    return this.room.createTasksFromMessage(projectId, messageId);
+  }
+
   stopRoomTurns(projectId: string) {
     this.room.stopProjectTurns(projectId);
   }
