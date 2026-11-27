@@ -5,7 +5,7 @@ export type ProjectRepoInput = { name: string; path: string | null };
 
 export type WorkspaceCommand =
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
-  | { type: 'account.update'; accountId: string; name?: string; label?: string; tokenBudget?: number | null }
+  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; agyVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
   | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; repositories: ProjectRepoInput[] }

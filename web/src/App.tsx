@@ -219,7 +219,11 @@ export function App() {
   const [newAccountName, setNewAccountName] = useState("");
   const [newAccountLabel, setNewAccountLabel] = useState("");
   const [newAccountBudget, setNewAccountBudget] = useState("");
-  const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [editAccountId, setEditAccountId] = useState<string | null>(null);
+  const [editAccountName, setEditAccountName] = useState("");
+  const [editAccountLabel, setEditAccountLabel] = useState("");
+  const [editAccountColor, setEditAccountColor] = useState<"mint" | "blue" | "purple">("mint");
+  const [editAccountBudget, setEditAccountBudget] = useState("");
   const [loginAccountId, setLoginAccountId] = useState<string | null>(null);
   const [loginFlow, setLoginFlow] = useState<LoginSessionState | null>(null);
   const [loginCode, setLoginCode] = useState("");
@@ -240,6 +244,32 @@ export function App() {
   const [fullTask, setFullTask] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const closeTaskButton = useRef<HTMLButtonElement>(null);
+  const openGoogleLogin = (accountId: string) => {
+    setLoginAccountId(accountId);
+    setLoginFlow(null);
+    setLoginCode("");
+    setLoginModalError("");
+    setLoginLaunch(null);
+    setLoginBusy(true);
+    setDialog("google-login");
+    void startAccountLogin(accountId).then((res) => {
+      setLoginBusy(false);
+      if (res.ok) {
+        setLoginFlow(res.flow);
+      } else {
+        setLoginModalError(res.message);
+      }
+    });
+  };
+  const openEditAccount = (acc: AccountProfile) => {
+    clearError();
+    setEditAccountId(acc.id);
+    setEditAccountName(acc.name);
+    setEditAccountLabel(acc.email);
+    setEditAccountColor(acc.color);
+    setEditAccountBudget(acc.tokenBudget ? String(acc.tokenBudget) : "");
+    setDialog("edit-account");
+  };
   const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
   const activeProjectId = p.id;
   const projectRevision = state.contextRevisions[activeProjectId] ?? 1;
@@ -1195,8 +1225,6 @@ export function App() {
                 {state.accounts.map((a) => {
                   const usage = runtime.usageByAccount[a.id];
                   const runningSlot = runtime.activeRuns.find((r) => r.accountId === a.id);
-                  const budgetDraft =
-                    budgetEdits[a.id] ?? (a.tokenBudget ? String(a.tokenBudget) : "");
                   const usedTokens = usage?.totalTokens ?? 0;
                   const pct =
                     a.tokenBudget && a.tokenBudget > 0
@@ -1246,7 +1274,8 @@ export function App() {
                       </div>
                       <h2>{a.name}</h2>
                       <p>
-                        {a.email} · <code>{a.profileId}</code>
+                        {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
+                        <code>{a.profileId}</code>
                       </p>
                       <div className="provider-line">
                         <GeminiMark />
@@ -1312,95 +1341,68 @@ export function App() {
                           {a.quotaResetAt ? ` · Reset: ${a.quotaResetAt}` : ""}
                         </p>
                       )}
-                      <div className="account-budget-row">
-                        <input
-                          aria-label={`${a.name} soft token budget`}
-                          placeholder="Soft token budget (e.g. 200000)"
-                          value={budgetDraft}
-                          onChange={(e) =>
-                            setBudgetEdits((prev) => ({ ...prev, [a.id]: e.target.value }))
-                          }
-                        />
-                        <button
-                          className="button subtle"
-                          disabled={saving}
-                          onClick={async () => {
-                            const raw = budgetDraft.trim();
-                            const parsed = raw === "" ? null : Number.parseInt(raw, 10);
-                            if (raw !== "" && (!Number.isInteger(parsed) || parsed! < 1000)) {
-                              setToast("Enter a token budget >= 1000 or leave blank to clear.");
-                              return;
-                            }
-                            const res = await execute({
-                              type: "account.update",
-                              accountId: a.id,
-                              tokenBudget: parsed,
-                            });
-                            if (res.ok) setToast(`Updated soft token budget for ${a.name}.`);
-                          }}
-                        >
-                          Set budget
-                        </button>
-                      </div>
                       <div className="account-actions">
-                        <button
-                          className="button primary"
-                          onClick={() => {
-                            setLoginAccountId(a.id);
-                            setLoginFlow(null);
-                            setLoginCode("");
-                            setLoginModalError("");
-                            setLoginLaunch(null);
-                            setLoginBusy(true);
-                            setDialog("google-login");
-                            void startAccountLogin(a.id).then((res) => {
-                              setLoginBusy(false);
-                              if (res.ok) {
-                                setLoginFlow(res.flow);
-                              } else {
-                                setLoginModalError(res.message);
+                        {a.authState !== "user-confirmed" ? (
+                          <>
+                            <button
+                              className="button primary"
+                              onClick={() => openGoogleLogin(a.id)}
+                            >
+                              <ExternalLink size={14} />
+                              Sign in with Google
+                            </button>
+                            <button
+                              className="button"
+                              disabled={saving}
+                              onClick={async () => {
+                                const res = await execute({
+                                  type: "account.auth.set",
+                                  accountId: a.id,
+                                  authState: "user-confirmed",
+                                  agyVersion: runtime.agyVersion ?? undefined,
+                                });
+                                if (res.ok) {
+                                  setToast(`${a.name} marked user-confirmed for runtime dispatch.`);
+                                }
+                              }}
+                            >
+                              <Check size={14} />
+                              Confirm login
+                            </button>
+                            <button
+                              className="button subtle"
+                              disabled={saving}
+                              onClick={() => openEditAccount(a)}
+                            >
+                              <Settings2 size={14} />
+                              Edit
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="button"
+                              disabled={saving}
+                              onClick={() => openEditAccount(a)}
+                            >
+                              <Settings2 size={14} />
+                              Edit account
+                            </button>
+                            <button
+                              className="button subtle"
+                              disabled={saving}
+                              onClick={() =>
+                                void execute({
+                                  type: "account.auth.set",
+                                  accountId: a.id,
+                                  authState: "collision-detected",
+                                  note: "Identity collision reported by user",
+                                })
                               }
-                            });
-                          }}
-                        >
-                          <ExternalLink size={14} />
-                          Sign in with Google
-                        </button>
-                        {a.authState !== "user-confirmed" && (
-                          <button
-                            className="button"
-                            disabled={saving}
-                            onClick={async () => {
-                              const res = await execute({
-                                type: "account.auth.set",
-                                accountId: a.id,
-                                authState: "user-confirmed",
-                                agyVersion: runtime.agyVersion ?? undefined,
-                              });
-                              if (res.ok) {
-                                setToast(`${a.name} marked user-confirmed for runtime dispatch.`);
-                              }
-                            }}
-                          >
-                            <Check size={14} />
-                            Confirm login
-                          </button>
-                        )}
-                        {a.authState === "user-confirmed" && (
-                          <button
-                            className="button subtle"
-                            disabled={saving}
-                            onClick={() =>
-                              void execute({
-                                type: "account.auth.set",
-                                accountId: a.id,
-                                authState: "collision-detected",
-                                note: "Identity collision reported by user",
-                              })
-                            }
-                          >
-                            Report collision
-                          </button>
+                            >
+                              Report collision
+                            </button>
+                          </>
                         )}
                         {a.quotaStatus === "limited" && (
                           <button
@@ -3109,6 +3111,169 @@ export function App() {
                   )}
                 </div>
               </details>
+            </div>
+          );
+        })()}
+      </Modal>
+      <Modal
+        open={dialog === "edit-account" && editAccountId !== null}
+        onClose={() => {
+          setDialog(null);
+          setEditAccountId(null);
+        }}
+        title={`Edit account · ${state.accounts.find((item) => item.id === editAccountId)?.profileId ?? editAccountId ?? ""}`}
+        description="Update account display details, soft token budget, or authentication session."
+      >
+        {(() => {
+          const editingAccount = state.accounts.find((item) => item.id === editAccountId);
+          if (!editingAccount) return null;
+          return (
+            <div className="dialog-form">
+              <form
+                className="dialog-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!editAccountName.trim() || saving) return;
+                  const rawBudget = editAccountBudget.trim();
+                  const parsedBudget = rawBudget === "" ? null : Number.parseInt(rawBudget, 10);
+                  if (rawBudget !== "" && (!Number.isInteger(parsedBudget) || parsedBudget! < 1000)) {
+                    setToast("Token budget must be an integer >= 1000 or left blank.");
+                    return;
+                  }
+                  const res = await execute({
+                    type: "account.update",
+                    accountId: editingAccount.id,
+                    name: editAccountName.trim(),
+                    ...(editAccountLabel.trim() ? { label: editAccountLabel.trim() } : {}),
+                    color: editAccountColor,
+                    tokenBudget: parsedBudget,
+                  });
+                  if (!res.ok) return;
+                  setDialog(null);
+                  setEditAccountId(null);
+                  setToast(`Updated ${editAccountName.trim()}.`);
+                }}
+              >
+                {error && (
+                  <div className="dialog-alert" role="alert">
+                    <AlertCircle size={15} />
+                    <span>{error}</span>
+                  </div>
+                )}
+                <div className="form-grid">
+                  <label>
+                    Display name
+                    <input
+                      autoFocus
+                      placeholder="e.g. Personal"
+                      value={editAccountName}
+                      onChange={(e) => setEditAccountName(e.target.value)}
+                      required
+                      maxLength={60}
+                    />
+                  </label>
+                  <label>
+                    Accent color
+                    <select
+                      value={editAccountColor}
+                      onChange={(e) =>
+                        setEditAccountColor(e.target.value as "mint" | "blue" | "purple")
+                      }
+                    >
+                      <option value="mint">Mint</option>
+                      <option value="blue">Blue</option>
+                      <option value="purple">Purple</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-grid">
+                  <label>
+                    Account note / email
+                    <input
+                      placeholder="e.g. personal@gmail.com · Google AI Pro"
+                      value={editAccountLabel}
+                      onChange={(e) => setEditAccountLabel(e.target.value)}
+                      maxLength={120}
+                    />
+                  </label>
+                  <label>
+                    Soft token budget
+                    <input
+                      placeholder="e.g. 200000 (blank to clear)"
+                      value={editAccountBudget}
+                      onChange={(e) => setEditAccountBudget(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="dialog-footer">
+                  <span>Profile: {editingAccount.profileId}</span>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => {
+                        setDialog(null);
+                        setEditAccountId(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      className="button primary"
+                      disabled={saving || !editAccountName.trim()}
+                      type="submit"
+                    >
+                      <Check size={14} />
+                      {saving ? "Saving…" : "Save changes"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+              <div className="account-session-box">
+                <div>
+                  <strong>Authentication session</strong>
+                  <p>
+                    {editingAccount.authState === "user-confirmed"
+                      ? `Confirmed${editingAccount.agyVersion ? ` (${editingAccount.agyVersion})` : ""}`
+                      : editingAccount.authState === "collision-detected"
+                        ? "Collision reported — re-sign in or verify identity."
+                        : "Unverified — sign in with Google before dispatching."}
+                  </p>
+                </div>
+                <div className="account-session-actions">
+                  <button
+                    type="button"
+                    className="button subtle"
+                    disabled={saving}
+                    onClick={() => {
+                      setEditAccountId(null);
+                      openGoogleLogin(editingAccount.id);
+                    }}
+                  >
+                    <ExternalLink size={13} />
+                    Re-sign in with Google
+                  </button>
+                  {editingAccount.authState === "user-confirmed" && (
+                    <button
+                      type="button"
+                      className="button subtle"
+                      disabled={saving}
+                      onClick={async () => {
+                        const res = await execute({
+                          type: "account.auth.set",
+                          accountId: editingAccount.id,
+                          authState: "unverified",
+                        });
+                        if (res.ok) {
+                          setToast(`${editingAccount.name} marked unverified.`);
+                        }
+                      }}
+                    >
+                      Mark unverified
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           );
         })()}

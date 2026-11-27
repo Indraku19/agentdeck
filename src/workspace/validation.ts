@@ -130,13 +130,17 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'account.update': {
-      keys(data, ['type', 'accountId', 'name', 'label', 'tokenBudget']);
+      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'tokenBudget']);
       const result: Extract<WorkspaceCommand, { type: 'account.update' }> = {
         type,
         accountId: account(data.accountId)!,
       };
       if ('name' in data) result.name = text(data.name, 60);
       if ('label' in data) result.label = text(data.label, 120);
+      if ('color' in data) {
+        if (!['mint', 'blue', 'purple'].includes(data.color as string)) invalid('Unknown account color.');
+        result.color = data.color as 'mint' | 'blue' | 'purple';
+      }
       if ('tokenBudget' in data) result.tokenBudget = parseTokenBudget(data.tokenBudget);
       if (Object.keys(result).length === 2) invalid();
       return result;
