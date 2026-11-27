@@ -2,15 +2,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { prepareProfile, privateDirectory } from '../profiles.ts';
-import { DeckError } from '../errors.ts';
-import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
-import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/workspace.ts';
-import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, RoomMessage, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
+import { prepareProfile, privateDirectory } from '../core/profiles.ts';
+import { DeckError } from '../core/errors.ts';
+import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initialState, isState } from '../../shared/index.ts';
+import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
+import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, RoomMessage, TaskChanges, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 import { applyCommand } from './domain.ts';
 import type { RuntimeContext } from './domain.ts';
-import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from './git.ts';
-import { indexProjectRepositories } from './indexer.ts';
+import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from '../fs/git.ts';
+import { indexProjectRepositories } from '../fs/indexer.ts';
 import { canonicalJson, keys, object, parseCommand, redactSecrets } from './validation.ts';
 
 const STANDBY_RUNTIME = {

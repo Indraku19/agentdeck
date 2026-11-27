@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { Cmux } from './cmux.ts';
 import type { Target } from './cmux.ts';
-import { Store } from './store.ts';
-import type { Session } from './store.ts';
+import { Store } from './cli-store.ts';
+import type { Session } from './cli-store.ts';
 import { candidateCommand } from './poc.ts';
-import { prepareProfile, profilePaths } from './profiles.ts';
-import { DeckError } from './errors.ts';
+import { prepareProfile, profilePaths } from '../core/profiles.ts';
+import { DeckError } from '../core/errors.ts';
 
 export class Manager {
   root: string;

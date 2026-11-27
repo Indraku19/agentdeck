@@ -1,4 +1,4 @@
-import { profileIds, profilePaths, candidateEnvironment } from './profiles.ts';
+import { profileIds, profilePaths, candidateEnvironment } from '../core/profiles.ts';
 
 export function shellQuote(value: string): string {
   if (value.includes('\0') || /[\r\n]/.test(value)) throw new Error('Multiline shell arguments not supported');

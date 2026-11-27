@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, resolveProjectContext, transitionError } from '../../shared/workspace.ts';
-import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/workspace.ts';
-import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/commands.ts';
-import { DeckError } from '../errors.ts';
+import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, resolveProjectContext, transitionError } from '../../shared/index.ts';
+import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
+import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/types/commands.ts';
+import { DeckError } from '../core/errors.ts';
 
 export type Effects = {
   contexts: ContextPacket[];

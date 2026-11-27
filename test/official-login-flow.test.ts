@@ -4,9 +4,9 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { createWorkspaceService } from '../src/workspace/http.ts';
-import { extractGoogleSignInUrl, validateLoginAnswer } from '../src/workspace/login.ts';
-import type { LoginSessionState, RuntimeStatus } from '../shared/commands.ts';
+import { createWorkspaceService } from '../src/server/http.ts';
+import { extractGoogleSignInUrl, validateLoginAnswer } from '../src/runtime/providers/agy-login.ts';
+import type { LoginSessionState, RuntimeStatus } from '../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-login-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

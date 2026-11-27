@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { DeckError } from './errors.ts';
+import { DeckError } from '../core/errors.ts';
 
 export type Runner = (binary: string, args: string[]) => { status: number | null; stdout: string; stderr: string };
 const run: Runner = (binary, args) => {

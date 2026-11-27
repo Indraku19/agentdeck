@@ -14,8 +14,8 @@ import type {
   WorkflowStepResult,
   WorkspaceCommand,
   WorkspaceEnvelope,
-} from '../../shared/commands.ts';
-import type { Task, WorkspaceAgent } from '../../shared/workspace.ts';
+} from '../../shared/types/commands.ts';
+import type { Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';

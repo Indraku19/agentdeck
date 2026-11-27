@@ -2,11 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
-import type { TaskWorktree } from '../../shared/workspace.ts';
-import type { FileChange, TaskChanges } from '../../shared/commands.ts';
-import { DeckError } from '../errors.ts';
-import { privateDirectory } from '../profiles.ts';
-import { redactSecrets } from './validation.ts';
+import type { TaskWorktree } from '../../shared/types/workspace.ts';
+import type { FileChange, TaskChanges } from '../../shared/types/commands.ts';
+import { DeckError } from '../core/errors.ts';
+import { privateDirectory } from '../core/profiles.ts';
+import { redactSecrets } from '../server/validation.ts';
 
 const DANGEROUS_ROOTS = new Set(['/', '/etc', '/usr', '/System', '/bin', '/sbin', '/var', '/private/etc', '/private/var']);
 const SENSITIVE_BASENAME_EXACT = new Set([

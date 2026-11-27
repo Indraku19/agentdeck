@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../src/workspace/agy-adapter.ts';
-import { createWorkspaceService } from '../src/workspace/http.ts';
-import type { CheckRun, RuntimeStatus, WorkflowStepResult, WorkspaceCommand, WorkspaceEnvelope } from '../shared/commands.ts';
+import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../src/runtime/providers/agy-adapter.ts';
+import { createWorkspaceService } from '../src/server/http.ts';
+import type { CheckRun, RuntimeStatus, WorkflowStepResult, WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-m4-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

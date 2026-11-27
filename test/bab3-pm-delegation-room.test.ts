@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../src/workspace/agy-adapter.ts';
-import { createWorkspaceService } from '../src/workspace/http.ts';
-import type { ActiveRoomTurnSummary, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkspaceEnvelope } from '../shared/commands.ts';
-import type { Task, WorkspaceAgent } from '../shared/workspace.ts';
+import type { RuntimeAdapter, StartTurnInput, TurnEvent } from '../src/runtime/providers/agy-adapter.ts';
+import { createWorkspaceService } from '../src/server/http.ts';
+import type { ActiveRoomTurnSummary, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
+import type { Task, WorkspaceAgent } from '../shared/index.ts';
 
 function makeTempRoot(prefix = 'agentdeck-bab3-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

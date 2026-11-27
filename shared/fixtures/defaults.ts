@@ -1,0 +1,333 @@
+import type {
+  AccountId,
+  AccountProfile,
+  Project,
+  State,
+  Status,
+  Task,
+  WorkspaceAgent,
+} from "../types/workspace.ts";
+
+export const defaultAccounts: AccountProfile[] = [
+  {
+    id: "personal",
+    profileId: "account-a",
+    name: "Personal",
+    email: "account-a (unverified profile)",
+    letter: "A",
+    color: "mint",
+    provider: "antigravity",
+    authState: "unverified",
+    tokenBudget: null,
+    quotaStatus: "unknown",
+    quotaResetAt: null,
+    quotaNote: null,
+  },
+  {
+    id: "work",
+    profileId: "account-b",
+    name: "Work",
+    email: "account-b (unverified profile)",
+    letter: "B",
+    color: "blue",
+    provider: "antigravity",
+    authState: "unverified",
+    tokenBudget: null,
+    quotaStatus: "unknown",
+    quotaResetAt: null,
+    quotaNote: null,
+  },
+];
+export const accounts = defaultAccounts;
+
+export const defaultAgents: WorkspaceAgent[] = [
+  {
+    id: "pm",
+    handle: "pm",
+    name: "PM Orchestrator",
+    role: "orchestrator",
+    accountId: "personal",
+    specialty: "Breaks down goals, assigns @developer tasks, and coordinates milestones.",
+    systemPrompt:
+      "You are the PM Orchestrator. Break goals into scoped repository tasks and delegate explicitly by tagging @handles.",
+    color: "mint",
+    active: true,
+  },
+  {
+    id: "reviewer",
+    handle: "reviewer",
+    name: "Code Reviewer",
+    role: "reviewer",
+    accountId: "personal",
+    specialty: "Reviews changes, checks edge cases, and verifies acceptance criteria.",
+    systemPrompt:
+      "You are the Code Reviewer. Inspect proposals and changes critically for regressions, edge cases, and test evidence.",
+    color: "purple",
+    active: true,
+  },
+  {
+    id: "backend",
+    handle: "backend",
+    name: "Backend Dev",
+    role: "developer",
+    accountId: "work",
+    specialty: "APIs, SQLite persistence, runtime safety, and server tests.",
+    systemPrompt:
+      "You are the Backend Developer. Focus on server logic, persistence, validation, and automated tests.",
+    color: "blue",
+    active: true,
+  },
+  {
+    id: "frontend",
+    handle: "frontend",
+    name: "Frontend Dev",
+    role: "developer",
+    accountId: "work",
+    specialty: "Kanban UI, team room interactions, accessibility, and styling.",
+    systemPrompt:
+      "You are the Frontend Developer. Focus on clean React UI, state synchronization, and responsive styling.",
+    color: "mint",
+    active: true,
+  },
+];
+
+export function buildDefaultAgentsForAccounts(
+  accountsList: AccountProfile[],
+): WorkspaceAgent[] {
+  const primary = accountsList[0]?.id ?? "personal";
+  const secondary = accountsList[1]?.id ?? primary;
+  return defaultAgents.map((agent) => ({
+    ...agent,
+    accountId: agent.accountId === "work" ? secondary : primary,
+  }));
+}
+
+export const defaultProjects: Project[] = [
+  {
+    id: "commerce",
+    name: "Commerce Platform",
+    short: "C",
+    color: "mint",
+    repos: ["storefront", "commerce-api", "shared-ui"],
+    repositories: [
+      { name: "storefront", path: null },
+      { name: "commerce-api", path: null },
+      { name: "shared-ui", path: null },
+    ],
+    description: "A thoughtful checkout, from storefront to API.",
+    isSample: true,
+  },
+  {
+    id: "docs",
+    name: "Developer Docs",
+    short: "D",
+    color: "blue",
+    repos: ["documentation"],
+    repositories: [{ name: "documentation", path: null }],
+    description: "Clear, useful documentation for the people building with us.",
+    isSample: true,
+  },
+  {
+    id: "playground",
+    name: "Playground",
+    short: "P",
+    color: "purple",
+    repos: ["experiments"],
+    repositories: [{ name: "experiments", path: null }],
+    description: "A little room for the next big idea.",
+    isSample: true,
+  },
+];
+export const projects = defaultProjects;
+
+const task = (
+  id: string,
+  title: string,
+  status: Status,
+  repo: string,
+  account: AccountId | null,
+  tags: string[],
+  extra: Partial<Task> = {},
+): Task => ({
+  id,
+  title,
+  status,
+  repo,
+  account,
+  tags,
+  project: "commerce",
+  priority: "Medium",
+  dependencies: [],
+  checks: 0,
+  contextRevision: 12,
+  description: `Improve ${title.toLowerCase()} for the checkout experience. Follow the project conventions and keep changes scoped to the assigned repository.`,
+  acceptance: [
+    "Changes follow the project conventions.",
+    "Relevant tests cover the expected behavior.",
+    "Provide a summary and references to changed files.",
+  ],
+  messages: [],
+  ...extra,
+});
+
+export const initialState: State = {
+  accounts: structuredClone(defaultAccounts),
+  agents: structuredClone(defaultAgents),
+  projects: structuredClone(defaultProjects),
+  contextRevisions: { commerce: 12, docs: 1, playground: 1 },
+  notifications: true,
+  compact: false,
+  activity: [
+    {
+      id: "event-seed",
+      title: "Checkout workflow is underway",
+      detail: "Demo snapshot · 2 agents working across 3 repositories",
+      time: "10:42",
+    },
+  ],
+  tasks: [
+    task(
+      "AD-28",
+      "Improve checkout error messages",
+      "Backlog",
+      "storefront",
+      null,
+      ["UX", "Checkout"],
+      { priority: "Low" },
+    ),
+    task(
+      "AD-29",
+      "Add abandoned cart recovery",
+      "Backlog",
+      "commerce-api",
+      null,
+      ["Feature"],
+      { dependencies: ["AD-24"] },
+    ),
+    task(
+      "AD-30",
+      "Document payment webhooks",
+      "Backlog",
+      "commerce-api",
+      null,
+      ["Docs"],
+      { priority: "Low" },
+    ),
+    task(
+      "AD-25",
+      "Cover edge cases in cart totals",
+      "Ready",
+      "commerce-api",
+      "work",
+      ["Tests"],
+      { priority: "High" },
+    ),
+    task(
+      "AD-26",
+      "Build order confirmation email",
+      "Ready",
+      "shared-ui",
+      "personal",
+      ["UI", "Email"],
+    ),
+    task(
+      "AD-24",
+      "Validate checkout on the API",
+      "In progress",
+      "commerce-api",
+      "personal",
+      ["Backend", "Checkout"],
+      {
+        priority: "High",
+        description:
+          "Validate checkout requests on the server, return consistent field errors, and protect against stale prices. Keep the API response aligned with the storefront contract.",
+        acceptance: [
+          "Validate quantities, shipping address, and payment reference.",
+          "Return structured field errors using the shared error contract.",
+          "Cover stale prices and out-of-stock items with tests.",
+        ],
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            account: "personal",
+            text: "Implement server-side checkout validation. Use the shared error contract and include tests for stale prices.",
+            revision: 12,
+            time: "10:42",
+          },
+          {
+            id: "m2",
+            role: "agent",
+            account: "personal",
+            text: "I’ll review the checkout contract in commerce-api, add the validation rules, and cover the edge cases with focused tests. The storefront changes remain in the other agent’s worktree.",
+            revision: 12,
+            time: "10:43",
+          },
+        ],
+      },
+    ),
+    task(
+      "AD-23",
+      "Design the shipping address form",
+      "In progress",
+      "storefront",
+      "work",
+      ["Frontend", "UI"],
+      { priority: "High" },
+    ),
+    task(
+      "AD-21",
+      "Create the cart summary component",
+      "Review",
+      "shared-ui",
+      "personal",
+      ["UI"],
+      { checks: 3 },
+    ),
+    task(
+      "AD-22",
+      "Normalize currency formatting",
+      "Review",
+      "shared-ui",
+      "work",
+      ["Refactor"],
+      { checks: 2 },
+    ),
+    task(
+      "AD-18",
+      "Define the checkout API contract",
+      "Done",
+      "commerce-api",
+      "personal",
+      ["Architecture"],
+      { checks: 4 },
+    ),
+    task(
+      "AD-19",
+      "Set up the payment test fixtures",
+      "Done",
+      "commerce-api",
+      "work",
+      ["Tests"],
+      { checks: 2 },
+    ),
+    task(
+      "AD-20",
+      "Add shared checkout types",
+      "Done",
+      "shared-ui",
+      "personal",
+      ["Types"],
+      { checks: 2 },
+    ),
+    task(
+      "DOC-1",
+      "Write the getting started guide",
+      "Backlog",
+      "documentation",
+      null,
+      ["Docs"],
+      { project: "docs", contextRevision: 1 },
+    ),
+  ],
+};

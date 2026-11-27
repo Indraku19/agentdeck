@@ -7,16 +7,16 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "agentdeck": "node src/cli.ts",
+    "agentdeck": "node src/cli/index.ts",
     "dev": "node scripts/dev.ts",
-    "serve": "node src/server.ts",
+    "serve": "node src/server/index.ts",
     "preview": "vite preview",
     "build": "tsc --noEmit && tsc -p web/tsconfig.json && vite build",
     "check": "tsc --noEmit && tsc -p web/tsconfig.json",
     "test": "node --test test/*.test.ts",
-    "doctor": "node src/cli.ts doctor",
-    "poc:prepare": "node src/cli.ts prepare",
-    "poc:plan": "node src/cli.ts plan"
+    "doctor": "node src/cli/index.ts doctor",
+    "poc:prepare": "node src/cli/index.ts prepare",
+    "poc:plan": "node src/cli/index.ts plan"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

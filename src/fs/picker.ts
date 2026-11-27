@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { FolderPickResult } from '../../shared/commands.ts';
-import { DeckError } from '../errors.ts';
+import type { FolderPickResult } from '../../shared/types/commands.ts';
+import { DeckError } from '../core/errors.ts';
 import { validateGitRepo } from './git.ts';
 
 const FINDER_PICKER_TIMEOUT_MS = 120_000;

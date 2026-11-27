@@ -7,7 +7,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { AccountProfile, Task } from "../model";
-import type { ActiveRunSummary } from "../../../shared/commands.ts";
+import type { ActiveRunSummary } from "../../../shared/types/commands.ts";
 import { formatTime, GeminiMark } from "./ui";
 
 export function Conversation({

@@ -53,7 +53,7 @@ process.on('SIGTERM', () => shutdown(0));
 
 const serverProc = spawn(
   process.execPath,
-  ['--watch', '--watch-path=src', '--watch-path=shared', 'src/server.ts'],
+  ['--watch', '--watch-path=src', '--watch-path=shared', 'src/server/index.ts'],
   {
     cwd: root,
     env: { ...process.env, AGENTDECK_DEV: '1' },

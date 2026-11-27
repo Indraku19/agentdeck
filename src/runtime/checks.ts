@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
-import type { ActiveCheckSummary, CheckRun, CheckRunStatus } from '../../shared/commands.ts';
-import { DeckError } from '../errors.ts';
-import { redactSecrets } from './validation.ts';
+import type { ActiveCheckSummary, CheckRun, CheckRunStatus } from '../../shared/types/commands.ts';
+import { DeckError } from '../core/errors.ts';
+import { redactSecrets } from '../server/validation.ts';
 
 const DEFAULT_CHECK_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 32_768;
