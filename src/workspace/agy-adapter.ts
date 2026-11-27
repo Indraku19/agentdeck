@@ -80,6 +80,40 @@ function asInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
 }
 
+export function formatAgyStreamInput(prompt: string): string {
+  return `${JSON.stringify({
+    event: 'user',
+    message: { role: 'user', content: [{ type: 'text', text: prompt }] },
+  })}\n`;
+}
+
+function extractUsage(
+  usageSource: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): Extract<TurnEvent, { type: 'usage' }> | null {
+  const inputTokens = asInt(usageSource.input_tokens ?? usageSource.prompt_tokens ?? usageSource.inputTokens) ?? 0;
+  const outputTokens = asInt(usageSource.output_tokens ?? usageSource.completion_tokens ?? usageSource.outputTokens) ?? 0;
+  const cacheReadTokens = asInt(usageSource.cache_read_input_tokens ?? usageSource.cache_read_tokens ?? usageSource.cacheReadTokens);
+  const totalTokens = asInt(usageSource.total_tokens ?? usageSource.totalTokens) ?? inputTokens + outputTokens;
+  const model = typeof meta.model === 'string' ? meta.model : typeof usageSource.model === 'string' ? usageSource.model : undefined;
+  const durationMs =
+    typeof meta.duration_seconds === 'number' && Number.isFinite(meta.duration_seconds) && meta.duration_seconds >= 0
+      ? Math.round(meta.duration_seconds * 1000)
+      : asInt(meta.duration_ms ?? meta.durationMs ?? usageSource.duration_ms);
+  if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
+    return {
+      type: 'usage',
+      inputTokens,
+      outputTokens,
+      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+      totalTokens,
+      ...(model ? { model } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    };
+  }
+  return null;
+}
+
 export function parseAgyStreamLine(line: string): TurnEvent[] {
   const trimmed = line.trim();
   if (!trimmed.startsWith('{')) return [];
@@ -98,6 +132,78 @@ export function parseAgyStreamLine(line: string): TurnEvent[] {
     events.push({ type: 'conversation', conversationId: convId.trim() });
   }
 
+  // Real agy >= 1.1.15 --output-format=stream-json envelope: { event: '...', ... }
+  if (typeof obj.event === 'string') {
+    const eventName = obj.event.toLowerCase();
+    if (eventName === 'result' && obj.result && typeof obj.result === 'object' && !Array.isArray(obj.result)) {
+      const res = obj.result as Record<string, unknown>;
+      const resConvId = res.conversation_id ?? res.session_id ?? res.conversationId;
+      if (typeof resConvId === 'string' && resConvId.trim()) {
+        events.push({ type: 'conversation', conversationId: resConvId.trim() });
+      }
+      if (res.usage && typeof res.usage === 'object' && !Array.isArray(res.usage)) {
+        const usageEvent = extractUsage(res.usage as Record<string, unknown>, { ...obj, ...res });
+        if (usageEvent) events.push(usageEvent);
+      }
+      const statusUpper = typeof res.status === 'string' ? res.status.toUpperCase() : '';
+      const hasErrorStatus = statusUpper !== '' && statusUpper !== 'SUCCESS' && statusUpper !== 'OK';
+      if (hasErrorStatus || Boolean(res.error) || res.finished_reason === 'error') {
+        const rawErr =
+          typeof res.error === 'string' && res.error.trim()
+            ? res.error
+            : typeof res.response === 'string' && res.response.trim()
+              ? res.response
+              : 'Antigravity reported an error.';
+        const message = redactSecrets(rawErr.trim());
+        const resetRaw = res.reset_at ?? obj.reset_at ?? res.retry_after;
+        const resetAt = typeof resetRaw === 'string' ? resetRaw : typeof resetRaw === 'number' ? `${resetRaw}s` : null;
+        if (RATE_LIMIT_PATTERN.test(message)) {
+          events.push({ type: 'rate-limit', message, resetAt });
+        } else {
+          events.push({ type: 'error', message });
+        }
+        return events;
+      }
+      if (typeof res.response === 'string' && res.response.trim()) {
+        events.push({ type: 'assistant', text: redactSecrets(res.response.trim()) });
+      }
+      return events;
+    }
+
+    if (eventName === 'error') {
+      const rawErr =
+        typeof obj.error === 'string'
+          ? obj.error
+          : obj.error && typeof obj.error === 'object' && typeof (obj.error as Record<string, unknown>).message === 'string'
+            ? String((obj.error as Record<string, unknown>).message)
+            : typeof obj.message === 'string'
+              ? obj.message
+              : typeof obj.result === 'string'
+                ? obj.result
+                : 'Provider error occurred.';
+      const message = redactSecrets(rawErr.trim() || 'Provider error occurred.');
+      const resetRaw = obj.reset_at ?? obj.resetAt ?? obj.retry_after;
+      const resetAt = typeof resetRaw === 'string' ? resetRaw : typeof resetRaw === 'number' ? `${resetRaw}s` : null;
+      if (RATE_LIMIT_PATTERN.test(message)) {
+        events.push({ type: 'rate-limit', message, resetAt });
+      } else {
+        events.push({ type: 'error', message });
+      }
+      return events;
+    }
+
+    const summaryRaw =
+      typeof obj.tool_name === 'string'
+        ? `tool: ${obj.tool_name}`
+        : typeof obj.status === 'string'
+          ? obj.status
+          : eventName;
+    if (summaryRaw.trim()) {
+      events.push({ type: 'progress', summary: redactSecrets(summaryRaw.trim().slice(0, 240)) });
+    }
+    return events;
+  }
+
   const rawType = typeof obj.type === 'string' ? obj.type.toLowerCase() : '';
   const usageSource =
     obj.usage && typeof obj.usage === 'object' && !Array.isArray(obj.usage)
@@ -107,23 +213,8 @@ export function parseAgyStreamLine(line: string): TurnEvent[] {
         : null;
 
   if (usageSource) {
-    const inputTokens = asInt(usageSource.input_tokens ?? usageSource.prompt_tokens ?? usageSource.inputTokens) ?? 0;
-    const outputTokens = asInt(usageSource.output_tokens ?? usageSource.completion_tokens ?? usageSource.outputTokens) ?? 0;
-    const cacheReadTokens = asInt(usageSource.cache_read_input_tokens ?? usageSource.cache_read_tokens ?? usageSource.cacheReadTokens);
-    const totalTokens = asInt(usageSource.total_tokens ?? usageSource.totalTokens) ?? inputTokens + outputTokens;
-    const model = typeof obj.model === 'string' ? obj.model : typeof usageSource.model === 'string' ? usageSource.model : undefined;
-    const durationMs = asInt(obj.duration_ms ?? obj.durationMs ?? usageSource.duration_ms);
-    if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
-      events.push({
-        type: 'usage',
-        inputTokens,
-        outputTokens,
-        ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-        totalTokens,
-        ...(model ? { model } : {}),
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      });
-    }
+    const usageEvent = extractUsage(usageSource, obj);
+    if (usageEvent) events.push(usageEvent);
   }
 
   const isError = rawType === 'error' || obj.is_error === true || Boolean(obj.error);
@@ -254,7 +345,7 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     }
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
-    const args = ['--print', '--output-format', 'stream-json', '--mode', input.workflowMode];
+    const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
     if (input.conversationId) {
       args.push('--conversation', input.conversationId);
     }
@@ -342,7 +433,7 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     child.stdin.on('error', () => {
       // Ignore EPIPE if process exited early.
     });
-    child.stdin.write(input.prompt);
+    child.stdin.write(formatAgyStreamInput(input.prompt));
     child.stdin.end();
 
     return {
