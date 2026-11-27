@@ -76,6 +76,7 @@ import type {
   LoginLaunchResult,
   LoginSessionState,
   ProjectIndexReport,
+  RoomMessage,
   TaskChanges,
 } from "../../shared/commands.ts";
 import { useWorkspace } from "./useWorkspace";
@@ -206,6 +207,12 @@ export function App() {
     dispatchInstruction,
     dispatchParallel,
     stopRun,
+    fetchRoomMessages,
+    postRoomMessage,
+    delegateToPmInRoom,
+    createTasksFromRoomMessage,
+    stopRoomTurns,
+    clearRoomMessages,
   } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
@@ -288,6 +295,15 @@ export function App() {
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropColumn, setDropColumn] = useState<Status | null>(null);
   const [fullTask, setFullTask] = useState(false);
+  const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([]);
+  const [roomLoading, setRoomLoading] = useState(false);
+  const [roomInput, setRoomInput] = useState("");
+  const [roomAutoDelegate, setRoomAutoDelegate] = useState(true);
+  const [roomSending, setRoomSending] = useState(false);
+  const [roomDelegateGoal, setRoomDelegateGoal] = useState("");
+  const [roomCreatingTaskMsgId, setRoomCreatingTaskMsgId] = useState<string | null>(null);
+  const roomFeedRef = useRef<HTMLDivElement>(null);
+  const roomComposerRef = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const closeTaskButton = useRef<HTMLButtonElement>(null);
   const openGoogleLogin = (accountId: string) => {
@@ -503,6 +519,97 @@ export function App() {
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
   }, [dialog]);
+
+  const projectActiveRoomTurns = runtime.activeRoomTurns.filter(
+    (t) => t.projectId === project,
+  );
+  const activeAgents = state.agents.filter((a) => a.active);
+  const mentionMatch = roomInput.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+  const mentionPrefix = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+  const mentionSuggestions =
+    mentionPrefix !== null
+      ? [
+          { id: "all", handle: "all", name: "All active agents", role: "broadcast", accountId: "" },
+          ...activeAgents.map((a) => ({
+            id: a.id,
+            handle: a.handle,
+            name: a.name,
+            role: a.role,
+            accountId: a.accountId,
+          })),
+        ].filter((item) => item.handle.startsWith(mentionPrefix))
+      : [];
+
+  const refreshRoom = async (targetProject = project) => {
+    const res = await fetchRoomMessages(targetProject);
+    if (res) {
+      setRoomMessages(res.messages);
+    }
+  };
+
+  useEffect(() => {
+    if (page !== "Team room") return;
+    let active = true;
+    setRoomLoading((prev) => (roomMessages.length === 0 ? true : prev));
+    void fetchRoomMessages(project).then((res) => {
+      if (!active) return;
+      setRoomLoading(false);
+      if (res) setRoomMessages(res.messages);
+    });
+    return () => {
+      active = false;
+    };
+  }, [page, project, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
+
+  useEffect(() => {
+    if (page !== "Team room" || !roomFeedRef.current) return;
+    roomFeedRef.current.scrollTop = roomFeedRef.current.scrollHeight;
+  }, [page, roomMessages.length]);
+
+  function insertMention(handle: string) {
+    setRoomInput((prev) => {
+      const m = prev.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+      if (m) {
+        const leadingSpace = prev.slice(0, prev.length - m[0].length + (m[0].startsWith(" ") || m[0].startsWith("\n") ? 1 : 0));
+        return `${leadingSpace}@${handle} `;
+      }
+      if (!prev.trim()) return `@${handle} `;
+      return `${prev.replace(/\s+$/, "")} @${handle} `;
+    });
+    roomComposerRef.current?.focus();
+  }
+
+  async function sendRoomMessage(overrideText?: string, overrideAuto?: boolean) {
+    const text = (overrideText ?? roomInput).trim();
+    if (!text || roomSending) return;
+    setRoomSending(true);
+    const res = await postRoomMessage(project, text, overrideAuto ?? roomAutoDelegate);
+    setRoomSending(false);
+    if (res) {
+      if (!overrideText) setRoomInput("");
+      await refreshRoom(project);
+    }
+  }
+
+  function renderRoomText(text: string) {
+    return text.split("\n").map((line, lineIdx) => {
+      const parts = line.split(/(@[a-z0-9][a-z0-9_-]{0,23}\b)/gi);
+      return (
+        <div key={lineIdx} className="room-msg-line">
+          {parts.length === 1 && line === "" ? "\u00A0" : null}
+          {parts.map((part, partIdx) =>
+            part.startsWith("@") ? (
+              <span className="room-mention-chip" key={partIdx}>
+                {part}
+              </span>
+            ) : (
+              <span key={partIdx}>{part}</span>
+            ),
+          )}
+        </div>
+      );
+    });
+  }
   function openTask(taskId: string, initialTab = "Overview") {
     opener.current = document.activeElement as HTMLElement;
     setSelected(taskId);
@@ -778,7 +885,7 @@ export function App() {
         <div className="sidebar-rule" />
         <div className="nav-label">PROJECT</div>
         <nav aria-label="Project navigation">
-          {(["Board", "Conversations", "Context", "Activity"] as Page[]).map(
+          {(["Board", "Team room", "Conversations", "Context", "Activity"] as Page[]).map(
             (item) => (
               <button
                 key={item}
@@ -791,6 +898,11 @@ export function App() {
                 {item === "Board" && (
                   <span className="nav-count">
                     {tasks.filter((t) => t.status !== "Done").length}
+                  </span>
+                )}
+                {item === "Team room" && projectActiveRoomTurns.length > 0 && (
+                  <span className="nav-count">
+                    {projectActiveRoomTurns.length}
                   </span>
                 )}
                 {item === "Activity" && <span className="nav-dot" />}
@@ -1730,6 +1842,396 @@ export function App() {
                   </button>
                 </div>
               )}
+            </div>
+          )}
+          {page === "Team room" && (
+            <div className="team-room-shell">
+              <div className="room-main">
+                <header className="room-header">
+                  <div>
+                    <div className="eyebrow">GROUP CHAT ROOM</div>
+                    <h1 className="room-title">
+                      Team room — {currentProject?.name ?? "Workspace"}
+                    </h1>
+                    <p className="room-subtitle">
+                      {activeAgents.length} active {activeAgents.length === 1 ? "agent" : "agents"} across{" "}
+                      {state.accounts.length} Gemini {state.accounts.length === 1 ? "account" : "accounts"}.
+                      Greet everyone or @mention specific roles.
+                    </p>
+                  </div>
+                  <div className="room-header-actions">
+                    <label className="checkbox-label room-auto-toggle" title="When enabled, @pm tagging developer handles automatically triggers their replies (max depth 1)">
+                      <input
+                        type="checkbox"
+                        checked={roomAutoDelegate}
+                        onChange={(e) => setRoomAutoDelegate(e.target.checked)}
+                      />
+                      Auto-trigger @mentioned devs
+                    </label>
+                    <button
+                      className="button primary"
+                      disabled={saving || roomSending}
+                      onClick={() => {
+                        clearError();
+                        setRoomDelegateGoal("");
+                        setDialog("room-delegate");
+                      }}
+                    >
+                      <Sparkles size={14} />
+                      Ask PM to delegate
+                    </button>
+                    {projectActiveRoomTurns.length > 0 && (
+                      <button
+                        className="button danger"
+                        disabled={saving}
+                        onClick={async () => {
+                          await stopRoomTurns(project);
+                          await refreshRoom(project);
+                        }}
+                      >
+                        <Square size={13} />
+                        Stop
+                      </button>
+                    )}
+                    <button
+                      className="button"
+                      disabled={saving || roomMessages.length === 0}
+                      onClick={async () => {
+                        const ok = await clearRoomMessages(project);
+                        if (ok) {
+                          setRoomMessages([]);
+                          setToast("Team room messages cleared.");
+                        }
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Clear
+                    </button>
+                  </div>
+                </header>
+
+                <div className="room-feed" ref={roomFeedRef}>
+                  {roomLoading && roomMessages.length === 0 && (
+                    <div className="large-empty">
+                      <LoaderCircle size={24} className="spin" />
+                      <p>Loading Team room history…</p>
+                    </div>
+                  )}
+                  {!roomLoading && roomMessages.length === 0 && (
+                    <div className="large-empty room-empty">
+                      <Users size={30} />
+                      <h2>Say hello to your agent team.</h2>
+                      <p>
+                        Send a greeting without tags (or use <code>@all</code>) so every active
+                        agent across your Gemini accounts introduces themselves, or ask{" "}
+                        <code>@pm</code> to break down a goal and tag developers.
+                      </p>
+                      <div className="room-empty-actions">
+                        <button
+                          className="button primary"
+                          disabled={roomSending}
+                          onClick={() =>
+                            void sendRoomMessage(
+                              "Halo semuanya! Silakan perkenalkan peran dan fokus kalian di project ini.",
+                              false,
+                            )
+                          }
+                        >
+                          <Send size={14} />
+                          Say hello to all agents
+                        </button>
+                        <button
+                          className="button"
+                          onClick={() => {
+                            clearError();
+                            setRoomDelegateGoal("");
+                            setDialog("room-delegate");
+                          }}
+                        >
+                          <Sparkles size={14} />
+                          Ask PM to delegate
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {roomMessages.map((m) => {
+                    const senderAcc = m.accountId
+                      ? state.accounts.find((a) => a.id === m.accountId)
+                      : undefined;
+                    const senderAgent = m.agentId
+                      ? state.agents.find((a) => a.id === m.agentId)
+                      : undefined;
+                    const canCreateTasks =
+                      m.senderRole === "orchestrator" &&
+                      m.delivery === "completed" &&
+                      (!m.delegatedTaskIds || m.delegatedTaskIds.length === 0) &&
+                      m.mentions.some((h) =>
+                        activeAgents.some((a) => a.handle === h && a.role !== "orchestrator"),
+                      );
+                    return (
+                      <article
+                        key={m.id}
+                        className={`room-msg ${
+                          m.senderType === "user"
+                            ? "is-user"
+                            : m.senderType === "system"
+                              ? "is-system"
+                              : m.kind === "delegation"
+                                ? "is-delegation"
+                                : "is-agent"
+                        }`}
+                      >
+                        <div className="room-msg-head">
+                          <span
+                            className={`avatar small ${
+                              m.senderType === "user"
+                                ? "mint"
+                                : m.senderType === "system"
+                                  ? "neutral"
+                                  : senderAgent?.color ?? senderAcc?.color ?? "blue"
+                            }`}
+                          >
+                            {m.senderType === "user"
+                              ? "Y"
+                              : m.senderType === "system"
+                                ? "S"
+                                : m.senderName.trim()[0]?.toUpperCase() || "A"}
+                          </span>
+                          <strong>{m.senderName}</strong>
+                          {m.senderHandle && (
+                            <span className="agent-handle-tag">@{m.senderHandle}</span>
+                          )}
+                          {m.senderRole && (
+                            <span className={`badge ${m.senderRole === "orchestrator" ? "mint" : "neutral"}`}>
+                              {m.senderRole === "orchestrator"
+                                ? "PM"
+                                : m.senderRole}
+                            </span>
+                          )}
+                          {senderAcc && (
+                            <span className="badge neutral">{senderAcc.name}</span>
+                          )}
+                          {m.kind === "delegation" && (
+                            <span className="badge mint">Delegation</span>
+                          )}
+                          {m.delivery === "queued" && (
+                            <span className="message-status queued">Queued</span>
+                          )}
+                          {m.delivery === "running" && (
+                            <span className="message-status queued">Responding…</span>
+                          )}
+                          {m.delivery === "rate-limited" && (
+                            <span className="message-status queued">429 Rate limited</span>
+                          )}
+                          {m.delivery === "failed" && (
+                            <span className="message-status cancelled">Failed</span>
+                          )}
+                          {m.delivery === "cancelled" && (
+                            <span className="message-status cancelled">Cancelled</span>
+                          )}
+                          <time className="room-msg-time" title={m.time}>
+                            {formatTime(m.time)}
+                          </time>
+                        </div>
+                        <div className="room-msg-body">{renderRoomText(m.text)}</div>
+                        {(m.delegatedTaskIds?.length || canCreateTasks) && (
+                          <div className="room-msg-footer">
+                            {m.delegatedTaskIds?.map((tid) => (
+                              <button
+                                key={tid}
+                                type="button"
+                                className="room-task-chip"
+                                onClick={() => {
+                                  setPage("Board");
+                                  setSelected(tid);
+                                  setTab("Overview");
+                                }}
+                              >
+                                {tid}
+                              </button>
+                            ))}
+                            {canCreateTasks && (
+                              <button
+                                type="button"
+                                className="button"
+                                disabled={roomCreatingTaskMsgId === m.id}
+                                onClick={async () => {
+                                  setRoomCreatingTaskMsgId(m.id);
+                                  const res = await createTasksFromRoomMessage(project, m.id);
+                                  setRoomCreatingTaskMsgId(null);
+                                  if (res) {
+                                    await refreshRoom(project);
+                                    setToast(
+                                      `Created ${res.createdTasks.length} Kanban ${
+                                        res.createdTasks.length === 1 ? "task" : "tasks"
+                                      } from PM delegation.`,
+                                    );
+                                  }
+                                }}
+                              >
+                                <Plus size={13} />
+                                {roomCreatingTaskMsgId === m.id
+                                  ? "Creating…"
+                                  : "Create Kanban tasks"}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                  {projectActiveRoomTurns.length > 0 && (
+                    <div className="room-live-strip" role="status">
+                      <LoaderCircle size={14} className="spin" />
+                      <span>
+                        Active turns:{" "}
+                        {projectActiveRoomTurns
+                          .map((t) => `@${t.agentHandle} (${t.state})`)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="room-composer">
+                  <div className="room-mention-chips">
+                    <button
+                      type="button"
+                      className="room-chip-btn"
+                      onClick={() => insertMention("all")}
+                    >
+                      @all
+                    </button>
+                    {activeAgents.map((ag) => (
+                      <button
+                        key={ag.id}
+                        type="button"
+                        className="room-chip-btn"
+                        onClick={() => insertMention(ag.handle)}
+                      >
+                        @{ag.handle}
+                      </button>
+                    ))}
+                  </div>
+                  {mentionPrefix !== null && mentionSuggestions.length > 0 && (
+                    <div className="room-autocomplete" role="listbox" aria-label="Mention suggestions">
+                      {mentionSuggestions.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="room-autocomplete-item"
+                          onClick={() => insertMention(item.handle)}
+                        >
+                          <span className="agent-handle-tag">@{item.handle}</span>
+                          <strong>{item.name}</strong>
+                          <span className="muted">{item.role}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    ref={roomComposerRef}
+                    aria-label="Message Team room"
+                    placeholder="Say hello to the team, @pm ask to split tasks, or @backend check API..."
+                    value={roomInput}
+                    onChange={(e) => setRoomInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Tab" && mentionSuggestions.length > 0) {
+                        e.preventDefault();
+                        insertMention(mentionSuggestions[0].handle);
+                      } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void sendRoomMessage();
+                      }
+                    }}
+                  />
+                  <div className="composer-footer">
+                    <span>
+                      No @tag or @all greets every active agent. Same-account agents run sequentially; different accounts run in parallel.
+                    </span>
+                    <button
+                      type="button"
+                      className="send-button"
+                      aria-label="Send team room message"
+                      disabled={roomSending || !roomInput.trim()}
+                      onClick={() => void sendRoomMessage()}
+                    >
+                      <Send size={15} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <aside className="room-roster" aria-label="Multi-agent roster">
+                <div className="room-roster-head">
+                  <strong>Active roster</strong>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => navigate("Agent presets")}
+                  >
+                    Manage agents
+                  </button>
+                </div>
+                {state.accounts.map((acc) => {
+                  const accountAgents = state.agents.filter((a) => a.accountId === acc.id);
+                  return (
+                    <section className="room-account-group" key={acc.id}>
+                      <div className="room-account-title">
+                        <Avatar account={acc.id} accountsList={state.accounts} small />
+                        <div>
+                          <strong>{acc.name}</strong>
+                          <span className="muted">{acc.profileId}</span>
+                        </div>
+                        <span
+                          className={`badge ${
+                            acc.quotaStatus === "limited"
+                              ? "danger"
+                              : acc.authState === "user-confirmed"
+                                ? "mint"
+                                : "neutral"
+                          }`}
+                        >
+                          {acc.quotaStatus === "limited"
+                            ? "429 Limited"
+                            : acc.authState === "user-confirmed"
+                              ? "Verified"
+                              : "Unverified"}
+                        </span>
+                      </div>
+                      <div className="room-agent-list">
+                        {accountAgents.map((ag) => {
+                          const liveTurn = projectActiveRoomTurns.find(
+                            (t) => t.agentId === ag.id,
+                          );
+                          return (
+                            <button
+                              key={ag.id}
+                              type="button"
+                              className={`room-agent-item ${ag.active ? "" : "is-paused"}`}
+                              onClick={() => insertMention(ag.handle)}
+                              title={`Click to tag @${ag.handle}`}
+                            >
+                              <div className="room-agent-top">
+                                <span className="agent-handle-tag">@{ag.handle}</span>
+                                <span className="badge neutral">{ag.role}</span>
+                                {liveTurn && (
+                                  <span className="badge mint">{liveTurn.state}</span>
+                                )}
+                                {!ag.active && <span className="badge neutral">Paused</span>}
+                              </div>
+                              <span className="room-agent-name">{ag.name}</span>
+                            </button>
+                          );
+                        })}
+                        {accountAgents.length === 0 && (
+                          <p className="muted room-empty-acct">No agents assigned.</p>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
+              </aside>
             </div>
           )}
           {page === "Agent presets" && (
@@ -4473,6 +4975,68 @@ export function App() {
             >
               <Check size={14} />
               {saving ? "Saving…" : "Save agent"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={dialog === "room-delegate"}
+        onClose={() => setDialog(null)}
+        title="Ask PM to delegate in Team room"
+        description="Your orchestrator (@pm) breaks down this goal in the group chat and tags developer handles (@backend, @frontend) with an anti-loop depth-1 limit."
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!roomDelegateGoal.trim() || roomSending) return;
+            setRoomSending(true);
+            const res = await delegateToPmInRoom(
+              project,
+              roomDelegateGoal.trim(),
+              roomAutoDelegate,
+            );
+            setRoomSending(false);
+            if (!res) return;
+            setDialog(null);
+            setRoomDelegateGoal("");
+            await refreshRoom(project);
+            setToast(`Delegation started with @${res.pmAgent.handle}.`);
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <label>
+            Goal for @pm
+            <textarea
+              autoFocus
+              required
+              placeholder="e.g., Build checkout webhook validation and update the order status banner"
+              value={roomDelegateGoal}
+              onChange={(e) => setRoomDelegateGoal(e.target.value)}
+              maxLength={2000}
+            />
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={roomAutoDelegate}
+              onChange={(e) => setRoomAutoDelegate(e.target.checked)}
+            />
+            Auto-trigger developer handles tagged by @pm (depth 1)
+          </label>
+          <div className="dialog-footer">
+            <span>Project: {currentProject?.name ?? project}</span>
+            <button
+              className="button primary"
+              disabled={roomSending || !roomDelegateGoal.trim()}
+              type="submit"
+            >
+              <Sparkles size={14} />
+              {roomSending ? "Sending…" : "Delegate to @pm"}
             </button>
           </div>
         </form>

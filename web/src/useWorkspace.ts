@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialState } from './model';
 import type {
+  ActiveRoomTurnSummary,
   ActiveRunSummary,
   CheckRun,
   ContextPacket,
   LoginLaunchResult,
   LoginSessionState,
   ProjectIndexReport,
+  RoomMessage,
   TaskChanges,
   WorkflowStepResult,
   WorkspaceCommand,
   WorkspaceEnvelope,
 } from '../../shared/commands.ts';
+import type { Task, WorkspaceAgent } from '../../shared/workspace.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
@@ -657,6 +660,241 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const fetchRoomMessages = useCallback(
+    async (
+      projectId: string,
+    ): Promise<{ messages: RoomMessage[]; activeRoomTurns: ActiveRoomTurnSummary[] } | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as {
+          messages: RoomMessage[];
+          activeRoomTurns: ActiveRoomTurnSummary[];
+        };
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const postRoomMessage = useCallback(
+    async (
+      projectId: string,
+      text: string,
+      autoDelegate = true,
+    ): Promise<{
+      message: RoomMessage;
+      queuedAgents: Array<{ agentId: string; handle: string; accountId: string }>;
+      runtime: WorkspaceEnvelope['runtime'];
+    } | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/messages`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, autoDelegate }),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          message?: RoomMessage;
+          queuedAgents?: Array<{ agentId: string; handle: string; accountId: string }>;
+          runtime?: WorkspaceEnvelope['runtime'];
+          messageText?: string;
+        } & { message?: unknown } | null;
+        if (!response.ok) {
+          const errMsg =
+            payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Could not send message to team room.';
+          setError(errMsg);
+          updateStatusKind('error');
+          return null;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        if (!payload?.message || typeof payload.message === 'string') return null;
+        return {
+          message: payload.message as RoomMessage,
+          queuedAgents: payload.queuedAgents ?? [],
+          runtime: payload.runtime ?? snapshot.runtime,
+        };
+      } catch {
+        setError('Could not reach local service to post message.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [snapshot.runtime, updateStatusKind],
+  );
+
+  const delegateToPmInRoom = useCallback(
+    async (
+      projectId: string,
+      goal: string,
+      autoDelegate = true,
+    ): Promise<{
+      message: RoomMessage;
+      queuedAgents: Array<{ agentId: string; handle: string; accountId: string }>;
+      pmAgent: WorkspaceAgent;
+      runtime: WorkspaceEnvelope['runtime'];
+    } | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/delegate`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ goal, autoDelegate }),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          message?: RoomMessage | string;
+          queuedAgents?: Array<{ agentId: string; handle: string; accountId: string }>;
+          pmAgent?: WorkspaceAgent;
+          runtime?: WorkspaceEnvelope['runtime'];
+        } | null;
+        if (!response.ok) {
+          const errMsg =
+            payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Could not delegate goal to PM.';
+          setError(errMsg);
+          updateStatusKind('error');
+          return null;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        if (!payload?.message || typeof payload.message === 'string' || !payload.pmAgent) return null;
+        return {
+          message: payload.message,
+          queuedAgents: payload.queuedAgents ?? [],
+          pmAgent: payload.pmAgent,
+          runtime: payload.runtime ?? snapshot.runtime,
+        };
+      } catch {
+        setError('Could not reach local service to delegate goal.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [snapshot.runtime, updateStatusKind],
+  );
+
+  const createTasksFromRoomMessage = useCallback(
+    async (
+      projectId: string,
+      messageId: string,
+    ): Promise<{
+      createdTasks: Task[];
+      message: RoomMessage;
+      workspace: WorkspaceEnvelope;
+    } | null> => {
+      try {
+        const response = await fetch(
+          `/api/projects/${encodeURIComponent(projectId)}/room/messages/${encodeURIComponent(messageId)}/create-tasks`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          },
+        );
+        const payload = (await response.json().catch(() => null)) as {
+          createdTasks?: Task[];
+          message?: RoomMessage | string;
+          workspace?: WorkspaceEnvelope;
+        } | null;
+        if (!response.ok) {
+          const errMsg =
+            payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Could not create Kanban tasks from PM message.';
+          setError(errMsg);
+          updateStatusKind('error');
+          return null;
+        }
+        if (payload?.workspace) {
+          setSnapshot(payload.workspace);
+        }
+        if (!payload?.message || typeof payload.message === 'string' || !payload.workspace) return null;
+        return {
+          createdTasks: payload.createdTasks ?? [],
+          message: payload.message,
+          workspace: payload.workspace,
+        };
+      } catch {
+        setError('Could not reach local service to create tasks.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const stopRoomTurns = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/stop`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not stop room turns.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to stop room turns.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const clearRoomMessages = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/clear`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not clear room messages.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to clear room messages.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
   return {
     state: snapshot.state,
     version: snapshot.version,
@@ -685,5 +923,11 @@ export function useWorkspace() {
     dispatchInstruction,
     dispatchParallel,
     stopRun,
+    fetchRoomMessages,
+    postRoomMessage,
+    delegateToPmInRoom,
+    createTasksFromRoomMessage,
+    stopRoomTurns,
+    clearRoomMessages,
   };
 }
