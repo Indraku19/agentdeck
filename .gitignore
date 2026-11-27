@@ -1,0 +1,16 @@
+.research/
+.agentdeck/
+node_modules/
+dist/
+.DS_Store
+*.db
+*.db-*
+*.log
+.env*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.pem
+*.key
+credentials.json
+auth.json

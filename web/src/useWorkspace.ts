@@ -1,0 +1,688 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { initialState } from './model';
+import type {
+  ActiveRunSummary,
+  CheckRun,
+  ContextPacket,
+  LoginLaunchResult,
+  LoginSessionState,
+  ProjectIndexReport,
+  TaskChanges,
+  WorkflowStepResult,
+  WorkspaceCommand,
+  WorkspaceEnvelope,
+} from '../../shared/commands.ts';
+
+export type ConnectionState = 'connecting' | 'connected' | 'offline';
+export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
+export type CommandResult =
+  | { ok: true; envelope: WorkspaceEnvelope }
+  | { ok: false; kind: 'conflict' | 'unknown' | 'error' | 'offline'; code: string; message: string };
+
+const INITIAL_ENVELOPE: WorkspaceEnvelope = {
+  schemaVersion: 1,
+  version: 0,
+  state: initialState,
+  runtime: {
+    connected: false,
+    mode: 'standby',
+    reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.',
+    agyAvailable: false,
+    agyVersion: null,
+    acpSupported: false,
+    printSupported: false,
+    cmuxAvailable: false,
+    cmuxSocketReachable: false,
+    maxConcurrency: 2,
+    activeRuns: [],
+    activeChecks: [],
+    scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
+    activeLogin: null,
+    usageByAccount: {},
+  },
+};
+
+export function useWorkspace() {
+  const [snapshot, setSnapshot] = useState<WorkspaceEnvelope>(INITIAL_ENVELOPE);
+  const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [statusKind, setStatusKind] = useState<StatusKind>('idle');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const version = useRef(0);
+  const pending = useRef(false);
+  const statusKindRef = useRef<StatusKind>('idle');
+  const reconnect = useRef<(showConnecting?: boolean) => void>(() => {});
+
+  const updateStatusKind = useCallback((next: StatusKind) => {
+    statusKindRef.current = next;
+    setStatusKind(next);
+  }, []);
+
+  const clearError = useCallback(() => {
+    setError('');
+    updateStatusKind('idle');
+  }, [updateStatusKind]);
+
+  const apply = useCallback((next: WorkspaceEnvelope, force = false) => {
+    if (force || next.version >= version.current) {
+      version.current = next.version;
+      setSnapshot(next);
+    }
+  }, []);
+
+  useEffect(() => {
+    let stopped = false;
+    let events: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller = new AbortController();
+
+    async function refresh(force = false) {
+      const response = await fetch('/api/workspace', {
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('Failed to load workspace.');
+      const next = (await response.json()) as WorkspaceEnvelope;
+      if (!stopped) apply(next, force);
+    }
+
+    async function connect(showConnecting = false) {
+      if (stopped) return;
+      events?.close();
+      controller.abort();
+      controller = new AbortController();
+      if (timer) clearTimeout(timer);
+      if (showConnecting) setConnection('connecting');
+      try {
+        const response = await fetch('/api/session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Session rejected.');
+        await refresh(true);
+        if (stopped) return;
+        setConnection('connected');
+        if (statusKindRef.current !== 'unknown' && statusKindRef.current !== 'conflict') {
+          setError('');
+          updateStatusKind('idle');
+        }
+        events = new EventSource('/api/events');
+        events.onmessage = (event) => {
+          let forceRefresh = false;
+          try {
+            const payload = JSON.parse(event.data) as { version?: unknown; runtimeEvent?: unknown };
+            forceRefresh = payload.runtimeEvent === true;
+            if (!forceRefresh && typeof payload.version === 'number' && payload.version <= version.current) {
+              return;
+            }
+          } catch {
+            // Fall through to refresh on malformed event payload.
+          }
+          void refresh(forceRefresh).catch(() => {
+            if (!stopped) setConnection('offline');
+          });
+        };
+        events.onerror = () => {
+          events?.close();
+          if (!stopped) {
+            setConnection('offline');
+            timer = setTimeout(() => void connect(false), 3000);
+          }
+        };
+      } catch {
+        if (!stopped) {
+          setConnection('offline');
+          timer = setTimeout(() => void connect(false), 3000);
+        }
+      }
+    }
+
+    reconnect.current = (showConnecting = true) => void connect(showConnecting);
+    void connect(true);
+
+    return () => {
+      stopped = true;
+      events?.close();
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [apply, updateStatusKind]);
+
+  const execute = useCallback(
+    async (action: WorkspaceCommand): Promise<CommandResult> => {
+      if (pending.current) {
+        const message = 'A change is still being saved. Wait for it to finish before submitting another.';
+        setError(message);
+        updateStatusKind('error');
+        return { ok: false, kind: 'error', code: 'BUSY', message };
+      }
+      if (connection !== 'connected') {
+        const message = 'Local service is disconnected. Your draft has not been submitted.';
+        setError(message);
+        updateStatusKind('error');
+        return { ok: false, kind: 'offline', code: 'OFFLINE', message };
+      }
+      pending.current = true;
+      setSaving(true);
+      setError('');
+      updateStatusKind('idle');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch('/api/commands', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: crypto.randomUUID(),
+            baseVersion: version.current,
+            action,
+          }),
+          signal: controller.signal,
+        });
+        let result: (WorkspaceEnvelope & { code?: string; message?: string }) | null = null;
+        try {
+          result = await response.json();
+        } catch {
+          const message =
+            'Save outcome is unknown. The board will refresh; do not resend automatically until you have reviewed it.';
+          setError(message);
+          updateStatusKind('unknown');
+          reconnect.current(false);
+          return { ok: false, kind: 'unknown', code: 'UNKNOWN_OUTCOME', message };
+        }
+        if (!response.ok || !result) {
+          const code = typeof result?.code === 'string' ? result.code : 'ERROR';
+          const message =
+            typeof result?.message === 'string' ? result.message : 'This change could not be saved.';
+          if (response.status === 409) {
+            setError(message);
+            updateStatusKind('conflict');
+            if (code === 'VERSION_CONFLICT') {
+              try {
+                const latest = await fetch('/api/workspace', { credentials: 'same-origin' });
+                if (latest.ok) apply(await latest.json(), true);
+              } catch {
+                reconnect.current(false);
+              }
+            }
+            return { ok: false, kind: 'conflict', code, message };
+          }
+          if (response.status === 401) {
+            setConnection('offline');
+            setError(message);
+            updateStatusKind('error');
+            reconnect.current(false);
+            return { ok: false, kind: 'offline', code, message };
+          }
+          setError(message);
+          updateStatusKind('error');
+          return { ok: false, kind: 'error', code, message };
+        }
+        apply(result, true);
+        return { ok: true, envelope: result };
+      } catch {
+        const message =
+          'Save outcome is unknown. The board will refresh; do not resend automatically until you have reviewed it.';
+        setError(message);
+        updateStatusKind('unknown');
+        reconnect.current(false);
+        return { ok: false, kind: 'unknown', code: 'UNKNOWN_OUTCOME', message };
+      } finally {
+        clearTimeout(timer);
+        pending.current = false;
+        setSaving(false);
+      }
+    },
+    [apply, connection, updateStatusKind],
+  );
+
+  const fetchContextPacket = useCallback(
+    async (contextId: string): Promise<ContextPacket | null> => {
+      try {
+        const response = await fetch(`/api/context/${encodeURIComponent(contextId)}`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+          setError(payload?.message ?? 'Could not load context packet.');
+          updateStatusKind('error');
+          return null;
+        }
+        return (await response.json()) as ContextPacket;
+      } catch {
+        setError('Could not load context packet from local service.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const fetchTaskChanges = useCallback(
+    async (taskId: string): Promise<TaskChanges | null> => {
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/changes`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as TaskChanges;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const fetchTaskChecks = useCallback(
+    async (taskId: string): Promise<CheckRun[]> => {
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checks`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return [];
+        const payload = (await response.json().catch(() => null)) as { checks?: CheckRun[] } | null;
+        return payload?.checks ?? [];
+      } catch {
+        return [];
+      }
+    },
+    [],
+  );
+
+  const runTaskCheck = useCallback(
+    async (taskId: string, command?: string): Promise<CheckRun | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checks/run`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(command ? { command } : {}),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          check?: CheckRun;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.check) {
+          setError(payload?.message ?? 'Could not start check command.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.check;
+      } catch {
+        setError('Could not reach local service to run check.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const stopTaskCheck = useCallback(
+    async (checkId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/runtime/checks/${encodeURIComponent(checkId)}/stop`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not stop check.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to stop check.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const runWorkflowStep = useCallback(
+    async (projectId: string): Promise<WorkflowStepResult | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/step`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          result?: WorkflowStepResult;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.result) {
+          setError(payload?.message ?? 'Could not run workflow step.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.result;
+      } catch {
+        setError('Could not reach local service to run workflow step.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const startWorkflowScheduler = useCallback(
+    async (projectId: string): Promise<WorkflowStepResult | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/start`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          result?: WorkflowStepResult;
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.result) {
+          setError(payload?.message ?? 'Could not start automatic scheduler.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.result;
+      } catch {
+        setError('Could not reach local service to start scheduler.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const pauseWorkflowScheduler = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow/pause`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not pause scheduler.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to pause scheduler.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const fetchProjectIndex = useCallback(
+    async (projectId: string): Promise<ProjectIndexReport | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/index`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as ProjectIndexReport;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const launchAccountLogin = useCallback(
+    async (accountId: string): Promise<LoginLaunchResult | null> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/launch`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginLaunchResult & { message?: string }) | null;
+        if (!response.ok || !payload) {
+          setError(payload?.message ?? 'Could not prepare official login.');
+          updateStatusKind('error');
+          return null;
+        }
+        return payload;
+      } catch {
+        setError('Could not reach local service to launch login.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const startAccountLogin = useCallback(
+    async (accountId: string): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/start`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginSessionState & { message?: string }) | null;
+        if (!response.ok || !payload || !payload.flowId) {
+          return { ok: false, message: payload?.message ?? 'Could not start official Google sign-in.' };
+        }
+        return { ok: true, flow: payload };
+      } catch {
+        return { ok: false, message: 'Could not reach local service to start Google sign-in.' };
+      }
+    },
+    [],
+  );
+
+  const getAccountLoginStatus = useCallback(async (accountId: string): Promise<LoginSessionState | null> => {
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/status`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return null;
+      const payload = (await response.json().catch(() => null)) as { flow?: LoginSessionState | null } | null;
+      return payload?.flow ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const completeAccountLogin = useCallback(
+    async (
+      accountId: string,
+      flowId: string,
+      answer: string,
+    ): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/complete`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ flowId, answer }),
+        });
+        const payload = (await response.json().catch(() => null)) as (LoginSessionState & { message?: string }) | null;
+        if (!response.ok || !payload || !payload.flowId) {
+          return { ok: false, message: payload?.message ?? 'Verification failed. Check the code and try again.' };
+        }
+        return { ok: true, flow: payload };
+      } catch {
+        return { ok: false, message: 'Could not reach local service to verify sign-in.' };
+      }
+    },
+    [],
+  );
+
+  const cancelAccountLogin = useCallback(async (accountId: string, flowId?: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/cancel`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(flowId ? { flowId } : {}),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const dispatchInstruction = useCallback(
+    async (params: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): Promise<ActiveRunSummary | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch('/api/runtime/dispatch', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const payload = (await response.json().catch(() => null)) as { run?: ActiveRunSummary; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        if (!response.ok || !payload?.run) {
+          setError(payload?.message ?? 'Could not dispatch instruction.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.run;
+      } catch {
+        setError('Could not reach local service to dispatch instruction.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const dispatchParallel = useCallback(
+    async (items: Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }>): Promise<ActiveRunSummary[] | null> => {
+      setError('');
+      updateStatusKind('idle');
+      try {
+        const response = await fetch('/api/runtime/dispatch-parallel', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        const payload = (await response.json().catch(() => null)) as { runs?: ActiveRunSummary[]; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        if (!response.ok || !payload?.runs) {
+          setError(payload?.message ?? 'Could not start parallel runs.');
+          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          return null;
+        }
+        if (payload.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return payload.runs;
+      } catch {
+        setError('Could not reach local service for parallel dispatch.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  const stopRun = useCallback(
+    async (runId: string): Promise<boolean> => {
+      try {
+        const response = await fetch(`/api/runtime/runs/${encodeURIComponent(runId)}/stop`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null;
+          setError(payload?.message ?? 'Could not stop active run.');
+          updateStatusKind('error');
+          return false;
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to stop active run.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
+  return {
+    state: snapshot.state,
+    version: snapshot.version,
+    runtime: snapshot.runtime,
+    connection,
+    saving,
+    statusKind,
+    error,
+    clearError,
+    execute,
+    reconnect: () => reconnect.current(true),
+    fetchContextPacket,
+    fetchTaskChanges,
+    fetchTaskChecks,
+    runTaskCheck,
+    stopTaskCheck,
+    runWorkflowStep,
+    startWorkflowScheduler,
+    pauseWorkflowScheduler,
+    fetchProjectIndex,
+    launchAccountLogin,
+    startAccountLogin,
+    getAccountLoginStatus,
+    completeAccountLogin,
+    cancelAccountLogin,
+    dispatchInstruction,
+    dispatchParallel,
+    stopRun,
+  };
+}

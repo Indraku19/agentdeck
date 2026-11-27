@@ -1,0 +1,473 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { extname, resolve, sep } from 'node:path';
+import type { Cmux } from '../cmux.ts';
+import { DeckError } from '../errors.ts';
+import { AgyPrintAdapter } from './agy-adapter.ts';
+import type { RuntimeAdapter } from './agy-adapter.ts';
+import { WorkspaceRuntime } from './runtime.ts';
+import { WorkspaceStore } from './store.ts';
+import {
+  parseCheckRunBody,
+  parseDispatchItem,
+  parseDispatchParallelBody,
+  parseLoginCancelBody,
+  parseLoginCompleteBody,
+} from './validation.ts';
+
+const COOKIE = 'agentdeck_local_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_BODY_BYTES = 262144;
+const MAX_STREAMS = 64;
+
+const json = (res: ServerResponse, status: number, value: unknown) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(value));
+};
+
+function decodePathSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new DeckError('INVALID_COMMAND', 'Invalid URL encoding.');
+  }
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  if (!req.headers['content-type']?.startsWith('application/json')) {
+    throw new DeckError('JSON_REQUIRED', 'Use application/json.');
+  }
+  const contentLength = Number(req.headers['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    req.resume();
+    throw new DeckError('BODY_TOO_LARGE', 'Request exceeds 256 KiB.');
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      req.resume();
+      throw new DeckError('BODY_TOO_LARGE', 'Request exceeds 256 KiB.');
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new DeckError('INVALID_COMMAND', 'Invalid JSON body.');
+  }
+}
+
+export function createWorkspaceService(options: {
+  root: string;
+  development?: boolean;
+  assets?: string;
+  devOrigins?: string[];
+  allowedRepoRoots?: string[];
+  runtimeAdapter?: RuntimeAdapter;
+  agyPath?: string | null;
+  loginDeadlineMs?: number;
+  checkTimeoutMs?: number;
+  cmuxFactory?: (binary: string) => Cmux;
+}) {
+  const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
+  const sessions = new Map<string, number>();
+  const streams = new Set<ServerResponse>();
+
+  const writeStreamPayload = (payload: string) => {
+    for (const stream of streams) {
+      if (stream.destroyed || stream.writableEnded) {
+        streams.delete(stream);
+        continue;
+      }
+      try {
+        stream.write(payload);
+      } catch {
+        streams.delete(stream);
+      }
+    }
+  };
+
+  const broadcastVersion = (version: number) => {
+    writeStreamPayload(`data: ${JSON.stringify({ version })}\n\n`);
+  };
+
+  const broadcastRuntime = () => {
+    const version = store.snapshot().version;
+    writeStreamPayload(`data: ${JSON.stringify({ version, runtimeEvent: true })}\n\n`);
+  };
+
+  const adapter = options.runtimeAdapter ?? new AgyPrintAdapter({ dataRoot: store.root, agyPath: options.agyPath });
+  const runtime = new WorkspaceRuntime({
+    store,
+    adapter,
+    agyPath: options.agyPath,
+    loginDeadlineMs: options.loginDeadlineMs,
+    checkTimeoutMs: options.checkTimeoutMs,
+    cmuxFactory: options.cmuxFactory,
+    onStateChange: broadcastVersion,
+    onRuntimeChange: broadcastRuntime,
+  });
+
+  const authenticated = (req: IncomingMessage) => {
+    const cookie = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
+    return cookie && ((sessions.get(cookie) ?? 0) > Date.now()) ? cookie : null;
+  };
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const devOrigins = options.devOrigins ?? (options.development ? ['http://127.0.0.1:5173', 'http://localhost:5173'] : []);
+    const allowed = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...devOrigins]);
+    if (!req.headers.host || !allowed.has('http://' + req.headers.host)) {
+      json(res, 403, { code: 'HOST_REJECTED', message: 'Host is not allowed.' });
+      return;
+    }
+    if (req.headers.origin && !allowed.has(req.headers.origin)) {
+      json(res, 403, { code: 'ORIGIN_REJECTED', message: 'Origin is not allowed.' });
+      return;
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      json(res, 403, { code: 'ORIGIN_REJECTED', message: 'Cross-site access is not allowed.' });
+      return;
+    }
+    if (!req.url || !req.url.startsWith('/') || req.url.startsWith('//')) {
+      json(res, 400, { code: 'INVALID_COMMAND', message: 'Invalid request path.' });
+      return;
+    }
+    const url = new URL(req.url, 'http://' + req.headers.host);
+    try {
+      if (url.pathname === '/healthz' && req.method === 'GET') {
+        const status = runtime.status();
+        json(res, 200, { status: 'ok', runtimeConnected: status.connected, agyAvailable: status.agyAvailable, activeRuns: status.activeRuns.length });
+        return;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method ?? '') && !req.headers.origin) {
+          json(res, 403, { code: 'ORIGIN_REQUIRED', message: 'A same-origin request is required.' });
+          return;
+        }
+        if (url.pathname === '/api/session' && req.method === 'POST') {
+          const existing = authenticated(req);
+          if (existing) {
+            sessions.set(existing, Date.now() + SESSION_TTL_MS);
+            res.setHeader('Set-Cookie', `${COOKIE}=${existing}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=43200`);
+          } else {
+            for (const [key, expiry] of sessions) if (expiry <= Date.now()) sessions.delete(key);
+            if (sessions.size >= 256) {
+              json(res, 429, { code: 'SESSION_LIMIT', message: 'Too many local sessions.' });
+              return;
+            }
+            const token = randomBytes(32).toString('hex');
+            sessions.set(token, Date.now() + SESSION_TTL_MS);
+            res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=43200`);
+          }
+          const status = runtime.status();
+          json(res, 200, { status: 'connected', runtimeConnected: status.connected });
+          return;
+        }
+        const sessionToken = authenticated(req);
+        if (!sessionToken) {
+          json(res, 401, { code: 'SESSION_REQUIRED', message: 'Reconnect to the local service.' });
+          return;
+        }
+        if (url.pathname === '/api/workspace' && req.method === 'GET') {
+          const snap = store.snapshot();
+          json(res, 200, { ...snap, runtime: runtime.status() });
+          return;
+        }
+        if (url.pathname === '/api/runtime/status' && req.method === 'GET') {
+          json(res, 200, runtime.status());
+          return;
+        }
+        const loginActionMatch = /^\/api\/accounts\/([^/]+)\/login\/(launch|start|status|complete|cancel)$/.exec(url.pathname);
+        if (loginActionMatch) {
+          const accountId = decodePathSegment(loginActionMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
+          const action = loginActionMatch[2];
+          if (action === 'launch' && req.method === 'POST') {
+            json(res, 200, runtime.launchOfficialLogin(accountId));
+            return;
+          }
+          if (action === 'start' && req.method === 'POST') {
+            json(res, 200, await runtime.startOfficialLogin(accountId, sessionToken));
+            return;
+          }
+          if (action === 'status' && req.method === 'GET') {
+            json(res, 200, { flow: runtime.getOfficialLoginStatus(accountId, sessionToken) });
+            return;
+          }
+          if (action === 'complete' && req.method === 'POST') {
+            const body = parseLoginCompleteBody(await readJsonBody(req));
+            json(res, 200, await runtime.completeOfficialLogin(accountId, sessionToken, body.flowId, body.answer));
+            return;
+          }
+          if (action === 'cancel' && req.method === 'POST') {
+            const body = parseLoginCancelBody(await readJsonBody(req));
+            json(res, 200, await runtime.cancelOfficialLogin(accountId, sessionToken, body.flowId));
+            return;
+          }
+        }
+        if (url.pathname === '/api/runtime/dispatch' && req.method === 'POST') {
+          const input = parseDispatchItem(await readJsonBody(req));
+          const run = runtime.dispatch(input);
+          json(res, 200, { run, runtime: runtime.status() });
+          return;
+        }
+        if (url.pathname === '/api/runtime/dispatch-parallel' && req.method === 'POST') {
+          const items = parseDispatchParallelBody(await readJsonBody(req));
+          const runs = runtime.dispatchParallel(items);
+          json(res, 200, { runs, runtime: runtime.status() });
+          return;
+        }
+        const stopMatch = /^\/api\/runtime\/runs\/([^/]+)\/stop$/.exec(url.pathname);
+        if (stopMatch && req.method === 'POST') {
+          const runId = decodePathSegment(stopMatch[1]);
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(runId)) throw new DeckError('INVALID_COMMAND', 'Invalid run ID.');
+          json(res, 200, runtime.stopRun(runId));
+          return;
+        }
+        if (url.pathname === '/api/queue' && req.method === 'GET') {
+          json(res, 200, { dispatches: store.queue() });
+          return;
+        }
+        if (url.pathname.startsWith('/api/context/') && req.method === 'GET') {
+          const id = decodePathSegment(url.pathname.slice('/api/context/'.length));
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(id)) throw new DeckError('INVALID_COMMAND', 'Invalid context reference.');
+          json(res, 200, store.context(id));
+          return;
+        }
+        const changesMatch = /^\/api\/tasks\/([^/]+)\/changes$/.exec(url.pathname);
+        if (changesMatch && req.method === 'GET') {
+          const taskId = decodePathSegment(changesMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          json(res, 200, store.taskChanges(taskId));
+          return;
+        }
+        const checksMatch = /^\/api\/tasks\/([^/]+)\/checks$/.exec(url.pathname);
+        if (checksMatch && req.method === 'GET') {
+          const taskId = decodePathSegment(checksMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          json(res, 200, { checks: store.taskChecks(taskId) });
+          return;
+        }
+        const runCheckMatch = /^\/api\/tasks\/([^/]+)\/checks\/run$/.exec(url.pathname);
+        if (runCheckMatch && req.method === 'POST') {
+          const taskId = decodePathSegment(runCheckMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          const body = parseCheckRunBody(await readJsonBody(req));
+          const check = runtime.runTaskCheck(taskId, body.command);
+          json(res, 200, { check, runtime: runtime.status() });
+          return;
+        }
+        const stopCheckMatch = /^\/api\/runtime\/checks\/([^/]+)\/stop$/.exec(url.pathname);
+        if (stopCheckMatch && req.method === 'POST') {
+          const checkId = decodePathSegment(stopCheckMatch[1]);
+          if (!/^[a-zA-Z0-9-]{16,80}$/.test(checkId)) throw new DeckError('INVALID_COMMAND', 'Invalid check ID.');
+          const stopped = runtime.stopCheck(checkId);
+          json(res, 200, { ...stopped, runtime: runtime.status() });
+          return;
+        }
+        const workflowMatch = /^\/api\/projects\/([^/]+)\/workflow\/(step|start|pause)$/.exec(url.pathname);
+        if (workflowMatch && req.method === 'POST') {
+          const projectId = decodePathSegment(workflowMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          const action = workflowMatch[2];
+          if (action === 'step') {
+            const result = runtime.runWorkflowStep(projectId);
+            json(res, 200, { result, runtime: runtime.status() });
+            return;
+          }
+          if (action === 'start') {
+            const result = runtime.startScheduler(projectId);
+            json(res, 200, { result, runtime: runtime.status() });
+            return;
+          }
+          runtime.pauseScheduler(projectId);
+          json(res, 200, { paused: true, runtime: runtime.status() });
+          return;
+        }
+        const indexMatch = /^\/api\/projects\/([^/]+)\/index$/.exec(url.pathname);
+        if (indexMatch && req.method === 'GET') {
+          const projectId = decodePathSegment(indexMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          json(res, 200, store.projectIndex(projectId));
+          return;
+        }
+        if (url.pathname === '/api/events' && req.method === 'GET') {
+          if (streams.size >= MAX_STREAMS) {
+            json(res, 429, { code: 'STREAM_LIMIT', message: 'Too many active event streams.' });
+            return;
+          }
+          const initialVersion = store.snapshot().version;
+          req.socket.setTimeout(0);
+          res.setTimeout(0);
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-store',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          });
+          res.write(`data: ${JSON.stringify({ version: initialVersion })}\n\n`);
+          streams.add(res);
+          const timer = setInterval(() => {
+            if (res.destroyed || res.writableEnded) {
+              clearInterval(timer);
+              streams.delete(res);
+              return;
+            }
+            try {
+              res.write(': heartbeat\n\n');
+            } catch {
+              clearInterval(timer);
+              streams.delete(res);
+            }
+          }, 15000);
+          timer.unref();
+          const cleanup = () => {
+            clearInterval(timer);
+            streams.delete(res);
+          };
+          req.on('close', cleanup);
+          res.on('close', cleanup);
+          return;
+        }
+        if (url.pathname === '/api/commands' && req.method === 'POST') {
+          const input = await readJsonBody(req);
+          const snapshot = store.command(input);
+          if (!snapshot.duplicate) {
+            runtime.onWorkspaceChanged();
+          }
+          const envelope = { ...snapshot, runtime: runtime.status() };
+          json(res, 200, envelope);
+          if (!snapshot.duplicate) {
+            broadcastVersion(snapshot.version);
+          }
+          return;
+        }
+        json(res, 404, { code: 'NOT_FOUND', message: 'Unknown API route.' });
+        return;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      if (!options.assets || !existsSync(options.assets)) {
+        json(res, 503, { code: 'UI_NOT_BUILT', message: 'Run npm run build, or use npm run dev for the development UI.' });
+        return;
+      }
+      const root = realpathSync(options.assets);
+      const decodedPath = decodePathSegment(url.pathname);
+      const candidate = resolve(root, '.' + decodedPath);
+      if (!candidate.startsWith(root + sep) && candidate !== root) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const hasFile = existsSync(candidate) && statSync(candidate).isFile();
+      if (!hasFile && extname(candidate) !== '') {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const target = hasFile ? realpathSync(candidate) : resolve(root, 'index.html');
+      if (!target.startsWith(root + sep) || !existsSync(target)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const types: Record<string, string> = {
+        '.html': 'text/html; charset=utf-8',
+        '.js': 'text/javascript; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.svg': 'image/svg+xml',
+        '.png': 'image/png',
+        '.ico': 'image/x-icon',
+        '.woff2': 'font/woff2',
+        '.json': 'application/json; charset=utf-8',
+      };
+      res.writeHead(200, {
+        'Content-Type': types[extname(target)] ?? 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      });
+      res.end(req.method === 'HEAD' ? undefined : readFileSync(target));
+    } catch (error) {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      const safe = error instanceof DeckError ? error : new DeckError('SERVICE_ERROR', 'Local service could not complete this request. No raw diagnostics were logged.');
+      const conflictCodes = [
+        'VERSION_CONFLICT',
+        'IDEMPOTENCY_CONFLICT',
+        'HANDOFF_REQUIRED',
+        'REOPEN_REQUIRED',
+        'PENDING_INSTRUCTIONS',
+        'TASK_BLOCKED',
+        'TRANSITION_REJECTED',
+        'ACCOUNT_REQUIRED',
+        'SAME_ACCOUNT',
+        'NOT_QUEUED',
+        'GIT_NO_COMMITS',
+        'WORKTREE_DIRTY',
+        'REPO_IN_USE',
+        'PROJECT_BUSY',
+        'LAST_PROJECT',
+        'NO_LINKED_REPO',
+        'WORKTREE_NOT_FOUND',
+        'PROJECT_EXISTS',
+        'AUTH_UNVERIFIED',
+        'AUTH_COLLISION',
+        'ACCOUNT_LIMITED',
+        'ACCOUNT_BUSY',
+        'CAPACITY',
+        'WORKDIR_COLLISION',
+        'ACCOUNT_EXISTS',
+        'LOGIN_IN_PROGRESS',
+        'LOGIN_NOT_ACTIVE',
+        'DEPENDENCY_CYCLE',
+        'CHECK_BUSY',
+        'CHECK_CAPACITY',
+      ];
+      const status =
+        safe.code === 'JSON_REQUIRED'
+          ? 415
+          : safe.code === 'BODY_TOO_LARGE'
+            ? 413
+            : safe.code === 'RUNTIME_UNAVAILABLE'
+              ? 503
+              : conflictCodes.includes(safe.code)
+                ? 409
+                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND'].includes(safe.code)
+                  ? 404
+                  : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
+                    ? 500
+                    : 400;
+      json(res, status, { code: safe.code, message: safe.message });
+    }
+  });
+  server.requestTimeout = 20000;
+  server.headersTimeout = 10000;
+  return {
+    server,
+    store,
+    runtime,
+    close: async () => {
+      runtime.close();
+      for (const stream of streams) stream.end();
+      streams.clear();
+      server.closeIdleConnections();
+      if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+      store.close();
+      sessions.clear();
+    },
+  };
+}
