@@ -25,6 +25,15 @@ export type WorkspaceCommand =
   | { type: 'instruction.queue'; taskId: string; text: string }
   | { type: 'handoff.approve'; taskId: string; account: AccountId; text: string }
   | { type: 'context.publish'; project: string }
+  | {
+      type: 'context.update';
+      project: string;
+      brief: string;
+      workingRules: string[];
+      architectureDecisions: string;
+      exclusions: string[];
+      publishRevision?: boolean;
+    }
   | { type: 'plan.approve'; project: string; goal: string; mode: WorkflowMode; drafts: DraftTask[] }
   | { type: 'preferences.update'; compact?: boolean; notifications?: boolean }
   | { type: 'workspace.reset' };
@@ -74,7 +83,7 @@ export type TaskChanges = {
 export type ContextPacket = {
   id: string; project: string; taskId: string; revision: number;
   sourceStatus: 'indexed-repository' | 'sample-fixture';
-  brief: string; rules: string[]; repositories: string[];
+  brief: string; rules: string[]; architectureDecisions?: string; repositories: string[];
   indexedSources?: IndexedRepoSummary[];
   task: { title: string; description: string; acceptance: string[]; repo: string };
   dependencies: { id: string; title: string; status: Status }[];

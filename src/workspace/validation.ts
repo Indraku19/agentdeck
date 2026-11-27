@@ -428,6 +428,32 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'context.publish':
       keys(data, ['type', 'project']);
       return { type, project: projectId(data.project) };
+    case 'context.update': {
+      keys(data, ['type', 'project', 'brief', 'workingRules', 'architectureDecisions', 'exclusions', 'publishRevision']);
+      if (typeof data.architectureDecisions !== 'string' || data.architectureDecisions.length > 4000 || data.architectureDecisions.includes('\0')) {
+        invalid('Architecture decisions must be a string up to 4,000 characters.');
+      }
+      if (!Array.isArray(data.workingRules) || data.workingRules.length > 24) {
+        invalid('Working rules must be an array of up to 24 items.');
+      }
+      if (!Array.isArray(data.exclusions) || data.exclusions.length > 24) {
+        invalid('Exclusions must be an array of up to 24 items.');
+      }
+      if ('publishRevision' in data && typeof data.publishRevision !== 'boolean') {
+        invalid('Invalid publishRevision flag.');
+      }
+      const workingRules = data.workingRules.map((item) => text(item, 400));
+      const exclusions = data.exclusions.map((item) => text(item, 200));
+      return {
+        type,
+        project: projectId(data.project),
+        brief: text(data.brief, 4000),
+        workingRules,
+        architectureDecisions: redactSecrets(data.architectureDecisions.trim()),
+        exclusions,
+        ...(typeof data.publishRevision === 'boolean' ? { publishRevision: data.publishRevision } : {}),
+      };
+    }
     case 'plan.approve': {
       keys(data, ['type', 'project', 'goal', 'mode', 'drafts']);
       if (!['Plan & approve', 'Manual workflow', 'Automatic'].includes(data.mode as string)) invalid('Unknown workflow mode.');
