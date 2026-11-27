@@ -36,6 +36,7 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
     maxConcurrency: 2,
     activeRuns: [],
     activeChecks: [],
+    activeRoomTurns: [],
     scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
     activeLogin: null,
     usageByAccount: {},

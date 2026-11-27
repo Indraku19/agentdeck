@@ -6,7 +6,7 @@ import { prepareProfile, privateDirectory } from '../profiles.ts';
 import { DeckError } from '../errors.ts';
 import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
 import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/workspace.ts';
-import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
+import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, RoomMessage, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
 import { applyCommand } from './domain.ts';
 import type { RuntimeContext } from './domain.ts';
 import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from './git.ts';
@@ -26,6 +26,7 @@ const STANDBY_RUNTIME = {
   maxConcurrency: 2 as const,
   activeRuns: [],
   activeChecks: [],
+  activeRoomTurns: [],
   scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
   activeLogin: null,
   usageByAccount: {},
@@ -169,6 +170,31 @@ export class WorkspaceStore {
             outputPreview: parsed.outputPreview || 'Check interrupted when local service restarted.',
           };
           this.db.prepare("UPDATE workspace_check_runs SET status='cancelled',data=? WHERE id=?").run(JSON.stringify(updated), row.id);
+        }
+        this.db.exec('COMMIT');
+      } catch (error) {
+        try { this.db.exec('ROLLBACK'); } catch {}
+        throw error;
+      }
+    }
+
+    // Reconcile any queued/running room messages left from an unclean shutdown.
+    const roomRows = this.db.prepare('SELECT id,data FROM workspace_room_messages').all() as { id: string; data: string }[];
+    const staleRoom = roomRows.filter((row) => {
+      try {
+        const parsed = JSON.parse(row.data) as RoomMessage;
+        return parsed.delivery === 'running' || parsed.delivery === 'queued';
+      } catch {
+        return false;
+      }
+    });
+    if (staleRoom.length > 0) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const row of staleRoom) {
+          const parsed = JSON.parse(row.data) as RoomMessage;
+          const updated: RoomMessage = { ...parsed, delivery: 'cancelled' };
+          this.db.prepare('UPDATE workspace_room_messages SET data=? WHERE id=?').run(JSON.stringify(updated), row.id);
         }
         this.db.exec('COMMIT');
       } catch (error) {
@@ -715,6 +741,164 @@ export class WorkspaceStore {
     }
     return (this.db.prepare('SELECT data FROM workspace_check_runs WHERE task_id=? ORDER BY rowid DESC LIMIT 30').all(taskId) as { data: string }[])
       .map(row => JSON.parse(row.data));
+  }
+
+  roomMessages(projectId: string): RoomMessage[] {
+    const snap = this.snapshot();
+    if (!snap.state.projects.some(p => p.id === projectId)) {
+      throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    }
+    const rows = this.db
+      .prepare('SELECT data FROM workspace_room_messages WHERE project_id=? ORDER BY position DESC LIMIT 200')
+      .all(projectId) as { data: string }[];
+    return rows.reverse().map(row => JSON.parse(row.data));
+  }
+
+  appendRoomMessage(message: RoomMessage): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      if (!snap.state.projects.some(p => p.id === message.projectId)) {
+        throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+      }
+      const maxRow = this.db
+        .prepare('SELECT COALESCE(MAX(position), -1) AS maxPos FROM workspace_room_messages WHERE project_id=?')
+        .get(message.projectId) as { maxPos: number };
+      const cleanMessage: RoomMessage = {
+        ...message,
+        text: redactSecrets(message.text),
+      };
+      this.db
+        .prepare('INSERT INTO workspace_room_messages(id,project_id,position,data) VALUES(?,?,?,?)')
+        .run(cleanMessage.id, cleanMessage.projectId, Number(maxRow.maxPos) + 1, JSON.stringify(cleanMessage));
+      const nextVersion = snap.version + 1;
+      this.db
+        .prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
+        .run(nextVersion, JSON.stringify({ compact: snap.state.compact, notifications: snap.state.notifications }));
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  updateRoomMessage(projectId: string, messageId: string, patch: Partial<RoomMessage>): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      if (!snap.state.projects.some(p => p.id === projectId)) {
+        throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+      }
+      const row = this.db
+        .prepare('SELECT data FROM workspace_room_messages WHERE id=? AND project_id=?')
+        .get(messageId, projectId) as { data: string } | undefined;
+      if (!row) throw new DeckError('NOT_FOUND', 'Room message not found.');
+      const prev = JSON.parse(row.data) as RoomMessage;
+      const updated: RoomMessage = {
+        ...prev,
+        ...patch,
+        ...(patch.text !== undefined ? { text: redactSecrets(patch.text) } : {}),
+      };
+      this.db.prepare('UPDATE workspace_room_messages SET data=? WHERE id=?').run(JSON.stringify(updated), messageId);
+      const nextVersion = snap.version + 1;
+      this.db
+        .prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
+        .run(nextVersion, JSON.stringify({ compact: snap.state.compact, notifications: snap.state.notifications }));
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  clearRoomMessages(projectId: string): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const proj = snap.state.projects.find(p => p.id === projectId);
+      if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+      this.db.prepare('DELETE FROM workspace_room_messages WHERE project_id=?').run(projectId);
+      snap.state.activity.unshift({
+        id: randomUUID(),
+        title: 'Team room cleared',
+        detail: proj.name,
+        time: new Date().toISOString(),
+      });
+      if (snap.state.activity.length > 200) snap.state.activity.length = 200;
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+
+  recordRoomUsage(params: {
+    accountId: string;
+    projectId: string;
+    turnId: string;
+    outcome: 'completed' | 'failed' | 'rate-limited' | 'cancelled';
+    usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; totalTokens?: number; model?: string; durationMs?: number };
+    errorMessage?: string;
+    resetAt?: string | null;
+  }): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const now = new Date().toISOString();
+      const account = snap.state.accounts.find(a => a.id === params.accountId);
+      const inputTokens = params.usage?.inputTokens ?? 0;
+      const outputTokens = params.usage?.outputTokens ?? 0;
+      const cacheReadTokens = params.usage?.cacheReadTokens ?? 0;
+      const totalTokens = params.usage?.totalTokens ?? inputTokens + outputTokens;
+
+      this.db
+        .prepare(
+          `INSERT INTO workspace_usage_ledger(id,account_id,task_id,dispatch_id,input_tokens,output_tokens,cache_read_tokens,total_tokens,model,duration_ms,outcome,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          randomUUID(),
+          params.accountId,
+          `room:${params.projectId}`,
+          params.turnId,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          totalTokens,
+          params.usage?.model ?? null,
+          params.usage?.durationMs ?? null,
+          params.outcome,
+          now,
+        );
+
+      if (account) {
+        const summaries = this.readUsageSummaries(snap.state.accounts);
+        const cumulativeTokens = summaries[account.id]?.totalTokens ?? 0;
+        if (params.outcome === 'rate-limited') {
+          account.quotaStatus = 'limited';
+          account.quotaResetAt = params.resetAt ?? null;
+          account.quotaNote = redactSecrets(params.errorMessage ?? 'Rate limit reached');
+        } else if (account.tokenBudget && cumulativeTokens >= account.tokenBudget * 0.8 && account.quotaStatus !== 'limited') {
+          account.quotaStatus = 'warning';
+          account.quotaNote = `Used ${cumulativeTokens.toLocaleString()} of ${account.tokenBudget.toLocaleString()} soft token budget`;
+        } else if (account.quotaStatus === 'unknown' && params.outcome === 'completed') {
+          account.quotaStatus = 'ok';
+        }
+      }
+
+      const nextVersion = snap.version + 1;
+      this.write(snap.state, nextVersion);
+      this.db.exec('COMMIT');
+      return nextVersion;
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   }
 
   context(id: string): ContextPacket {
