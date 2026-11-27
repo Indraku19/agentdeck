@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { Store } from '../src/cli/cli-store.ts';
-import { Cmux } from '../src/cli/cmux.ts';
-import type { Runner } from '../src/cli/cmux.ts';
-import { Manager } from '../src/cli/manager.ts';
-import { candidateCommand } from '../src/cli/poc.ts';
+import { Store } from '../../src/cli/cli-store.ts';
+import { Cmux } from '../../src/cli/cmux.ts';
+import type { Runner } from '../../src/cli/cmux.ts';
+import { Manager } from '../../src/cli/manager.ts';
+import { candidateCommand } from '../../src/cli/poc.ts';
 
 function fixture() {
   const root=realpathSync(mkdtempSync(join(tmpdir(),'agentdeck-manager-')));
@@ -156,7 +156,7 @@ test('unknown reservation can be released only with an explicit manual assertion
   try {
     const id=randomUUID();
     f.store.reserve(id,'account-a','/tmp/a'); f.store.state(id,'unknown');
-    const cli=new URL('../src/cli/index.ts',import.meta.url).pathname;
+    const cli=new URL('../../src/cli/index.ts',import.meta.url).pathname;
     const refused=spawnSync(process.execPath,[cli,'resolve-unknown',id,'--data-dir',f.root],{encoding:'utf8'});
     assert.equal(refused.status,1);
     assert.equal(f.store.session(id).state,'unknown');
@@ -170,7 +170,7 @@ test('unknown reservation can be released only with an explicit manual assertion
 test('CLI help and private init run using native TypeScript on Node',()=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),'agentdeck-cli-')));
   try {
-    const cli=new URL('../src/cli/index.ts',import.meta.url).pathname;
+    const cli=new URL('../../src/cli/index.ts',import.meta.url).pathname;
     const help=spawnSync(process.execPath,[cli,'--help'],{encoding:'utf8'});
     assert.equal(help.status,0); assert.match(help.stdout,/start <alias>/);
     const init=spawnSync(process.execPath,[cli,'init','--data-dir',root],{encoding:'utf8'});

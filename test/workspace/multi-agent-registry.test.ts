@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { parseMentions } from '../shared/index.ts';
-import { createWorkspaceService } from '../src/server/http.ts';
-import type { WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
+import { parseMentions } from '../../shared/index.ts';
+import { createWorkspaceService } from '../../src/server/http.ts';
+import type { WorkspaceCommand, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-bab1-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

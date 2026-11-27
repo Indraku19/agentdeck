@@ -4,11 +4,11 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { parseAgyUsageOutput } from '../src/runtime/providers/agy-quota.ts';
-import type { QuotaFetcher } from '../src/runtime/providers/agy-quota.ts';
-import { createWorkspaceService } from '../src/server/http.ts';
-import type { RuntimeAdapter, StartTurnInput } from '../src/runtime/providers/agy-adapter.ts';
-import type { LiveAccountQuota, RuntimeStatus } from '../shared/types/commands.ts';
+import { parseAgyUsageOutput } from '../../src/runtime/providers/agy-quota.ts';
+import type { QuotaFetcher } from '../../src/runtime/providers/agy-quota.ts';
+import { createWorkspaceService } from '../../src/server/http.ts';
+import type { RuntimeAdapter, StartTurnInput } from '../../src/runtime/providers/agy-adapter.ts';
+import type { LiveAccountQuota, RuntimeStatus } from '../../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-live-quota-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
