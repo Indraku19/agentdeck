@@ -313,6 +313,43 @@ export class GroupRoomCoordinator {
     if (this.closed) return;
     let launchedAny = false;
 
+    // Drain any queued turns whose account became unverified or rate-limited.
+    const preSnap = this.store.snapshot();
+    for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
+      const q = this.pendingQueue[i];
+      const acc = preSnap.state.accounts.find((a) => a.id === q.accountId);
+      const agent = preSnap.state.agents.find((a) => a.id === q.agentId);
+      if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') {
+        this.pendingQueue.splice(i, 1);
+        if (agent) {
+          try {
+            const sysMsg: RoomMessage = {
+              id: randomUUID(),
+              projectId: q.projectId,
+              senderType: 'system',
+              agentId: agent.id,
+              accountId: q.accountId,
+              senderName: agent.name,
+              senderHandle: agent.handle,
+              senderRole: agent.role,
+              kind: 'system',
+              text:
+                acc?.quotaStatus === 'limited'
+                  ? `@${agent.handle} skipped because ${acc.name} hit a provider rate limit (auto-rotation disabled).`
+                  : `@${agent.handle} skipped because account auth is not confirmed.`,
+              mentions: [],
+              replyToId: q.triggerMessage.id,
+              delivery: acc?.quotaStatus === 'limited' ? 'rate-limited' : 'standby',
+              time: new Date().toISOString(),
+            };
+            const v = this.store.appendRoomMessage(sysMsg);
+            this.onStateChange?.(v);
+            launchedAny = true;
+          } catch {}
+        }
+      }
+    }
+
     while (this.getActiveTaskRunsCount() + this.activeTurns.size < 2) {
       const snap = this.store.snapshot();
       const idx = this.pendingQueue.findIndex((item) => {

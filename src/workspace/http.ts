@@ -15,6 +15,7 @@ import {
   parseDispatchParallelBody,
   parseLoginCancelBody,
   parseLoginCompleteBody,
+  parseRoomMessageBody,
 } from './validation.ts';
 
 const COOKIE = 'agentdeck_local_session';
@@ -291,6 +292,36 @@ export function createWorkspaceService(options: {
           }
           runtime.pauseScheduler(projectId);
           json(res, 200, { paused: true, runtime: runtime.status() });
+          return;
+        }
+        const roomGetMatch = /^\/api\/projects\/([^/]+)\/room$/.exec(url.pathname);
+        if (roomGetMatch && req.method === 'GET') {
+          const projectId = decodePathSegment(roomGetMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          json(res, 200, {
+            messages: store.roomMessages(projectId),
+            activeRoomTurns: runtime.status().activeRoomTurns,
+          });
+          return;
+        }
+        const roomActionMatch = /^\/api\/projects\/([^/]+)\/room\/(messages|stop|clear)$/.exec(url.pathname);
+        if (roomActionMatch && req.method === 'POST') {
+          const projectId = decodePathSegment(roomActionMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          const action = roomActionMatch[2];
+          if (action === 'messages') {
+            const body = parseRoomMessageBody(await readJsonBody(req));
+            const resPayload = runtime.postRoomMessage(projectId, body.text, body.autoDelegate);
+            json(res, 200, { ...resPayload, runtime: runtime.status() });
+            return;
+          }
+          if (action === 'stop') {
+            runtime.stopRoomTurns(projectId);
+            json(res, 200, { stopped: true, runtime: runtime.status() });
+            return;
+          }
+          runtime.clearRoomMessages(projectId);
+          json(res, 200, { cleared: true, runtime: runtime.status() });
           return;
         }
         const indexMatch = /^\/api\/projects\/([^/]+)\/index$/.exec(url.pathname);
