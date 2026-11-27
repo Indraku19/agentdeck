@@ -14,6 +14,7 @@ export const workflowModes = [
 export type WorkflowMode = (typeof workflowModes)[number];
 export type Page =
   | "Board"
+  | "Team room"
   | "Conversations"
   | "Context"
   | "Activity"
@@ -21,6 +22,24 @@ export type Page =
   | "Agent presets"
   | "Settings";
 export type AccountId = string;
+export const agentRoles = [
+  "orchestrator",
+  "developer",
+  "reviewer",
+  "custom",
+] as const;
+export type AgentRole = (typeof agentRoles)[number];
+export type WorkspaceAgent = {
+  id: string;
+  handle: string;
+  name: string;
+  role: AgentRole;
+  accountId: AccountId;
+  specialty: string;
+  systemPrompt: string;
+  color: "mint" | "blue" | "purple";
+  active: boolean;
+};
 export type AuthGateState = "unverified" | "user-confirmed" | "collision-detected";
 export type QuotaStatus = "ok" | "warning" | "limited" | "unknown";
 export type AccountProfile = {
@@ -98,6 +117,7 @@ export type Task = {
   priority: "High" | "Medium" | "Low";
   repo: string;
   account: AccountId | null;
+  agentId?: string | null;
   tags: string[];
   dependencies: string[];
   blocked?: string;
@@ -117,6 +137,7 @@ export type Activity = {
 };
 export type State = {
   accounts: AccountProfile[];
+  agents: WorkspaceAgent[];
   projects: Project[];
   tasks: Task[];
   activity: Activity[];
@@ -155,6 +176,80 @@ export const defaultAccounts: AccountProfile[] = [
   },
 ];
 export const accounts = defaultAccounts;
+export const defaultAgents: WorkspaceAgent[] = [
+  {
+    id: "pm",
+    handle: "pm",
+    name: "PM Orchestrator",
+    role: "orchestrator",
+    accountId: "personal",
+    specialty: "Breaks down goals, assigns @developer tasks, and coordinates milestones.",
+    systemPrompt:
+      "You are the PM Orchestrator. Break goals into scoped repository tasks and delegate explicitly by tagging @handles.",
+    color: "mint",
+    active: true,
+  },
+  {
+    id: "reviewer",
+    handle: "reviewer",
+    name: "Code Reviewer",
+    role: "reviewer",
+    accountId: "personal",
+    specialty: "Reviews changes, checks edge cases, and verifies acceptance criteria.",
+    systemPrompt:
+      "You are the Code Reviewer. Inspect proposals and changes critically for regressions, edge cases, and test evidence.",
+    color: "purple",
+    active: true,
+  },
+  {
+    id: "backend",
+    handle: "backend",
+    name: "Backend Dev",
+    role: "developer",
+    accountId: "work",
+    specialty: "APIs, SQLite persistence, runtime safety, and server tests.",
+    systemPrompt:
+      "You are the Backend Developer. Focus on server logic, persistence, validation, and automated tests.",
+    color: "blue",
+    active: true,
+  },
+  {
+    id: "frontend",
+    handle: "frontend",
+    name: "Frontend Dev",
+    role: "developer",
+    accountId: "work",
+    specialty: "Kanban UI, team room interactions, accessibility, and styling.",
+    systemPrompt:
+      "You are the Frontend Developer. Focus on clean React UI, state synchronization, and responsive styling.",
+    color: "mint",
+    active: true,
+  },
+];
+export function buildDefaultAgentsForAccounts(
+  accountsList: AccountProfile[],
+): WorkspaceAgent[] {
+  const primary = accountsList[0]?.id ?? "personal";
+  const secondary = accountsList[1]?.id ?? primary;
+  return defaultAgents.map((agent) => ({
+    ...agent,
+    accountId: agent.accountId === "work" ? secondary : primary,
+  }));
+}
+export function parseMentions(text: string): string[] {
+  const pattern =
+    /(?:^|[\s([{"'])@([a-z0-9][a-z0-9_-]{0,23})(?=$|[\s),.!?:;\]}"'])/gi;
+  const seen = new Set<string>();
+  const mentions: string[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const handle = (match[1] ?? "").toLowerCase();
+    if (handle && !seen.has(handle)) {
+      seen.add(handle);
+      mentions.push(handle);
+    }
+  }
+  return mentions;
+}
 export const defaultProjects: Project[] = [
   {
     id: "commerce",
@@ -223,6 +318,7 @@ const task = (
 });
 export const initialState: State = {
   accounts: structuredClone(defaultAccounts),
+  agents: structuredClone(defaultAgents),
   projects: structuredClone(defaultProjects),
   contextRevisions: { commerce: 12, docs: 1, playground: 1 },
   notifications: true,
@@ -542,6 +638,32 @@ export function isState(value: unknown): value is State {
   }
   const hasAccount = (id: unknown) =>
     typeof id === "string" && s.accounts.some((a) => a.id === id);
+  if (
+    !Array.isArray(s.agents) ||
+    s.agents.length === 0 ||
+    !s.agents.every(
+      (ag) =>
+        Boolean(ag) &&
+        typeof ag.id === "string" &&
+        typeof ag.handle === "string" &&
+        /^[a-z0-9][a-z0-9_-]{0,23}$/.test(ag.handle) &&
+        typeof ag.name === "string" &&
+        agentRoles.includes(ag.role) &&
+        hasAccount(ag.accountId) &&
+        typeof ag.specialty === "string" &&
+        typeof ag.systemPrompt === "string" &&
+        ["mint", "blue", "purple"].includes(ag.color) &&
+        typeof ag.active === "boolean",
+    )
+  ) {
+    return false;
+  }
+  const agentIds = new Set(s.agents.map((ag) => ag.id));
+  const agentHandles = new Set(s.agents.map((ag) => ag.handle));
+  if (agentIds.size !== s.agents.length || agentHandles.size !== s.agents.length) {
+    return false;
+  }
+  const hasAgent = (id: unknown) => typeof id === "string" && agentIds.has(id);
   return (
     typeof s.compact === "boolean" &&
     typeof s.notifications === "boolean" &&
@@ -565,6 +687,7 @@ export function isState(value: unknown): value is State {
         typeof t.repo === "string" &&
         ["High", "Medium", "Low"].includes(t.priority) &&
         (t.account === null || hasAccount(t.account)) &&
+        (t.agentId === undefined || t.agentId === null || hasAgent(t.agentId)) &&
         (t.blocked === undefined || typeof t.blocked === "string") &&
         (t.conversationId === undefined ||
           typeof t.conversationId === "string") &&

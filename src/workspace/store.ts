@@ -4,8 +4,8 @@ import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { prepareProfile, privateDirectory } from '../profiles.ts';
 import { DeckError } from '../errors.ts';
-import { defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
-import type { AccountProfile, Project, State, Task } from '../../shared/workspace.ts';
+import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initialState, isState } from '../../shared/workspace.ts';
+import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/workspace.ts';
 import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, TaskChanges, WorkspaceEnvelope } from '../../shared/commands.ts';
 import { applyCommand } from './domain.ts';
 import type { RuntimeContext } from './domain.ts';
@@ -55,7 +55,7 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 4) {
+    if (version > 5) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
@@ -63,6 +63,7 @@ export class WorkspaceStore {
       this.db.exec(`BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS workspace_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,preferences TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_accounts(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_agents(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_projects(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_messages(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,position INTEGER NOT NULL,data TEXT NOT NULL);
@@ -72,8 +73,9 @@ export class WorkspaceStore {
         CREATE TABLE IF NOT EXISTS workspace_dispatches(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,account_id TEXT NOT NULL,context_id TEXT NOT NULL REFERENCES workspace_context_packets(id),state TEXT NOT NULL ${DISPATCH_STATE_CHECK},data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_usage_ledger(id TEXT PRIMARY KEY,account_id TEXT NOT NULL,task_id TEXT NOT NULL,dispatch_id TEXT NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,cache_read_tokens INTEGER NOT NULL,total_tokens INTEGER NOT NULL,model TEXT,duration_ms INTEGER,outcome TEXT NOT NULL,created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_check_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES workspace_tasks(id) ON DELETE CASCADE,project_id TEXT NOT NULL,status TEXT NOT NULL ${CHECK_STATUS_CHECK},data TEXT NOT NULL,created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspace_room_messages(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,position INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workspace_commands(id TEXT PRIMARY KEY,request_hash TEXT NOT NULL,result_version INTEGER NOT NULL);
-        PRAGMA user_version=4;
+        PRAGMA user_version=5;
         COMMIT;`);
     } else {
       if (version === 1) {
@@ -127,6 +129,29 @@ export class WorkspaceStore {
           PRAGMA user_version=4;
           COMMIT;`);
       }
+      const afterV4 = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      if (afterV4 === 4) {
+        this.db.exec(`BEGIN IMMEDIATE;
+          CREATE TABLE IF NOT EXISTS workspace_agents(id TEXT PRIMARY KEY,position INTEGER NOT NULL,data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS workspace_room_messages(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,position INTEGER NOT NULL,data TEXT NOT NULL);
+          PRAGMA user_version=5;
+          COMMIT;`);
+        if (!this.db.prepare('SELECT id FROM workspace_agents LIMIT 1').get()) {
+          const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
+          const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
+          const seededAgents = buildDefaultAgentsForAccounts(accounts);
+          this.db.exec('BEGIN IMMEDIATE');
+          try {
+            for (const [position, ag] of seededAgents.entries()) {
+              this.db.prepare('INSERT INTO workspace_agents(id,position,data) VALUES(?,?,?)').run(ag.id, position, JSON.stringify(ag));
+            }
+            this.db.exec('COMMIT');
+          } catch (error) {
+            try { this.db.exec('ROLLBACK'); } catch {}
+            throw error;
+          }
+        }
+      }
     }
 
     // Reconcile stale running check runs from previous service process.
@@ -178,6 +203,8 @@ export class WorkspaceStore {
     const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications'>;
     const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
     const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
+    const agentRows = this.db.prepare('SELECT data FROM workspace_agents ORDER BY position').all() as { data: string }[];
+    const agents: WorkspaceAgent[] = agentRows.length > 0 ? agentRows.map(r => JSON.parse(r.data)) : buildDefaultAgentsForAccounts(accounts);
     const projectRows = this.db.prepare('SELECT data FROM workspace_projects ORDER BY position').all() as { data: string }[];
     const projects: Project[] = projectRows.length > 0 ? projectRows.map(r => JSON.parse(r.data)) : structuredClone(defaultProjects);
     const messages = new Map<string, Task['messages']>();
@@ -194,7 +221,7 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { accounts, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    const state = { accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
     if (!isState(state)) {
       throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
     }
@@ -280,6 +307,10 @@ export class WorkspaceStore {
     this.db.exec('DELETE FROM workspace_accounts;');
     for (const [position, acc] of state.accounts.entries()) {
       this.db.prepare('INSERT INTO workspace_accounts(id,position,data) VALUES(?,?,?)').run(acc.id, position, JSON.stringify(acc));
+    }
+    this.db.exec('DELETE FROM workspace_agents;');
+    for (const [position, ag] of state.agents.entries()) {
+      this.db.prepare('INSERT INTO workspace_agents(id,position,data) VALUES(?,?,?)').run(ag.id, position, JSON.stringify(ag));
     }
     this.db.exec('DELETE FROM workspace_projects;');
     for (const [position, proj] of state.projects.entries()) {
@@ -370,7 +401,7 @@ export class WorkspaceStore {
         prepareProfile(this.root, effects.createdProfileId);
       }
       if (effects.reset) {
-        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs;');
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs; DELETE FROM workspace_room_messages;');
       }
       this.write(state, current.version + 1);
       for (const packet of effects.contexts) {

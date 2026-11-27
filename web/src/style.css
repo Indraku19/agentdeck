@@ -3265,3 +3265,25 @@ h1 {
   border-radius: 7px;
   background: #14181e;
 }
+.agent-roster-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.agent-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #14181e;
+  font-size: 12px;
+}
+.agent-handle-tag {
+  color: var(--mint);
+  background: #1b2723;
+  padding: 1px 6px;
+  border-radius: 4px;
+}

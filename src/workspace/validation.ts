@@ -1,6 +1,6 @@
 import { DeckError } from '../errors.ts';
-import { columns, workflowModes } from '../../shared/workspace.ts';
-import type { AccountId, AuthGateState, WorkflowMode } from '../../shared/workspace.ts';
+import { agentRoles, columns, workflowModes } from '../../shared/workspace.ts';
+import type { AccountId, AgentRole, AuthGateState, WorkflowMode } from '../../shared/workspace.ts';
 import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
@@ -36,6 +36,23 @@ export function account(value: unknown, nullable = false): AccountId | null {
   if (nullable && value === null) return null;
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(value)) invalid('Invalid account ID.');
   return value;
+}
+function parseAgentId(value: unknown, nullable = false): string | null {
+  if (nullable && value === null) return null;
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(value)) invalid('Invalid agent ID.');
+  return value;
+}
+function parseAgentHandle(value: unknown): string {
+  if (typeof value !== 'string') invalid('Invalid agent handle.');
+  const normalized = value.trim().replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(normalized) || normalized === 'all') {
+    invalid('Agent handle must be 1–24 lowercase letters, digits, - or _, and cannot be "all".');
+  }
+  return normalized;
+}
+function parseAgentRole(value: unknown): AgentRole {
+  if (typeof value !== 'string' || !agentRoles.includes(value as AgentRole)) invalid('Unknown agent role.');
+  return value as AgentRole;
 }
 export function projectId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) invalid('Invalid project ID.');
@@ -198,6 +215,56 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'account.quota.clear':
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
+    case 'agent.create': {
+      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'specialty', 'systemPrompt', 'color', 'active']);
+      const color = data.color;
+      if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown agent color.');
+      if (data.active !== undefined && typeof data.active !== 'boolean') invalid('Invalid active flag.');
+      return {
+        type,
+        ...(data.id !== undefined ? { id: parseAgentId(data.id)! } : {}),
+        handle: parseAgentHandle(data.handle),
+        name: text(data.name, 60),
+        role: parseAgentRole(data.role),
+        accountId: account(data.accountId)!,
+        ...(data.specialty !== undefined ? { specialty: typeof data.specialty === 'string' ? redactSecrets(data.specialty.trim()).slice(0, 240) : invalid() } : {}),
+        ...(data.systemPrompt !== undefined ? { systemPrompt: typeof data.systemPrompt === 'string' ? redactSecrets(data.systemPrompt.trim()).slice(0, 2000) : invalid() } : {}),
+        ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
+        ...(typeof data.active === 'boolean' ? { active: data.active } : {}),
+      };
+    }
+    case 'agent.update': {
+      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'specialty', 'systemPrompt', 'color', 'active']);
+      const result: Extract<WorkspaceCommand, { type: 'agent.update' }> = {
+        type,
+        agentId: parseAgentId(data.agentId)!,
+      };
+      if ('handle' in data) result.handle = parseAgentHandle(data.handle);
+      if ('name' in data) result.name = text(data.name, 60);
+      if ('role' in data) result.role = parseAgentRole(data.role);
+      if ('accountId' in data) result.accountId = account(data.accountId)!;
+      if ('specialty' in data) {
+        if (typeof data.specialty !== 'string' || data.specialty.length > 240 || data.specialty.includes('\0')) invalid('Invalid specialty.');
+        result.specialty = redactSecrets(data.specialty.trim());
+      }
+      if ('systemPrompt' in data) {
+        if (typeof data.systemPrompt !== 'string' || data.systemPrompt.length > 2000 || data.systemPrompt.includes('\0')) invalid('Invalid system prompt.');
+        result.systemPrompt = redactSecrets(data.systemPrompt.trim());
+      }
+      if ('color' in data) {
+        if (!['mint', 'blue', 'purple'].includes(data.color as string)) invalid('Unknown agent color.');
+        result.color = data.color as 'mint' | 'blue' | 'purple';
+      }
+      if ('active' in data) {
+        if (typeof data.active !== 'boolean') invalid('Invalid active flag.');
+        result.active = data.active;
+      }
+      if (Object.keys(result).length === 2) invalid();
+      return result;
+    }
+    case 'agent.delete':
+      keys(data, ['type', 'agentId']);
+      return { type, agentId: parseAgentId(data.agentId)! };
     case 'project.create': {
       keys(data, ['type', 'id', 'name', 'description', 'color', 'workflowMode', 'repositories']);
       const color = data.color === undefined ? undefined : data.color;
@@ -232,20 +299,21 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'projectId', 'mode']);
       return { type, projectId: projectId(data.projectId), mode: parseWorkflowMode(data.mode) };
     case 'task.create': {
-      keys(data, ['type', 'project', 'title', 'repo', 'account', 'dependencies']);
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies']);
       return {
         type,
         project: projectId(data.project),
         title: text(data.title, 160),
         repo: repoName(data.repo),
         account: account(data.account, true),
+        ...('agentId' in data ? { agentId: parseAgentId(data.agentId, true) } : {}),
         ...('dependencies' in data ? { dependencies: parseDependencies(data.dependencies) } : {}),
       };
     }
     case 'task.update': {
       keys(data, ['type', 'taskId', 'patch']);
       const patch = object(data.patch);
-      keys(patch, ['description', 'acceptance', 'priority', 'account', 'dependencies']);
+      keys(patch, ['description', 'acceptance', 'priority', 'account', 'agentId', 'dependencies']);
       if (!Object.keys(patch).length) invalid();
       const result: TaskPatch = {};
       if ('description' in patch) result.description = text(patch.description);
@@ -258,6 +326,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         result.priority = patch.priority as TaskPatch['priority'];
       }
       if ('account' in patch) result.account = account(patch.account, true);
+      if ('agentId' in patch) result.agentId = parseAgentId(patch.agentId, true);
       if ('dependencies' in patch) result.dependencies = parseDependencies(patch.dependencies);
       return { type, taskId: text(data.taskId, 80), patch: result };
     }
