@@ -26,6 +26,8 @@ Then open `http://127.0.0.1:4317/`.
 - **Project onboarding, Git worktrees & Context Indexer**: link local Git repositories, isolate per-task worktrees (`agentdeck/<task-id>`), inspect redacted worktree diffs, and freeze indexed repository snapshots into immutable `ContextPacket` records.
 - **Explicit handoff**: clears `task.conversationId` so the destination account starts a fresh session with the reviewed `ContextPacket` rather than resuming the previous account's native conversation.
 
+- **Multi-agent per Gemini account**: configure multiple specialized agents (`@pm`, `@reviewer`, `@backend`, `@frontend`, or custom handles) per Gemini Pro account in the `Agents` view and assign tasks directly to an agent in task Overview.
+- **Team room group chat & PM delegation**: switch to `Team room` in the project sidebar to greet all active agents at once (broadcast or `@all`), direct messages via `@handle` chips and inline autocomplete, trigger **Ask PM to delegate** with depth-1 auto-triggered developer replies, convert PM delegation messages into Kanban tasks (`Create Kanban tasks`), jump to created `AD-xx` cards via clickable chips, and inspect live turns alongside the multi-agent roster sidebar.
 - **Recorded check runner**: execute real test/lint commands inside task worktrees or linked repositories via the `Changes` tab (`POST /api/tasks/:taskId/checks/run`) with isolated env and secret redaction, updating `task.checks` from real `passed` runs to unlock `Review → Done`.
 - **DAG workflow engine & scheduler**: manage task dependencies (with cycle rejection), switch project workflow mode (`Manual workflow`, `Plan & approve`, `Automatic`), run ready batches, or start/pause the event-driven automatic scheduler.
 
