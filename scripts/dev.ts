@@ -51,11 +51,15 @@ async function waitForHealthz(url: string, timeoutMs = 10000): Promise<boolean> 
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
-const serverProc = spawn(process.execPath, ['src/server.ts'], {
-  cwd: root,
-  env: { ...process.env, AGENTDECK_DEV: '1' },
-  stdio: 'inherit',
-});
+const serverProc = spawn(
+  process.execPath,
+  ['--watch', '--watch-path=src', '--watch-path=shared', 'src/server.ts'],
+  {
+    cwd: root,
+    env: { ...process.env, AGENTDECK_DEV: '1' },
+    stdio: 'inherit',
+  },
+);
 attachLifecycle(serverProc);
 
 const ready = await waitForHealthz(`http://127.0.0.1:${port}/healthz`);

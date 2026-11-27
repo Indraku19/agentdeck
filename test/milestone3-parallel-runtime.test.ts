@@ -465,6 +465,47 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
   assert.deepEqual(rlParsed, [{ type: 'rate-limit', message: '429 rate_limit exceeded', resetAt: '10m' }]);
   assert.deepEqual(parseAgyStreamLine('not json at all'), []);
 
+  // Unit test real agy >= 1.5 event-enveloped stream-json lines
+  const agyResultParsed = parseAgyStreamLine(
+    JSON.stringify({
+      event: 'result',
+      result: {
+        conversation_id: 'agy-conv-1',
+        status: 'SUCCESS',
+        response: 'Hello with ya29.real_secret_abc',
+        duration_seconds: 1.25,
+        model: 'gemini-3-pro',
+        usage: {
+          input_tokens: 40,
+          output_tokens: 15,
+          cache_read_tokens: 10,
+          total_tokens: 55,
+        },
+      },
+    }),
+  );
+  assert.ok(agyResultParsed.some((e) => e.type === 'conversation' && e.conversationId === 'agy-conv-1'));
+  assert.ok(agyResultParsed.some((e) => e.type === 'assistant' && e.text === 'Hello with [credential redacted]'));
+  assert.ok(
+    agyResultParsed.some(
+      (e) => e.type === 'usage' && e.inputTokens === 40 && e.outputTokens === 15 && e.totalTokens === 55 && e.durationMs === 1250,
+    ),
+  );
+
+  const agyErrorParsed = parseAgyStreamLine(
+    JSON.stringify({
+      event: 'result',
+      result: {
+        conversation_id: '',
+        status: 'ERROR',
+        response: '',
+        error: '429 rate_limit exceeded',
+        finished_reason: 'error',
+      },
+    }),
+  );
+  assert.deepEqual(agyErrorParsed, [{ type: 'rate-limit', message: '429 rate_limit exceeded', resetAt: null }]);
+
   // Subprocess test with AgyPrintAdapter
   const root = makeTempRoot();
   const stubDir = makeTempRoot('agentdeck-agy-stub-');
@@ -485,18 +526,24 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
       if (args.includes('--slow')) {
         setTimeout(() => process.exit(0), 10000);
       } else {
+        const parsedStdin = JSON.parse(stdin.trim());
         console.log(JSON.stringify({
-          type: 'result',
-          conversation_id: 'conv-real-subproc',
-          result: JSON.stringify({
-            hasOpenAI: Boolean(process.env.OPENAI_API_KEY),
-            hasGoogle: Boolean(process.env.GOOGLE_API_KEY),
-            home: process.env.HOME,
-            args,
-            stdinLen: stdin.length
-          }),
-          usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
-          model: 'gemini-3-pro'
+          event: 'result',
+          result: {
+            conversation_id: 'conv-real-subproc',
+            status: 'SUCCESS',
+            duration_seconds: 0.42,
+            response: JSON.stringify({
+              hasOpenAI: Boolean(process.env.OPENAI_API_KEY),
+              hasGoogle: Boolean(process.env.GOOGLE_API_KEY),
+              home: process.env.HOME,
+              args,
+              stdinEvent: parsedStdin.event,
+              stdinText: parsedStdin.message?.content?.[0]?.text ?? '',
+            }),
+            usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
+            model: 'gemini-3-pro'
+          }
         }));
       }
       `,
@@ -531,15 +578,20 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
       hasGoogle: boolean;
       home: string;
       args: string[];
-      stdinLen: number;
+      stdinEvent: string;
+      stdinText: string;
     };
     assert.equal(payload.hasOpenAI, false);
     assert.equal(payload.hasGoogle, false);
     assert.ok(payload.home.endsWith('/profiles/account-a'));
+    assert.ok(payload.args.includes('--print='));
+    assert.ok(payload.args.includes('--input-format=stream-json'));
+    assert.ok(payload.args.includes('--output-format=stream-json'));
     assert.ok(payload.args.includes('--conversation'));
     assert.ok(payload.args.includes('prev-conv'));
     assert.equal(payload.args.some((a) => a.includes('stdin, not argv')), false);
-    assert.ok(payload.stdinLen > 10);
+    assert.equal(payload.stdinEvent, 'user');
+    assert.equal(payload.stdinText, 'Secret prompt should stay on stdin, not argv');
 
     // Verify stop() terminates a long-running child process promptly
     const slowBin = join(stubDir, 'agy-slow');
