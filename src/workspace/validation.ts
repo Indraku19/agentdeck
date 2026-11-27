@@ -129,6 +129,17 @@ export function parseRoomMessageBody(input: unknown): { text: string; autoDelega
     ...(typeof data.autoDelegate === 'boolean' ? { autoDelegate: data.autoDelegate } : {}),
   };
 }
+export function parseRoomDelegateBody(input: unknown): { goal: string; autoDelegate?: boolean } {
+  const data = object(input);
+  keys(data, ['goal', 'autoDelegate']);
+  if ('autoDelegate' in data && typeof data.autoDelegate !== 'boolean') {
+    invalid('Invalid autoDelegate flag.');
+  }
+  return {
+    goal: text(data.goal, 4000),
+    ...(typeof data.autoDelegate === 'boolean' ? { autoDelegate: data.autoDelegate } : {}),
+  };
+}
 function parseTokenBudget(value: unknown): number | null {
   if (value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1000 || value > 100_000_000) {
