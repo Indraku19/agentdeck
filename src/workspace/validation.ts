@@ -1,6 +1,6 @@
 import { DeckError } from '../errors.ts';
-import { columns } from '../../shared/workspace.ts';
-import type { AccountId, AuthGateState } from '../../shared/workspace.ts';
+import { columns, workflowModes } from '../../shared/workspace.ts';
+import type { AccountId, AuthGateState, WorkflowMode } from '../../shared/workspace.ts';
 import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
@@ -50,17 +50,56 @@ function repoPath(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim() || value.length > 1024 || value.includes('\0')) invalid('Invalid repository path.');
   return value.trim();
 }
+function parseCheckCommand(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') invalid('Check command must be a string or null.');
+  if (/[\0\r\n]/.test(value)) invalid('Check command cannot contain newlines or null bytes.');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 500) invalid('Check command must be 1–500 characters.');
+  return trimmed;
+}
+function parseDependencies(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 20) invalid('Dependencies must be an array of up to 20 task IDs.');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !/^[A-Za-z0-9-]{1,80}$/.test(item)) invalid('Invalid dependency task ID.');
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+function parseWorkflowMode(value: unknown): WorkflowMode {
+  if (typeof value !== 'string' || !workflowModes.includes(value as WorkflowMode)) invalid('Unknown workflow mode.');
+  return value as WorkflowMode;
+}
 function parseRepositories(value: unknown): ProjectRepoInput[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 12) invalid('Provide 1–12 repositories.');
   const seen = new Set<string>();
   return value.map(item => {
     const r = object(item);
-    keys(r, ['name', 'path']);
+    keys(r, ['name', 'path', 'checkCommand']);
     const name = repoName(r.name);
     if (seen.has(name)) invalid('Duplicate repository name.');
     seen.add(name);
-    return { name, path: repoPath(r.path) };
+    return {
+      name,
+      path: repoPath(r.path),
+      ...('checkCommand' in r ? { checkCommand: parseCheckCommand(r.checkCommand) } : {}),
+    };
   });
+}
+export function parseCheckRunBody(input: unknown): { command?: string } {
+  const data = object(input);
+  keys(data, ['command']);
+  if ('command' in data) {
+    const parsed = parseCheckCommand(data.command);
+    if (!parsed) invalid('Check command cannot be empty.');
+    return { command: parsed };
+  }
+  return {};
 }
 function parseTokenBudget(value: unknown): number | null {
   if (value === null) return null;
@@ -160,7 +199,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
     case 'project.create': {
-      keys(data, ['type', 'id', 'name', 'description', 'color', 'repositories']);
+      keys(data, ['type', 'id', 'name', 'description', 'color', 'workflowMode', 'repositories']);
       const color = data.color === undefined ? undefined : data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown project color.');
       return {
@@ -169,17 +208,19 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         name: text(data.name, 80),
         description: text(data.description, 500),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
+        ...(data.workflowMode !== undefined ? { workflowMode: parseWorkflowMode(data.workflowMode) } : {}),
         repositories: parseRepositories(data.repositories),
       };
     }
     case 'project.update': {
-      keys(data, ['type', 'projectId', 'name', 'description', 'repositories']);
+      keys(data, ['type', 'projectId', 'name', 'description', 'workflowMode', 'repositories']);
       const result: Extract<WorkspaceCommand, { type: 'project.update' }> = {
         type,
         projectId: projectId(data.projectId),
       };
       if ('name' in data) result.name = text(data.name, 80);
       if ('description' in data) result.description = text(data.description, 500);
+      if ('workflowMode' in data) result.workflowMode = parseWorkflowMode(data.workflowMode);
       if ('repositories' in data) result.repositories = parseRepositories(data.repositories);
       if (Object.keys(result).length === 2) invalid();
       return result;
@@ -187,14 +228,24 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'project.delete':
       keys(data, ['type', 'projectId']);
       return { type, projectId: projectId(data.projectId) };
+    case 'workflow.mode.set':
+      keys(data, ['type', 'projectId', 'mode']);
+      return { type, projectId: projectId(data.projectId), mode: parseWorkflowMode(data.mode) };
     case 'task.create': {
-      keys(data, ['type', 'project', 'title', 'repo', 'account']);
-      return { type, project: projectId(data.project), title: text(data.title, 160), repo: repoName(data.repo), account: account(data.account, true) };
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'dependencies']);
+      return {
+        type,
+        project: projectId(data.project),
+        title: text(data.title, 160),
+        repo: repoName(data.repo),
+        account: account(data.account, true),
+        ...('dependencies' in data ? { dependencies: parseDependencies(data.dependencies) } : {}),
+      };
     }
     case 'task.update': {
       keys(data, ['type', 'taskId', 'patch']);
       const patch = object(data.patch);
-      keys(patch, ['description', 'acceptance', 'priority', 'account']);
+      keys(patch, ['description', 'acceptance', 'priority', 'account', 'dependencies']);
       if (!Object.keys(patch).length) invalid();
       const result: TaskPatch = {};
       if ('description' in patch) result.description = text(patch.description);
@@ -207,6 +258,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         result.priority = patch.priority as TaskPatch['priority'];
       }
       if ('account' in patch) result.account = account(patch.account, true);
+      if ('dependencies' in patch) result.dependencies = parseDependencies(patch.dependencies);
       return { type, taskId: text(data.taskId, 80), patch: result };
     }
     case 'task.move':

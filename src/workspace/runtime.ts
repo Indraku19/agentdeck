@@ -5,9 +5,11 @@ import { executable } from '../doctor.ts';
 import { DeckError } from '../errors.ts';
 import { candidateCommand, shellQuote } from '../poc.ts';
 import { prepareProfile, profilePaths } from '../profiles.ts';
-import type { ActiveRunSummary, LoginLaunchResult, LoginSessionState, RuntimeStatus } from '../../shared/commands.ts';
+import type { ActiveRunSummary, CheckRun, LoginLaunchResult, LoginSessionState, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
+import type { Project, Task, WorkflowMode } from '../../shared/workspace.ts';
 import { formatTurnPrompt } from './agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
+import { CheckRunner } from './checks.ts';
 import { OfficialLoginManager } from './login.ts';
 import type { WorkspaceStore } from './store.ts';
 
@@ -22,14 +24,22 @@ export class WorkspaceRuntime {
   private readonly adapter: RuntimeAdapter;
   private readonly cmuxFactory?: (binary: string) => Cmux;
   private readonly onStateChange?: (version: number) => void;
+  private readonly onRuntimeChange?: () => void;
   private readonly loginManager: OfficialLoginManager;
+  private readonly checkRunner: CheckRunner;
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
+  private readonly activeSchedulerProjects = new Set<string>();
+  private readonly schedulerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly ticking = new Set<string>();
+  private lastTickAt: string | null = null;
+  private lastSummary: string | null = null;
 
   constructor(options: {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
     agyPath?: string | null;
     loginDeadlineMs?: number;
+    checkTimeoutMs?: number;
     cmuxFactory?: (binary: string) => Cmux;
     onStateChange?: (version: number) => void;
     onRuntimeChange?: () => void;
@@ -38,6 +48,8 @@ export class WorkspaceRuntime {
     this.adapter = options.adapter;
     this.cmuxFactory = options.cmuxFactory;
     this.onStateChange = options.onStateChange;
+    this.onRuntimeChange = options.onRuntimeChange;
+    this.checkRunner = new CheckRunner({ timeoutMs: options.checkTimeoutMs });
     this.loginManager = new OfficialLoginManager({
       dataRoot: options.store.root,
       agyPath: options.agyPath,
@@ -75,6 +87,12 @@ export class WorkspaceRuntime {
       cmuxSocketReachable: caps.cmuxSocketReachable,
       maxConcurrency: 2,
       activeRuns: Array.from(this.activeRuns.values()).map((r) => ({ ...r.summary })),
+      activeChecks: this.checkRunner.activeSummaries(),
+      scheduler: {
+        activeProjectIds: Array.from(this.activeSchedulerProjects),
+        lastTickAt: this.lastTickAt,
+        lastSummary: this.lastSummary,
+      },
       activeLogin: this.loginManager.summary(),
       usageByAccount,
     };
@@ -341,6 +359,20 @@ export class WorkspaceRuntime {
                 resetAt: rateLimit?.resetAt ?? null,
               });
               this.onStateChange?.(nextVersion);
+              this.onRuntimeChange?.();
+              if (outcome === 'completed' && this.activeSchedulerProjects.has(prepared.task.project)) {
+                const freshSnap = this.store.snapshot();
+                const freshProj = freshSnap.state.projects.find((p) => p.id === prepared.task.project);
+                const freshRepo = freshProj?.repositories.find((r) => r.name === prepared.task.repo);
+                if (freshProj && this.resolveWorkflowMode(freshProj) === 'Automatic' && freshRepo?.checkCommand?.trim()) {
+                  try {
+                    this.runTaskCheck(prepared.task.id, freshRepo.checkCommand.trim());
+                  } catch {
+                    // Leave manual check available if check slots are busy.
+                  }
+                }
+              }
+              this.onWorkspaceChanged();
             } catch {
               // Ensure slot is never leaked even if DB write fails during shutdown.
             }
@@ -419,8 +451,283 @@ export class WorkspaceRuntime {
     return { stopped: true, runId };
   }
 
+  private resolveWorkflowMode(project: Project): WorkflowMode {
+    return project.workflowMode ?? 'Plan & approve';
+  }
+
+  runTaskCheck(taskId: string, command?: string): CheckRun {
+    const snap = this.store.snapshot();
+    const task = snap.state.tasks.find((t) => t.id === taskId);
+    if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+    const proj = snap.state.projects.find((p) => p.id === task.project);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const repoEntry = proj.repositories.find((r) => r.name === task.repo);
+    const rawCwd = task.worktree?.path ?? repoEntry?.path ?? null;
+    if (!rawCwd) {
+      throw new DeckError('NO_LINKED_REPO', 'Link a local Git repository or create a task worktree before running checks.');
+    }
+    if (!existsSync(rawCwd)) {
+      throw new DeckError('INVALID_GIT_REPO', 'Working directory for this task does not exist on disk.');
+    }
+    const cwd = realpathSync(rawCwd);
+    const resolvedCmd = (command ?? repoEntry?.checkCommand ?? '').trim();
+    if (!resolvedCmd) {
+      throw new DeckError('INVALID_COMMAND', 'Provide a check command or configure a default check command on the repository.');
+    }
+
+    const check = this.checkRunner.startCheck({
+      taskId: task.id,
+      projectId: proj.id,
+      repo: task.repo,
+      command: resolvedCmd,
+      cwd,
+      onComplete: (result) => {
+        try {
+          const nextVersion = this.store.finishCheckRun(result);
+          this.onStateChange?.(nextVersion);
+        } catch {
+          // Ignore DB errors during shutdown.
+        }
+        this.onRuntimeChange?.();
+        this.onWorkspaceChanged();
+      },
+    });
+    const version = this.store.startCheckRun(check);
+    this.onStateChange?.(version);
+    this.onRuntimeChange?.();
+    return check;
+  }
+
+  stopCheck(checkId: string): { stopped: boolean; checkId: string } {
+    const result = this.checkRunner.stopCheck(checkId);
+    this.onRuntimeChange?.();
+    return result;
+  }
+
+  runWorkflowStep(projectId: string, options?: { fromScheduler?: boolean }): WorkflowStepResult {
+    const initialSnap = this.store.snapshot();
+    const proj = initialSnap.state.projects.find((p) => p.id === projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const mode = this.resolveWorkflowMode(proj);
+
+    const promotedTaskIds: string[] = [];
+    const worktreesCreated: string[] = [];
+    const queuedTaskIds: string[] = [];
+    const dispatchedRuns: ActiveRunSummary[] = [];
+    const skipped: Array<{ taskId: string; reason: string }> = [];
+
+    const priorityRank: Record<Task['priority'], number> = { High: 0, Medium: 1, Low: 2 };
+    const candidates = initialSnap.state.tasks
+      .filter((t) => t.project === projectId && (t.status === 'Backlog' || t.status === 'Ready'))
+      .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+
+    const usedAccounts = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.accountId));
+    const usedCwds = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.cwd));
+    let freeSlots = Math.max(0, 2 - this.activeRuns.size);
+
+    const runStoreCommand = (action: WorkspaceCommand) => {
+      const baseVersion = this.store.snapshot().version;
+      const res = this.store.command({ id: randomUUID(), baseVersion, action });
+      if (!res.duplicate) this.onStateChange?.(res.version);
+      return res;
+    };
+
+    for (const candidate of candidates) {
+      const latestSnap = this.store.snapshot();
+      const task = latestSnap.state.tasks.find((t) => t.id === candidate.id);
+      if (!task || (task.status !== 'Backlog' && task.status !== 'Ready')) continue;
+
+      if (task.blocked) {
+        skipped.push({ taskId: task.id, reason: 'Task is blocked' });
+        continue;
+      }
+      if (!task.account) {
+        skipped.push({ taskId: task.id, reason: 'No account assigned' });
+        continue;
+      }
+      const unmetDep = task.dependencies.some(
+        (depId) => latestSnap.state.tasks.find((t) => t.id === depId)?.status !== 'Done',
+      );
+      if (unmetDep) {
+        skipped.push({ taskId: task.id, reason: 'Waiting on dependencies' });
+        continue;
+      }
+      const acc = latestSnap.state.accounts.find((a) => a.id === task.account);
+      if (!acc) {
+        skipped.push({ taskId: task.id, reason: 'Assigned account not found' });
+        continue;
+      }
+      if (acc.authState === 'collision-detected') {
+        skipped.push({ taskId: task.id, reason: 'Account identity collision reported' });
+        continue;
+      }
+      if (acc.authState !== 'user-confirmed') {
+        skipped.push({ taskId: task.id, reason: 'Account auth unverified' });
+        continue;
+      }
+      if (acc.quotaStatus === 'limited') {
+        skipped.push({ taskId: task.id, reason: 'Account rate limited (no auto-rotation)' });
+        continue;
+      }
+      if (usedAccounts.has(acc.id)) {
+        skipped.push({ taskId: task.id, reason: 'Account busy' });
+        continue;
+      }
+      if (freeSlots <= 0) {
+        skipped.push({ taskId: task.id, reason: 'All 2 agent slots are busy' });
+        continue;
+      }
+
+      if (task.status === 'Backlog') {
+        runStoreCommand({ type: 'task.move', taskId: task.id, status: 'Ready' });
+        promotedTaskIds.push(task.id);
+      }
+
+      const repoEntry = proj.repositories.find((r) => r.name === task.repo);
+      let refreshedTask = this.store.snapshot().state.tasks.find((t) => t.id === task.id)!;
+      if (repoEntry?.path && !refreshedTask.worktree) {
+        try {
+          runStoreCommand({ type: 'task.worktree.create', taskId: task.id });
+          worktreesCreated.push(task.id);
+        } catch (err) {
+          skipped.push({
+            taskId: task.id,
+            reason: err instanceof DeckError ? err.message : 'Could not create isolated worktree',
+          });
+          continue;
+        }
+        refreshedTask = this.store.snapshot().state.tasks.find((t) => t.id === task.id)!;
+      }
+
+      const rawCwd = refreshedTask.worktree?.path ?? repoEntry?.path ?? prepareProfile(this.store.root, acc.profileId).workspace;
+      if (!existsSync(rawCwd)) {
+        skipped.push({ taskId: task.id, reason: 'Working directory does not exist on disk' });
+        continue;
+      }
+      const cwd = realpathSync(rawCwd);
+      if (usedCwds.has(cwd)) {
+        skipped.push({ taskId: task.id, reason: 'Working directory busy' });
+        continue;
+      }
+
+      let queuedMsg = [...refreshedTask.messages].reverse().find((m) => m.delivery === 'queued');
+      if (!queuedMsg) {
+        const dispatches = this.store.taskDispatches(refreshedTask.id);
+        const hasPriorAttempt = dispatches.some((d) => d.state !== 'cancelled');
+        if (hasPriorAttempt) {
+          skipped.push({ taskId: task.id, reason: 'No new queued instruction' });
+          continue;
+        }
+        const autoPrompt = `Execute task ${refreshedTask.id}: ${refreshedTask.title}\n\n${refreshedTask.description}\n\nAcceptance criteria:\n${refreshedTask.acceptance.map((a) => `- ${a}`).join('\n')}`;
+        const queuedRes = runStoreCommand({ type: 'instruction.queue', taskId: refreshedTask.id, text: autoPrompt });
+        const afterQueue = queuedRes.state.tasks.find((t) => t.id === refreshedTask.id)!;
+        queuedMsg = [...afterQueue.messages].reverse().find((m) => m.delivery === 'queued');
+        if (queuedMsg) queuedTaskIds.push(refreshedTask.id);
+      }
+      if (!queuedMsg) {
+        skipped.push({ taskId: task.id, reason: 'No queued instruction' });
+        continue;
+      }
+
+      const run = this.dispatch({ taskId: refreshedTask.id, dispatchId: queuedMsg.id, workflowMode: 'accept-edits' });
+      dispatchedRuns.push(run);
+      usedAccounts.add(acc.id);
+      usedCwds.add(cwd);
+      freeSlots -= 1;
+    }
+
+    this.lastTickAt = new Date().toISOString();
+    this.lastSummary = `${proj.name}: ${dispatchedRuns.length} dispatched, ${promotedTaskIds.length} promoted, ${skipped.length} skipped`;
+    if (!options?.fromScheduler || dispatchedRuns.length > 0 || promotedTaskIds.length > 0) {
+      this.onRuntimeChange?.();
+    }
+
+    return {
+      projectId,
+      mode,
+      promotedTaskIds,
+      worktreesCreated,
+      queuedTaskIds,
+      dispatchedRuns,
+      skipped,
+    };
+  }
+
+  startScheduler(projectId: string): WorkflowStepResult {
+    const snap = this.store.snapshot();
+    const proj = snap.state.projects.find((p) => p.id === projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    if (this.resolveWorkflowMode(proj) !== 'Automatic') {
+      throw new DeckError('INVALID_COMMAND', 'Set the project workflow mode to Automatic before starting the scheduler.');
+    }
+    this.activeSchedulerProjects.add(projectId);
+    const result = this.runWorkflowStep(projectId);
+    return result;
+  }
+
+  pauseScheduler(projectId: string) {
+    this.activeSchedulerProjects.delete(projectId);
+    const timer = this.schedulerTimers.get(projectId);
+    if (timer) {
+      clearTimeout(timer);
+      this.schedulerTimers.delete(projectId);
+    }
+    this.onRuntimeChange?.();
+  }
+
+  onWorkspaceChanged() {
+    if (this.activeSchedulerProjects.size === 0) return;
+    const snap = this.store.snapshot();
+    let changed = false;
+    for (const projectId of Array.from(this.activeSchedulerProjects)) {
+      const proj = snap.state.projects.find((p) => p.id === projectId);
+      if (!proj || this.resolveWorkflowMode(proj) !== 'Automatic') {
+        this.activeSchedulerProjects.delete(projectId);
+        const timer = this.schedulerTimers.get(projectId);
+        if (timer) {
+          clearTimeout(timer);
+          this.schedulerTimers.delete(projectId);
+        }
+        changed = true;
+        continue;
+      }
+      if (this.activeRuns.size >= 2 || this.ticking.has(projectId) || this.schedulerTimers.has(projectId)) {
+        continue;
+      }
+      const timer = setTimeout(() => {
+        this.schedulerTimers.delete(projectId);
+        if (!this.activeSchedulerProjects.has(projectId) || this.ticking.has(projectId)) return;
+        this.ticking.add(projectId);
+        try {
+          const latestProj = this.store.snapshot().state.projects.find((p) => p.id === projectId);
+          if (latestProj && this.resolveWorkflowMode(latestProj) === 'Automatic') {
+            this.runWorkflowStep(projectId, { fromScheduler: true });
+          } else {
+            this.activeSchedulerProjects.delete(projectId);
+            this.onRuntimeChange?.();
+          }
+        } catch {
+          // Non-fatal background scheduler tick error.
+        } finally {
+          this.ticking.delete(projectId);
+        }
+      }, 40);
+      timer.unref();
+      this.schedulerTimers.set(projectId, timer);
+    }
+    if (changed) {
+      this.onRuntimeChange?.();
+    }
+  }
+
   close() {
     this.loginManager.close();
+    this.checkRunner.close();
+    for (const timer of this.schedulerTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.schedulerTimers.clear();
+    this.activeSchedulerProjects.clear();
     for (const active of this.activeRuns.values()) {
       active.stopping = true;
       active.handle.stop();

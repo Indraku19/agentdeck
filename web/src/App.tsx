@@ -57,9 +57,11 @@ import {
 import {
   columns,
   defaultAccounts,
+  workflowModes,
 } from "./model";
-import type { AccountId, AccountProfile, Page, Status, Task } from "./model";
+import type { AccountId, AccountProfile, Page, Status, Task, WorkflowMode } from "./model";
 import type {
+  CheckRun,
   ContextPacket,
   LoginLaunchResult,
   LoginSessionState,
@@ -168,6 +170,7 @@ type Draft = {
 export function App() {
   const {
     state,
+    version,
     runtime,
     connection,
     saving,
@@ -178,6 +181,12 @@ export function App() {
     reconnect,
     fetchContextPacket,
     fetchTaskChanges,
+    fetchTaskChecks,
+    runTaskCheck,
+    stopTaskCheck,
+    runWorkflowStep,
+    startWorkflowScheduler,
+    pauseWorkflowScheduler,
     fetchProjectIndex,
     launchAccountLogin,
     startAccountLogin,
@@ -208,14 +217,20 @@ export function App() {
   const [newTitle, setNewTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editCriteria, setEditCriteria] = useState("");
+  const [editDependencies, setEditDependencies] = useState<string[]>([]);
   const [newRepo, setNewRepo] = useState("storefront");
   const [newAccount, setNewAccount] = useState<AccountId | null>(null);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectDesc, setNewProjectDesc] = useState("");
   const [newProjectColor, setNewProjectColor] = useState<"mint" | "blue" | "purple">("mint");
-  const [newProjectRepos, setNewProjectRepos] = useState<{ name: string; path: string }[]>([
-    { name: "app", path: "" },
+  const [newProjectMode, setNewProjectMode] = useState<WorkflowMode>("Plan & approve");
+  const [newProjectRepos, setNewProjectRepos] = useState<{ name: string; path: string; checkCommand: string }[]>([
+    { name: "app", path: "", checkCommand: "" },
   ]);
+  const [editProjectName, setEditProjectName] = useState("");
+  const [editProjectDesc, setEditProjectDesc] = useState("");
+  const [editProjectMode, setEditProjectMode] = useState<WorkflowMode>("Plan & approve");
+  const [editProjectRepos, setEditProjectRepos] = useState<{ name: string; path: string; checkCommand: string }[]>([]);
   const [newAccountName, setNewAccountName] = useState("");
   const [newAccountLabel, setNewAccountLabel] = useState("");
   const [newAccountBudget, setNewAccountBudget] = useState("");
@@ -237,6 +252,11 @@ export function App() {
   const [packetLoading, setPacketLoading] = useState(false);
   const [taskChanges, setTaskChanges] = useState<TaskChanges | null>(null);
   const [changesLoading, setChangesLoading] = useState(false);
+  const [taskChecks, setTaskChecks] = useState<CheckRun[]>([]);
+  const [checksLoading, setChecksLoading] = useState(false);
+  const [checkCommandDraft, setCheckCommandDraft] = useState("");
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [workflowBusy, setWorkflowBusy] = useState(false);
   const [projectIndex, setProjectIndex] = useState<ProjectIndexReport | null>(null);
   const [indexLoading, setIndexLoading] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
@@ -273,6 +293,31 @@ export function App() {
   const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
   const activeProjectId = p.id;
   const projectRevision = state.contextRevisions[activeProjectId] ?? 1;
+  const currentWorkflowMode: WorkflowMode = p.workflowMode ?? "Plan & approve";
+  const isSchedulerActive = runtime.scheduler.activeProjectIds.includes(activeProjectId);
+  const defaultPrimaryAccount =
+    state.accounts.find((a) => a.authState === "user-confirmed")?.id ?? state.accounts[0]?.id ?? "";
+  const defaultSecondaryAccount =
+    state.accounts.find((a) => a.id !== defaultPrimaryAccount && a.authState === "user-confirmed")?.id ??
+    state.accounts.find((a) => a.id !== defaultPrimaryAccount)?.id ??
+    defaultPrimaryAccount;
+  const effectivePlannerAccount = state.accounts.some((a) => a.id === plannerAccount)
+    ? plannerAccount
+    : defaultPrimaryAccount;
+  const openEditProject = () => {
+    clearError();
+    setEditProjectName(p.name);
+    setEditProjectDesc(p.description);
+    setEditProjectMode(p.workflowMode ?? "Plan & approve");
+    setEditProjectRepos(
+      p.repositories.map((r) => ({
+        name: r.name,
+        path: r.path ?? "",
+        checkCommand: r.checkCommand ?? "",
+      })),
+    );
+    setDialog("edit-project");
+  };
   const current = state.tasks.find((t) => t.id === selected);
   const currentProject = current
     ? state.projects.find((item) => item.id === current.project) ?? p
@@ -321,6 +366,28 @@ export function App() {
       cancelled = true;
     };
   }, [connection, current?.id, current?.worktree?.path, tab, fetchTaskChanges]);
+  useEffect(() => {
+    if (!current) return;
+    const repoCfg = currentProject.repositories.find((r) => r.name === current.repo);
+    setCheckCommandDraft(repoCfg?.checkCommand ?? "");
+  }, [current?.id, current?.repo, currentProject.id]);
+  useEffect(() => {
+    if (connection !== "connected" || !current || tab !== "Changes") {
+      setTaskChecks([]);
+      return;
+    }
+    let cancelled = false;
+    setChecksLoading(true);
+    void fetchTaskChecks(current.id).then((result) => {
+      if (!cancelled) {
+        setTaskChecks(result);
+        setChecksLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, current?.id, tab, version, runtime.activeChecks.length, fetchTaskChecks]);
   useEffect(() => {
     const targetProject =
       current && tab === "Context"
@@ -429,7 +496,11 @@ export function App() {
     e.preventDefault();
     if (!newProjectName.trim() || !newProjectDesc.trim() || saving) return;
     const repos = newProjectRepos
-      .map((r) => ({ name: r.name.trim(), path: r.path.trim() || null }))
+      .map((r) => ({
+        name: r.name.trim(),
+        path: r.path.trim() || null,
+        checkCommand: r.checkCommand.trim() || null,
+      }))
       .filter((r) => r.name);
     if (!repos.length) return;
     const beforeIds = new Set(state.projects.map((item) => item.id));
@@ -438,6 +509,7 @@ export function App() {
       name: newProjectName.trim(),
       description: newProjectDesc.trim(),
       color: newProjectColor,
+      workflowMode: newProjectMode,
       repositories: repos,
     });
     if (!res.ok) return;
@@ -445,7 +517,8 @@ export function App() {
     setDialog(null);
     setNewProjectName("");
     setNewProjectDesc("");
-    setNewProjectRepos([{ name: "app", path: "" }]);
+    setNewProjectMode("Plan & approve");
+    setNewProjectRepos([{ name: "app", path: "", checkCommand: "" }]);
     if (created) switchProject(created.id);
     setToast("Project created and saved to SQLite.");
   }
@@ -469,30 +542,30 @@ export function App() {
   }
   function generatePlan(e: FormEvent) {
     e.preventDefault();
-    if (!goal.trim()) return;
+    if (!goal.trim() || !effectivePlannerAccount) return;
     setDrafts([
       {
         title: goal.trim(),
         repo: p.repos[0],
-        account: plannerAccount,
+        account: effectivePlannerAccount,
         depends: false,
       },
       {
         title: "Implement the supporting API contract",
         repo: p.repos[1] ?? p.repos[0],
-        account: "work",
+        account: defaultSecondaryAccount,
         depends: false,
       },
       {
         title: "Add integration and edge-case coverage",
         repo: p.repos[1] ?? p.repos[0],
-        account: "personal",
+        account: effectivePlannerAccount,
         depends: true,
       },
       {
         title: "Review changes and document the handoff",
         repo: p.repos[0],
-        account: "work",
+        account: defaultSecondaryAccount,
         depends: true,
       },
     ]);
@@ -517,7 +590,9 @@ export function App() {
   function openHandoff(task: Task) {
     const rev = state.contextRevisions[task.project] ?? 1;
     const proj = state.projects.find((item) => item.id === task.project) ?? p;
-    setHandoffAccount(task.account === "personal" ? "work" : "personal");
+    const nextAcc =
+      state.accounts.find((a) => a.id !== task.account)?.id ?? defaultPrimaryAccount;
+    setHandoffAccount(nextAcc);
     setHandoffText(
       `Goal: ${task.title}\n\nProject: ${proj.name}\nRepository: ${task.repo}\nContext revision: ${rev}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
     );
@@ -820,48 +895,156 @@ export function App() {
                     <h1>{p.name}</h1>
                     <p>{p.description}</p>
                   </div>
-                  <button
-                    className="agent-capacity"
-                    onClick={() => setDialog("agents")}
-                  >
-                    <span className="avatar-stack">
-                      {state.accounts.slice(0, 2).map((acc) => (
-                        <Avatar key={acc.id} account={acc.id} accountsList={state.accounts} />
-                      ))}
+                  <div className="title-actions">
+                    <button
+                      className="button subtle"
+                      onClick={openEditProject}
+                      title="Configure project repositories, check commands, and workflow mode"
+                    >
+                      <Settings2 size={14} />
+                      Project settings
+                    </button>
+                    <button
+                      className="agent-capacity"
+                      onClick={() => setDialog("agents")}
+                    >
+                      <span className="avatar-stack">
+                        {state.accounts.slice(0, 2).map((acc) => (
+                          <Avatar key={acc.id} account={acc.id} accountsList={state.accounts} />
+                        ))}
+                      </span>
+                      <span>
+                        <strong>
+                          {runtime.activeRuns.length}
+                          <span>/2</span>
+                        </strong>{" "}
+                        running
+                      </span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              </section>
+              {(() => {
+                const readyCount = tasks.filter(
+                  (t) =>
+                    (t.status === "Backlog" || t.status === "Ready") &&
+                    !t.blocked &&
+                    t.account &&
+                    !t.dependencies.some(
+                      (depId) => state.tasks.find((item) => item.id === depId)?.status !== "Done",
+                    ),
+                ).length;
+                const waitingDeps = tasks.filter(
+                  (t) =>
+                    (t.status === "Backlog" || t.status === "Ready") &&
+                    t.dependencies.some(
+                      (depId) => state.tasks.find((item) => item.id === depId)?.status !== "Done",
+                    ),
+                ).length;
+                return (
+                  <section className="orchestrator-bar">
+                    <span className="orchestrator-icon">
+                      <Workflow size={18} />
                     </span>
-                    <span>
+                    <div>
                       <strong>
-                        {runtime.activeRuns.length}
-                        <span>/2</span>
-                      </strong>{" "}
-                      running
-                    </span>
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              </section>
-              <section className="orchestrator-bar">
-                <span className="orchestrator-icon">
-                  <Sparkles size={18} />
-                </span>
-                <div>
-                  <strong>A goal. A plan. Your agents on it.</strong>
-                  <span>
-                    Let your orchestrator turn the next idea into a shared
-                    backlog.
-                  </span>
-                </div>
-                <button
-                  className="button orchestrator-button"
-                  onClick={() => {
-                    setGoal("");
-                    setDialog("plan");
-                  }}
-                >
-                  <Sparkles size={14} />
-                  Plan work
-                </button>
-              </section>
+                        {currentWorkflowMode}
+                        {isSchedulerActive && (
+                          <span className="badge mint" style={{ marginLeft: "8px" }}>
+                            Auto active
+                          </span>
+                        )}
+                      </strong>
+                      <span>
+                        {readyCount} DAG-ready · {waitingDeps} waiting on dependencies ·{" "}
+                        {runtime.activeChecks.length} check{runtime.activeChecks.length === 1 ? "" : "s"} running
+                      </span>
+                    </div>
+                    <div className="workflow-controls">
+                      <select
+                        aria-label="Project workflow mode"
+                        className="workflow-select"
+                        disabled={saving || workflowBusy}
+                        value={currentWorkflowMode}
+                        onChange={async (e) => {
+                          const nextMode = e.target.value as WorkflowMode;
+                          if (nextMode !== "Automatic" && isSchedulerActive) {
+                            await pauseWorkflowScheduler(activeProjectId);
+                          }
+                          const res = await execute({
+                            type: "workflow.mode.set",
+                            projectId: activeProjectId,
+                            mode: nextMode,
+                          });
+                          if (res.ok) setToast(`${p.name} workflow set to ${nextMode}.`);
+                        }}
+                      >
+                        {workflowModes.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      {currentWorkflowMode === "Plan & approve" && (
+                        <button
+                          className="button primary"
+                          disabled={workflowBusy || saving}
+                          onClick={async () => {
+                            setWorkflowBusy(true);
+                            const result = await runWorkflowStep(activeProjectId);
+                            setWorkflowBusy(false);
+                            if (result) {
+                              setToast(
+                                `Workflow step: ${result.dispatchedRuns.length} dispatched, ${result.promotedTaskIds.length} promoted, ${result.skipped.length} skipped.`,
+                              );
+                            }
+                          }}
+                        >
+                          <Play size={14} />
+                          {workflowBusy ? "Dispatching…" : "Run ready batch"}
+                        </button>
+                      )}
+                      {currentWorkflowMode === "Automatic" && (
+                        <button
+                          className={`button ${isSchedulerActive ? "subtle" : "primary"}`}
+                          disabled={workflowBusy || saving}
+                          onClick={async () => {
+                            setWorkflowBusy(true);
+                            if (isSchedulerActive) {
+                              const ok = await pauseWorkflowScheduler(activeProjectId);
+                              setWorkflowBusy(false);
+                              if (ok) setToast(`Automatic scheduler paused for ${p.name}.`);
+                            } else {
+                              const result = await startWorkflowScheduler(activeProjectId);
+                              setWorkflowBusy(false);
+                              if (result) {
+                                setToast(
+                                  `Automatic scheduler started: ${result.dispatchedRuns.length} dispatched, ${result.skipped.length} waiting.`,
+                                );
+                              }
+                            }
+                          }}
+                        >
+                          {isSchedulerActive ? <Pause size={14} /> : <Play size={14} />}
+                          {isSchedulerActive ? "Pause scheduler" : "Start scheduler"}
+                        </button>
+                      )}
+                      <button
+                        className="button orchestrator-button"
+                        onClick={() => {
+                          setGoal("");
+                          setMode(currentWorkflowMode);
+                          setDialog("plan");
+                        }}
+                      >
+                        <Sparkles size={14} />
+                        Plan work
+                      </button>
+                    </div>
+                  </section>
+                );
+              })()}
               <div className="board-toolbar">
                 <div className="board-tab">
                   <LayoutGrid size={15} />
@@ -1855,6 +2038,7 @@ export function App() {
                     onClick={() => {
                       setEditDescription(current.description);
                       setEditCriteria(current.acceptance.join("\n"));
+                      setEditDependencies([...current.dependencies]);
                       setDialog("edit-task");
                     }}
                   >
@@ -2155,29 +2339,151 @@ export function App() {
                     </div>
                   </>
                 )}
-                <h3>Recorded checks</h3>
-                {current.checks > 0 ? (
-                  <div className="check-result">
-                    <CircleCheck size={19} />
-                    <div>
-                      <strong>
-                        {current.checks} checks in the demo snapshot
-                      </strong>
-                      <p>
-                        Sample evidence only. No test commands were executed by
-                        this UI.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="empty-evidence">
-                    <CircleDashed size={22} />
-                    <strong>No checks recorded</strong>
-                    <p>
-                      An agent’s message is not evidence that checks passed.
-                    </p>
-                  </div>
-                )}
+                <h3>Recorded checks ({current.checks} passed)</h3>
+                {(() => {
+                  const linkedRepo = currentProject.repositories.find((r) => r.name === current.repo);
+                  const activeCheck = runtime.activeChecks.find((c) => c.taskId === current.id);
+                  const hasCwd = Boolean(current.worktree?.path || linkedRepo?.path);
+                  return (
+                    <>
+                      {hasCwd ? (
+                        <form
+                          className="check-runner-box"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (checkBusy || activeCheck) return;
+                            const cmd = checkCommandDraft.trim() || linkedRepo?.checkCommand?.trim() || "";
+                            if (!cmd) {
+                              setToast("Enter a check command (e.g. npm test).");
+                              return;
+                            }
+                            setCheckBusy(true);
+                            const started = await runTaskCheck(current.id, cmd);
+                            setCheckBusy(false);
+                            if (started) {
+                              setToast(`Check started for ${current.id}: ${started.command}`);
+                              const refreshed = await fetchTaskChecks(current.id);
+                              setTaskChecks(refreshed);
+                            }
+                          }}
+                        >
+                          <div className="check-runner-row">
+                            <input
+                              aria-label="Check command"
+                              placeholder={linkedRepo?.checkCommand || "e.g. npm test"}
+                              value={checkCommandDraft}
+                              onChange={(e) => setCheckCommandDraft(e.target.value)}
+                              maxLength={500}
+                            />
+                            {activeCheck ? (
+                              <button
+                                type="button"
+                                className="button danger"
+                                onClick={async () => {
+                                  if (await stopTaskCheck(activeCheck.checkId)) {
+                                    setToast(`Stop signal sent to check for ${current.id}.`);
+                                  }
+                                }}
+                              >
+                                <Square size={13} />
+                                Stop check
+                              </button>
+                            ) : (
+                              <button
+                                type="submit"
+                                className="button primary"
+                                disabled={checkBusy || (!checkCommandDraft.trim() && !linkedRepo?.checkCommand?.trim())}
+                              >
+                                <Play size={13} />
+                                {checkBusy ? "Starting…" : "Run check"}
+                              </button>
+                            )}
+                          </div>
+                          <div className="check-preset-row">
+                            {["npm test", "npm run check", "npm run build"].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="text-button"
+                                onClick={() => setCheckCommandDraft(preset)}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                            <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                              Runs in {current.worktree ? current.worktree.branch : "linked repo"}
+                            </span>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="notice">
+                          <Terminal size={17} />
+                          <p>
+                            Link a local Git repository in{" "}
+                            <button type="button" className="text-button" onClick={openEditProject}>
+                              Project settings
+                            </button>{" "}
+                            to execute and record real test checks.
+                          </p>
+                        </div>
+                      )}
+                      {checksLoading && taskChecks.length === 0 ? (
+                        <div className="notice">
+                          <LoaderCircle size={17} className="spin" />
+                          <p>Loading recorded check runs…</p>
+                        </div>
+                      ) : taskChecks.length > 0 ? (
+                        <div className="check-run-list">
+                          {taskChecks.map((check) => (
+                            <div className="check-run-card" key={check.id}>
+                              <div className="check-run-head">
+                                <span
+                                  className={`badge ${
+                                    check.status === "passed"
+                                      ? "mint"
+                                      : check.status === "running"
+                                        ? "neutral"
+                                        : "amber"
+                                  }`}
+                                >
+                                  {check.status}
+                                </span>
+                                <code>{check.command}</code>
+                                <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                                  {check.durationMs !== null ? `${check.durationMs}ms · ` : ""}
+                                  {formatTime(check.startedAt)}
+                                </span>
+                              </div>
+                              {check.outputPreview && (
+                                <details className="check-output-details" open={check.status === "failed" || check.status === "timed-out"}>
+                                  <summary>
+                                    Output preview{check.truncated ? " (truncated)" : ""}
+                                    {check.exitCode !== null ? ` · exit ${check.exitCode}` : ""}
+                                  </summary>
+                                  <pre className="diff-preview check-output-pre">{check.outputPreview}</pre>
+                                </details>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : current.checks > 0 ? (
+                        <div className="check-result">
+                          <CircleCheck size={19} />
+                          <div>
+                            <strong>{current.checks} checks in the demo snapshot</strong>
+                            <p>Sample evidence only. Run a real check command above to record live verification.</p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="empty-evidence">
+                          <CircleDashed size={22} />
+                          <strong>No checks recorded</strong>
+                          <p>An agent’s message is not evidence that checks passed.</p>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
             {tab === "Context" && (
@@ -2284,6 +2590,7 @@ export function App() {
                   .split("\n")
                   .map((v) => v.trim())
                   .filter(Boolean),
+                ...(current.status !== "Done" ? { dependencies: editDependencies } : {}),
               },
             });
             if (!res.ok) return;
@@ -2313,6 +2620,39 @@ export function App() {
               required
             />
           </label>
+          {current && current.status !== "Done" && (
+            <div className="dep-picker">
+              <span className="dep-picker-label">Dependencies (must be Done before starting)</span>
+              <div className="dep-picker-list">
+                {state.tasks
+                  .filter((item) => item.project === current.project && item.id !== current.id)
+                  .map((item) => {
+                    const checked = editDependencies.includes(item.id);
+                    return (
+                      <label className="checkbox-label" key={item.id}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setEditDependencies((prev) =>
+                              e.target.checked
+                                ? [...prev, item.id]
+                                : prev.filter((id) => id !== item.id),
+                            )
+                          }
+                        />
+                        <span>
+                          <code>{item.id}</code> · {item.title} ({item.status})
+                        </span>
+                      </label>
+                    );
+                  })}
+                {state.tasks.filter((item) => item.project === current.project && item.id !== current.id).length === 0 && (
+                  <p className="muted" style={{ fontSize: "11px" }}>No other tasks in this project yet.</p>
+                )}
+              </div>
+            </div>
+          )}
           <div className="dialog-footer">
             <span>Saved to workspace.db</span>
             <button
@@ -2434,7 +2774,7 @@ export function App() {
             <label>
               Planner account
               <select
-                value={plannerAccount}
+                value={effectivePlannerAccount}
                 onChange={(e) => setPlannerAccount(e.target.value as AccountId)}
               >
                 {state.accounts.map((a) => (
@@ -2578,7 +2918,7 @@ export function App() {
               {
                 title: "New task",
                 repo: p.repos[0],
-                account: "personal",
+                account: defaultPrimaryAccount,
                 depends: false,
               },
             ])
@@ -3409,6 +3749,19 @@ export function App() {
               maxLength={500}
             />
           </label>
+          <label>
+            Workflow mode
+            <select
+              value={newProjectMode}
+              onChange={(e) => setNewProjectMode(e.target.value as WorkflowMode)}
+            >
+              {workflowModes.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="repo-inputs">
             <div className="brief-heading">
               <h3>Repositories</h3>
@@ -3416,7 +3769,7 @@ export function App() {
                 type="button"
                 className="text-button"
                 onClick={() =>
-                  setNewProjectRepos((prev) => [...prev, { name: "", path: "" }])
+                  setNewProjectRepos((prev) => [...prev, { name: "", path: "", checkCommand: "" }])
                 }
               >
                 <Plus size={13} />
@@ -3424,7 +3777,7 @@ export function App() {
               </button>
             </div>
             {newProjectRepos.map((repo, index) => (
-              <div className="repo-input-row" key={index}>
+              <div className="repo-input-row repo-input-row-3" key={index}>
                 <input
                   aria-label={`Repository ${index + 1} name`}
                   placeholder="repo-name"
@@ -3446,6 +3799,18 @@ export function App() {
                     setNewProjectRepos((prev) =>
                       prev.map((item, i) =>
                         i === index ? { ...item, path: e.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  aria-label={`Repository ${index + 1} default check command`}
+                  placeholder="npm test (optional)"
+                  value={repo.checkCommand}
+                  onChange={(e) =>
+                    setNewProjectRepos((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, checkCommand: e.target.value } : item,
                       ),
                     )
                   }
@@ -3553,10 +3918,163 @@ export function App() {
         )}
       </Modal>
       <Modal
+        wide
+        open={dialog === "edit-project"}
+        onClose={() => setDialog(null)}
+        title={`Project settings · ${p.name}`}
+        description="Configure local Git paths, default check commands, and workflow automation mode."
+      >
+        <form
+          className="dialog-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editProjectName.trim() || !editProjectDesc.trim() || saving) return;
+            const repos = editProjectRepos
+              .map((r) => ({
+                name: r.name.trim(),
+                path: r.path.trim() || null,
+                checkCommand: r.checkCommand.trim() || null,
+              }))
+              .filter((r) => r.name);
+            if (!repos.length) return;
+            const res = await execute({
+              type: "project.update",
+              projectId: p.id,
+              name: editProjectName.trim(),
+              description: editProjectDesc.trim(),
+              workflowMode: editProjectMode,
+              repositories: repos,
+            });
+            if (!res.ok) return;
+            if (editProjectMode !== "Automatic" && isSchedulerActive) {
+              await pauseWorkflowScheduler(p.id);
+            }
+            setDialog(null);
+            setToast(`Updated settings for ${editProjectName.trim()}.`);
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <div className="form-grid">
+            <label>
+              Project name
+              <input
+                autoFocus
+                value={editProjectName}
+                onChange={(e) => setEditProjectName(e.target.value)}
+                required
+                maxLength={80}
+              />
+            </label>
+            <label>
+              Workflow mode
+              <select
+                value={editProjectMode}
+                onChange={(e) => setEditProjectMode(e.target.value as WorkflowMode)}
+              >
+                {workflowModes.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Project brief
+            <textarea
+              value={editProjectDesc}
+              onChange={(e) => setEditProjectDesc(e.target.value)}
+              required
+              maxLength={500}
+            />
+          </label>
+          <div className="repo-inputs">
+            <div className="brief-heading">
+              <h3>Repositories & default check commands</h3>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() =>
+                  setEditProjectRepos((prev) => [...prev, { name: "", path: "", checkCommand: "" }])
+                }
+              >
+                <Plus size={13} />
+                Add repository
+              </button>
+            </div>
+            {editProjectRepos.map((repo, index) => (
+              <div className="repo-input-row repo-input-row-3" key={index}>
+                <input
+                  aria-label={`Edit repository ${index + 1} name`}
+                  placeholder="repo-name"
+                  value={repo.name}
+                  onChange={(e) =>
+                    setEditProjectRepos((prev) =>
+                      prev.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)),
+                    )
+                  }
+                  required
+                />
+                <input
+                  aria-label={`Edit repository ${index + 1} local path`}
+                  placeholder="/abs/path/to/git-repo (optional)"
+                  value={repo.path}
+                  onChange={(e) =>
+                    setEditProjectRepos((prev) =>
+                      prev.map((item, i) => (i === index ? { ...item, path: e.target.value } : item)),
+                    )
+                  }
+                />
+                <input
+                  aria-label={`Edit repository ${index + 1} check command`}
+                  placeholder="npm test (optional)"
+                  value={repo.checkCommand}
+                  onChange={(e) =>
+                    setEditProjectRepos((prev) =>
+                      prev.map((item, i) =>
+                        i === index ? { ...item, checkCommand: e.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                {editProjectRepos.length > 1 && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove repository ${index + 1}`}
+                    onClick={() =>
+                      setEditProjectRepos((prev) => prev.filter((_, i) => i !== index))
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="dialog-footer">
+            <span>Git paths are validated on the local service</span>
+            <button
+              className="button primary"
+              disabled={saving || !editProjectName.trim() || !editProjectDesc.trim()}
+              type="submit"
+            >
+              <Check size={14} />
+              {saving ? "Saving…" : "Save project"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
         open={dialog === "reset"}
         onClose={() => setDialog(null)}
         title="Reset the sample workspace?"
-        description="This only resets sample tasks, conversations, queues, context packets, and preferences stored in workspace.db. Real accounts, files, and the CLI metadata.db are untouched."
+        description="This resets sample projects, tasks, conversations, queues, check runs, and context packets in workspace.db. Your registered accounts, login confirmations, CLI profiles, and real files are preserved."
       >
         {error && (
           <div className="dialog-alert" role="alert">
