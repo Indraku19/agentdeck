@@ -3,14 +3,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
-import type { Cmux } from '../cmux.ts';
-import { DeckError } from '../errors.ts';
-import { AgyPrintAdapter } from './agy-adapter.ts';
-import type { RuntimeAdapter } from './agy-adapter.ts';
-import { WorkspaceRuntime } from './runtime.ts';
-import type { QuotaFetcher } from './quota.ts';
-import { pickFolderFromFinder } from './picker.ts';
-import type { FolderPicker } from './picker.ts';
+import type { Cmux } from '../cli/cmux.ts';
+import { DeckError } from '../core/errors.ts';
+import { AgyPrintAdapter } from '../runtime/providers/agy-adapter.ts';
+import type { RuntimeAdapter } from '../runtime/providers/agy-adapter.ts';
+import { WorkspaceRuntime } from '../runtime/runtime.ts';
+import type { QuotaFetcher } from '../runtime/providers/agy-quota.ts';
+import { pickFolderFromFinder } from '../fs/picker.ts';
+import type { FolderPicker } from '../fs/picker.ts';
 import { WorkspaceStore } from './store.ts';
 import {
   parseCheckRunBody,

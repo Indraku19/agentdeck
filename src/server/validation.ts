@@ -1,7 +1,7 @@
-import { DeckError } from '../errors.ts';
-import { agentRoles, columns, workflowModes } from '../../shared/workspace.ts';
-import type { AccountId, AgentRole, AuthGateState, WorkflowMode } from '../../shared/workspace.ts';
-import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/commands.ts';
+import { DeckError } from '../core/errors.ts';
+import { agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
+import type { AccountId, AgentRole, AuthGateState, WorkflowMode } from '../../shared/types/workspace.ts';
+import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/types/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
 export function object(value: unknown): Record<string, unknown> {
@@ -403,7 +403,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'task.move':
       keys(data, ['type', 'taskId', 'status']);
       if (!columns.includes(data.status as never)) invalid();
-      return { type, taskId: text(data.taskId, 80), status: data.status as import('../../shared/workspace.ts').Status };
+      return { type, taskId: text(data.taskId, 80), status: data.status as import('../../shared/types/workspace.ts').Status };
     case 'task.blocker':
       keys(data, ['type', 'taskId', 'blocked']);
       if (typeof data.blocked !== 'boolean') invalid();

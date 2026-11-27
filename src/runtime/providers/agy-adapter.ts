@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import type { ContextPacket } from '../../shared/commands.ts';
-import { doctor, executable } from '../doctor.ts';
-import { DeckError } from '../errors.ts';
-import { candidateEnvironment, prepareProfile } from '../profiles.ts';
-import { redactSecrets } from './validation.ts';
+import type { ContextPacket } from '../../../shared/types/commands.ts';
+import { doctor, executable } from '../../core/doctor.ts';
+import { DeckError } from '../../core/errors.ts';
+import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
+import { redactSecrets } from '../../server/validation.ts';
 
 export type AgyCapabilities = {
   agyAvailable: boolean;

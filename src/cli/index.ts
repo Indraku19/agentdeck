@@ -1,13 +1,13 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { doctor, executable } from './doctor.ts';
-import { prepare, prepareProfile } from './profiles.ts';
+import { doctor, executable } from '../core/doctor.ts';
+import { prepare, prepareProfile } from '../core/profiles.ts';
 import { plan } from './poc.ts';
-import { Store } from './store.ts';
+import { Store } from './cli-store.ts';
 import { Cmux } from './cmux.ts';
 import { Manager } from './manager.ts';
-import { DeckError } from './errors.ts';
+import { DeckError } from '../core/errors.ts';
 
 const help = `AgentDeck — experimental local CLI
 
@@ -39,7 +39,7 @@ try {
     'confirmed-closed':{type:'boolean'},
   }, allowPositionals:true, strict:true });
   const [command,...args] = positionals;
-  const root = resolve(values['data-dir'] ?? fileURLToPath(new URL('../.agentdeck',import.meta.url)));
+  const root = resolve(values['data-dir'] ?? fileURLToPath(new URL('../../.agentdeck',import.meta.url)));
   if (values.help || !command) { console.log(help); }
   else {
     const argCount: Record<string, number> = {doctor:0,init:0,prepare:0,plan:0,profiles:0,'profile-add':1,start:1,sessions:0,focus:1,stop:1,reconcile:0,'resolve-unknown':1};

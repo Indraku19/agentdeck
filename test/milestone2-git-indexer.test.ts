@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { createWorkspaceService } from '../src/workspace/http.ts';
-import type { ContextPacket, ProjectIndexReport, TaskChanges, WorkspaceCommand, WorkspaceEnvelope } from '../shared/commands.ts';
+import { createWorkspaceService } from '../src/server/http.ts';
+import type { ContextPacket, ProjectIndexReport, TaskChanges, WorkspaceCommand, WorkspaceEnvelope } from '../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-m2-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

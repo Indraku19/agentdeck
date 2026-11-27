@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import type { Project } from '../../shared/workspace.ts';
-import type { IndexedRepoSummary, ProjectIndexReport } from '../../shared/commands.ts';
-import { DeckError } from '../errors.ts';
+import type { Project } from '../../shared/types/workspace.ts';
+import type { IndexedRepoSummary, ProjectIndexReport } from '../../shared/types/commands.ts';
+import { DeckError } from '../core/errors.ts';
 import { isSensitivePath } from './git.ts';
-import { redactSecrets } from './validation.ts';
+import { redactSecrets } from '../server/validation.ts';
 
 const IGNORED_DIRS = new Set([
   '.git',

@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import type { LiveAccountQuota, ProviderQuotaBucket, ProviderQuotaGroup } from '../../shared/commands.ts';
-import { executable } from '../doctor.ts';
-import { candidateEnvironment, prepareProfile } from '../profiles.ts';
-import { redactSecrets } from './validation.ts';
+import type { LiveAccountQuota, ProviderQuotaBucket, ProviderQuotaGroup } from '../../../shared/types/commands.ts';
+import { executable } from '../../core/doctor.ts';
+import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
+import { redactSecrets } from '../../server/validation.ts';
 
 const DEFAULT_QUOTA_TIMEOUT_MS = 15_000;
 const MAX_OUTPUT_BYTES = 131_072;

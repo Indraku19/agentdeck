@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { privateDirectory, profilePaths } from './profiles.ts';
-import { DeckError } from './errors.ts';
+import { privateDirectory, profilePaths } from '../core/profiles.ts';
+import { DeckError } from '../core/errors.ts';
 
 export type SessionState = 'launching' | 'workspace-open' | 'closed' | 'failed' | 'unknown';
 export type Session = { id: string; profile_id: string; cwd: string; workspace_id: string | null; window_id: string | null; surface_id: string | null; state: SessionState; created_at: string; updated_at: string };

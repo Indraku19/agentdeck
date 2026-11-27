@@ -4,9 +4,9 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { WorkspaceStore } from '../src/workspace/store.ts';
-import { formatTurnPrompt } from '../src/workspace/agy-adapter.ts';
-import { formatRoomTurnPrompt } from '../src/workspace/room.ts';
+import { WorkspaceStore } from '../src/server/store.ts';
+import { formatTurnPrompt } from '../src/runtime/providers/agy-adapter.ts';
+import { formatRoomTurnPrompt } from '../src/runtime/room.ts';
 
 function makeTempRoot(prefix = 'agentdeck-ctx-edit-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

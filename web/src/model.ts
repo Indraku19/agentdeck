@@ -1,1 +1,1 @@
-export * from "../../shared/workspace.ts";
+export * from "../../shared/index.ts";

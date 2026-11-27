@@ -64,7 +64,7 @@ import type {
   ProjectIndexReport,
   RoomMessage,
   TaskChanges,
-} from "../../shared/commands.ts";
+} from "../../shared/types/commands.ts";
 import { useWorkspace } from "./useWorkspace";
 import {
   Avatar,

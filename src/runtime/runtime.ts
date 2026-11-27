@@ -1,21 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { Cmux } from '../cmux.ts';
-import { executable } from '../doctor.ts';
-import { DeckError } from '../errors.ts';
-import { candidateCommand, shellQuote } from '../poc.ts';
-import { prepareProfile, profilePaths } from '../profiles.ts';
-import type { ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
-import type { Project, Task, WorkflowMode } from '../../shared/workspace.ts';
-import { formatTurnPrompt } from './agy-adapter.ts';
-import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
+import { Cmux } from '../cli/cmux.ts';
+import { executable } from '../core/doctor.ts';
+import { DeckError } from '../core/errors.ts';
+import { candidateCommand, shellQuote } from '../cli/poc.ts';
+import { prepareProfile, profilePaths } from '../core/profiles.ts';
+import type { ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/types/commands.ts';
+import type { Project, Task, WorkflowMode } from '../../shared/types/workspace.ts';
+import { formatTurnPrompt } from './providers/agy-adapter.ts';
+import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
 import { CheckRunner } from './checks.ts';
-import { OfficialLoginManager } from './login.ts';
-import { fetchLiveAccountQuota } from './quota.ts';
-import type { QuotaFetcher } from './quota.ts';
+import { OfficialLoginManager } from './providers/agy-login.ts';
+import { fetchLiveAccountQuota } from './providers/agy-quota.ts';
+import type { QuotaFetcher } from './providers/agy-quota.ts';
 import { GroupRoomCoordinator } from './room.ts';
 import type { QueuedAgentInfo } from './room.ts';
-import type { WorkspaceStore } from './store.ts';
+import type { WorkspaceStore } from '../server/store.ts';
 
 type ActiveRunRecord = {
   summary: ActiveRunSummary;

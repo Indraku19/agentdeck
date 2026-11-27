@@ -1,0 +1,174 @@
+export const columns = [
+  "Backlog",
+  "Ready",
+  "In progress",
+  "Review",
+  "Done",
+] as const;
+export type Status = (typeof columns)[number];
+
+export const workflowModes = [
+  "Manual workflow",
+  "Plan & approve",
+  "Automatic",
+] as const;
+export type WorkflowMode = (typeof workflowModes)[number];
+
+export type Page =
+  | "Board"
+  | "Team room"
+  | "Conversations"
+  | "Context"
+  | "Activity"
+  | "Accounts"
+  | "Agent presets"
+  | "Settings";
+
+export type AccountId = string;
+
+export const agentRoles = [
+  "orchestrator",
+  "developer",
+  "reviewer",
+  "custom",
+] as const;
+export type AgentRole = (typeof agentRoles)[number];
+
+export type WorkspaceAgent = {
+  id: string;
+  handle: string;
+  name: string;
+  role: AgentRole;
+  accountId: AccountId;
+  specialty: string;
+  systemPrompt: string;
+  color: "mint" | "blue" | "purple";
+  active: boolean;
+};
+
+export type AuthGateState = "unverified" | "user-confirmed" | "collision-detected";
+export type QuotaStatus = "ok" | "warning" | "limited" | "unknown";
+
+export type AccountProfile = {
+  id: AccountId;
+  profileId: string;
+  name: string;
+  email: string;
+  letter: string;
+  color: "mint" | "blue" | "purple";
+  provider: "antigravity";
+  authState: AuthGateState;
+  verifiedAt?: string;
+  agyVersion?: string;
+  tokenBudget?: number | null;
+  limit5hTokens?: number | null;
+  limitWeeklyTokens?: number | null;
+  proExpiresAt?: string | null;
+  quotaStatus: QuotaStatus;
+  quotaResetAt?: string | null;
+  quotaNote?: string | null;
+};
+
+export type MessageDelivery =
+  | "queued"
+  | "dispatching"
+  | "running"
+  | "completed"
+  | "failed"
+  | "rate-limited"
+  | "cancelled"
+  | "context-approved"
+  | "unknown";
+
+export type MessageUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  model?: string;
+};
+
+export type Message = {
+  id: string;
+  role: "user" | "agent" | "system";
+  text: string;
+  revision: number;
+  time: string;
+  account?: AccountId | null;
+  delivery?: MessageDelivery;
+  contextId?: string;
+  usage?: MessageUsage;
+};
+
+export type TaskWorktree = {
+  path: string;
+  branch: string;
+  repoPath: string;
+  createdAt: string;
+};
+
+export type Repository = {
+  name: string;
+  path: string | null;
+  defaultBranch?: string;
+  checkCommand?: string | null;
+};
+
+export type ProjectContext = {
+  brief: string;
+  workingRules: string[];
+  architectureDecisions: string;
+  exclusions: string[];
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  short: string;
+  color: "mint" | "blue" | "purple";
+  repos: string[];
+  repositories: Repository[];
+  description: string;
+  workflowMode?: WorkflowMode;
+  isSample?: boolean;
+  context?: ProjectContext;
+};
+
+export type Task = {
+  id: string;
+  project: string;
+  title: string;
+  description: string;
+  status: Status;
+  priority: "High" | "Medium" | "Low";
+  repo: string;
+  account: AccountId | null;
+  agentId?: string | null;
+  tags: string[];
+  dependencies: string[];
+  blocked?: string;
+  checks: number;
+  acceptance: string[];
+  messages: Message[];
+  contextRevision: number;
+  worktree?: TaskWorktree;
+  conversationId?: string;
+};
+
+export type Activity = {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  account?: AccountId | null;
+};
+
+export type State = {
+  accounts: AccountProfile[];
+  agents: WorkspaceAgent[];
+  projects: Project[];
+  tasks: Task[];
+  activity: Activity[];
+  notifications: boolean;
+  compact: boolean;
+  contextRevisions: Record<string, number>;
+};

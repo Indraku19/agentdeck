@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { ActiveLoginSummary, LoginFlowPhase, LoginSessionState } from '../../shared/commands.ts';
-import { executable } from '../doctor.ts';
-import { DeckError } from '../errors.ts';
-import { candidateEnvironment, prepareProfile } from '../profiles.ts';
-import { redactSecrets } from './validation.ts';
+import type { ActiveLoginSummary, LoginFlowPhase, LoginSessionState } from '../../../shared/types/commands.ts';
+import { executable } from '../../core/doctor.ts';
+import { DeckError } from '../../core/errors.ts';
+import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
+import { redactSecrets } from '../../server/validation.ts';
 
 const MAX_AUTH_CHARS = 16_384;
 const MAX_ERROR_TAIL_CHARS = 4_096;

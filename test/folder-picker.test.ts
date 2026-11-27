@@ -5,11 +5,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { inspectPickedFolder } from '../src/workspace/picker.ts';
-import type { FolderPicker } from '../src/workspace/picker.ts';
-import { createWorkspaceService } from '../src/workspace/http.ts';
-import type { RuntimeAdapter, StartTurnInput } from '../src/workspace/agy-adapter.ts';
-import type { FolderPickResult } from '../shared/commands.ts';
+import { inspectPickedFolder } from '../src/fs/picker.ts';
+import type { FolderPicker } from '../src/fs/picker.ts';
+import { createWorkspaceService } from '../src/server/http.ts';
+import type { RuntimeAdapter, StartTurnInput } from '../src/runtime/providers/agy-adapter.ts';
+import type { FolderPickResult } from '../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-picker-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

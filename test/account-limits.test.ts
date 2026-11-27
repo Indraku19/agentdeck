@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { WorkspaceStore } from '../src/workspace/store.ts';
+import { WorkspaceStore } from '../src/server/store.ts';
 
 function makeTempRoot(prefix = 'agentdeck-limits-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

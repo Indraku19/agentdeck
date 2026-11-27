@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/commands.ts';
-import { parseMentions, resolveProjectContext } from '../../shared/workspace.ts';
-import type { Project, Task, WorkspaceAgent } from '../../shared/workspace.ts';
-import { DeckError } from '../errors.ts';
-import { prepareProfile } from '../profiles.ts';
-import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
-import type { WorkspaceStore } from './store.ts';
+import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/types/commands.ts';
+import { parseMentions, resolveProjectContext } from '../../shared/index.ts';
+import type { Project, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
+import { DeckError } from '../core/errors.ts';
+import { prepareProfile } from '../core/profiles.ts';
+import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
+import type { WorkspaceStore } from '../server/store.ts';
 
 const MAX_ROOM_HISTORY_IN_PROMPT = 20;
 
