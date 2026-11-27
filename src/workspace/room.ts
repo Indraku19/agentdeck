@@ -750,6 +750,50 @@ export class GroupRoomCoordinator {
     return { createdTasks, message: updatedMsg };
   }
 
+  announceDelegation(input: {
+    projectId: string;
+    header: string;
+    tasks: Task[];
+  }): number | null {
+    if (input.tasks.length === 0) return null;
+    const snap = this.store.snapshot();
+    const pm =
+      snap.state.agents.find((a) => a.active && a.role === 'orchestrator') ??
+      snap.state.agents.find((a) => a.active) ??
+      snap.state.agents[0];
+    if (!pm) return null;
+
+    const lines = [input.header];
+    for (const task of input.tasks) {
+      const assignedAgent =
+        (task.agentId ? snap.state.agents.find((a) => a.id === task.agentId) : undefined) ??
+        snap.state.agents.find((a) => a.active && a.role !== 'orchestrator' && a.accountId === task.account) ??
+        snap.state.agents.find((a) => a.accountId === task.account);
+      const tag = assignedAgent ? `@${assignedAgent.handle}` : task.account ?? 'unassigned';
+      lines.push(`- ${tag} [${task.repo}] (${task.id}): ${task.title}`);
+    }
+    const text = lines.join('\n');
+    const msg: RoomMessage = {
+      id: randomUUID(),
+      projectId: input.projectId,
+      senderType: 'agent',
+      agentId: pm.id,
+      accountId: pm.accountId,
+      senderName: pm.name,
+      senderHandle: pm.handle,
+      senderRole: pm.role,
+      kind: 'delegation',
+      text,
+      mentions: parseMentions(text),
+      delegatedTaskIds: input.tasks.map((t) => t.id),
+      delivery: 'completed',
+      time: new Date().toISOString(),
+    };
+    const nextVersion = this.store.appendRoomMessage(msg);
+    this.onStateChange?.(nextVersion);
+    return nextVersion;
+  }
+
   stopProjectTurns(projectId: string) {
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
       if (this.pendingQueue[i].projectId === projectId) {

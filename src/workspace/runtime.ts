@@ -653,6 +653,18 @@ export class WorkspaceRuntime {
       freeSlots -= 1;
     }
 
+    if (dispatchedRuns.length > 0) {
+      const postSnap = this.store.snapshot();
+      const dispatchedTasks = dispatchedRuns
+        .map((r) => postSnap.state.tasks.find((t) => t.id === r.taskId))
+        .filter((t): t is Task => Boolean(t));
+      this.room.announceDelegation({
+        projectId,
+        header: `Workflow dispatched ${dispatchedRuns.length} task${dispatchedRuns.length === 1 ? '' : 's'} (${mode}):`,
+        tasks: dispatchedTasks,
+      });
+    }
+
     this.lastTickAt = new Date().toISOString();
     this.lastSummary = `${proj.name}: ${dispatchedRuns.length} dispatched, ${promotedTaskIds.length} promoted, ${skipped.length} skipped`;
     if (!options?.fromScheduler || dispatchedRuns.length > 0 || promotedTaskIds.length > 0) {
@@ -747,6 +759,14 @@ export class WorkspaceRuntime {
 
   createTasksFromRoomMessage(projectId: string, messageId: string) {
     return this.room.createTasksFromMessage(projectId, messageId);
+  }
+
+  announcePlanDelegation(projectId: string, goal: string, tasks: Task[]): number | null {
+    return this.room.announceDelegation({
+      projectId,
+      header: `Approved plan: ${goal}`,
+      tasks,
+    });
   }
 
   stopRoomTurns(projectId: string) {

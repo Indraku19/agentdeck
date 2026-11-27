@@ -388,8 +388,20 @@ export function createWorkspaceService(options: {
         }
         if (url.pathname === '/api/commands' && req.method === 'POST') {
           const input = await readJsonBody(req);
-          const snapshot = store.command(input);
+          const beforeTaskIds = new Set(store.snapshot().state.tasks.map(t => t.id));
+          let snapshot = store.command(input);
           if (!snapshot.duplicate) {
+            const actionObj = (input as { action?: { type?: unknown; project?: unknown; goal?: unknown } })?.action;
+            if (
+              actionObj?.type === 'plan.approve' &&
+              typeof actionObj.project === 'string' &&
+              typeof actionObj.goal === 'string'
+            ) {
+              const createdTasks = snapshot.state.tasks.filter(t => !beforeTaskIds.has(t.id));
+              if (runtime.announcePlanDelegation(actionObj.project, actionObj.goal, createdTasks) !== null) {
+                snapshot = { ...store.snapshot(), duplicate: false };
+              }
+            }
             runtime.onWorkspaceChanged();
           }
           const envelope = { ...snapshot, runtime: runtime.status() };
