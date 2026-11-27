@@ -431,6 +431,9 @@ export function createWorkspaceService(options: {
         'CAPACITY',
         'WORKDIR_COLLISION',
         'ACCOUNT_EXISTS',
+        'AGENT_EXISTS',
+        'AGENT_HANDLE_EXISTS',
+        'LAST_AGENT',
         'LOGIN_IN_PROGRESS',
         'LOGIN_NOT_ACTIVE',
         'DEPENDENCY_CYCLE',
@@ -446,7 +449,7 @@ export function createWorkspaceService(options: {
               ? 503
               : conflictCodes.includes(safe.code)
                 ? 409
-                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND'].includes(safe.code)
+                : ['TASK_NOT_FOUND', 'CONTEXT_NOT_FOUND', 'PROJECT_NOT_FOUND', 'ACCOUNT_NOT_FOUND', 'AGENT_NOT_FOUND', 'RUN_NOT_FOUND', 'CHECK_NOT_FOUND'].includes(safe.code)
                   ? 404
                   : ['SERVICE_ERROR', 'UNSAFE_DB', 'DB_VERSION', 'DATA_INVALID'].includes(safe.code)
                     ? 500

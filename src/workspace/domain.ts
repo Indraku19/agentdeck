@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { hasDependencyCycle, initialState, transitionError } from '../../shared/workspace.ts';
-import type { AccountProfile, Project, Repository, State, Task, TaskWorktree } from '../../shared/workspace.ts';
+import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, transitionError } from '../../shared/workspace.ts';
+import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/commands.ts';
 import { DeckError } from '../errors.ts';
 
@@ -93,6 +93,20 @@ function generateAccountIds(name: string, existing: AccountProfile[], explicitId
   return { id, profileId };
 }
 
+function generateAgentId(handle: string, existing: WorkspaceAgent[], explicitId?: string): string {
+  if (explicitId) {
+    if (existing.some(a => a.id === explicitId)) throw new DeckError('AGENT_EXISTS', 'An agent with this ID already exists.');
+    return explicitId;
+  }
+  const base = handle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'agent';
+  let candidate = base;
+  let suffix = 2;
+  while (existing.some(a => a.id === candidate)) {
+    candidate = `${base.slice(0, 20)}-${suffix++}`;
+  }
+  return candidate;
+}
+
 export function applyCommand(source: State, command: WorkspaceCommand, commandId: string, runtimeContext?: RuntimeContext): { state: State; effects: Effects } {
   let state = structuredClone(source);
   const effects: Effects = { contexts: [], dispatches: [] };
@@ -111,6 +125,11 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     const acc = state.accounts.find(a => a.id === accountId);
     if (!acc) throw new DeckError('ACCOUNT_NOT_FOUND', 'Account not found.');
     return acc;
+  };
+  const requireAgent = (agentId: string) => {
+    const ag = state.agents.find(a => a.id === agentId);
+    if (!ag) throw new DeckError('AGENT_NOT_FOUND', 'Agent not found.');
+    return ag;
   };
   const requireRepoInProject = (proj: Project, repo: string) => {
     if (!proj.repos.includes(repo)) throw new DeckError('INVALID_COMMAND', 'Repository does not belong to this project.');
@@ -213,6 +232,63 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       activity('Account limit cleared', `${acc.name} (${acc.profileId})`);
       break;
     }
+    case 'agent.create': {
+      const acc = requireAccount(command.accountId);
+      if (state.agents.some(a => a.handle === command.handle)) {
+        throw new DeckError('AGENT_HANDLE_EXISTS', `Handle @${command.handle} is already used by another agent.`);
+      }
+      const id = generateAgentId(command.handle, state.agents, command.id);
+      const colors: Array<'mint' | 'blue' | 'purple'> = ['mint', 'blue', 'purple'];
+      const newAgent: WorkspaceAgent = {
+        id,
+        handle: command.handle,
+        name: command.name,
+        role: command.role,
+        accountId: acc.id,
+        specialty: command.specialty ?? `${command.role} agent on ${acc.name}`,
+        systemPrompt:
+          command.systemPrompt ??
+          `You are ${command.name} (@${command.handle}), a ${command.role} agent running on Gemini account ${acc.name}.`,
+        color: command.color ?? colors[state.agents.length % colors.length],
+        active: command.active ?? true,
+      };
+      state.agents.push(newAgent);
+      activity('Agent created', `${newAgent.name} (@${newAgent.handle}) · ${acc.name}`);
+      break;
+    }
+    case 'agent.update': {
+      const ag = requireAgent(command.agentId);
+      if (command.handle !== undefined && command.handle !== ag.handle) {
+        if (state.agents.some(a => a.id !== ag.id && a.handle === command.handle)) {
+          throw new DeckError('AGENT_HANDLE_EXISTS', `Handle @${command.handle} is already used by another agent.`);
+        }
+        ag.handle = command.handle;
+      }
+      if (command.accountId !== undefined) {
+        requireAccount(command.accountId);
+        ag.accountId = command.accountId;
+      }
+      if (command.name !== undefined) ag.name = command.name;
+      if (command.role !== undefined) ag.role = command.role;
+      if (command.specialty !== undefined) ag.specialty = command.specialty;
+      if (command.systemPrompt !== undefined) ag.systemPrompt = command.systemPrompt;
+      if (command.color !== undefined) ag.color = command.color;
+      if (command.active !== undefined) ag.active = command.active;
+      activity('Agent updated', `${ag.name} (@${ag.handle})`);
+      break;
+    }
+    case 'agent.delete': {
+      const ag = requireAgent(command.agentId);
+      if (state.agents.length <= 1) {
+        throw new DeckError('LAST_AGENT', 'At least one agent must remain in the workspace.');
+      }
+      state.agents = state.agents.filter(a => a.id !== ag.id);
+      for (const t of state.tasks) {
+        if (t.agentId === ag.id) t.agentId = null;
+      }
+      activity('Agent removed', `${ag.name} (@${ag.handle})`);
+      break;
+    }
     case 'project.create': {
       const id = generateProjectId(command.name, state.projects, command.id);
       const repositories = buildRepositories(command.repositories, runtimeContext?.validatedRepos);
@@ -276,8 +352,20 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     case 'task.create': {
       const proj = requireProject(command.project);
       requireRepoInProject(proj, command.repo);
-      if (command.account !== null) requireAccount(command.account);
-      const task = newTask(command.project, command.title, command.repo, command.account);
+      let resolvedAccount = command.account;
+      let resolvedAgentId: string | null | undefined;
+      if (command.agentId !== undefined) {
+        if (command.agentId === null) {
+          resolvedAgentId = null;
+        } else {
+          const ag = requireAgent(command.agentId);
+          resolvedAgentId = ag.id;
+          resolvedAccount = ag.accountId;
+        }
+      }
+      if (resolvedAccount !== null) requireAccount(resolvedAccount);
+      const task = newTask(command.project, command.title, command.repo, resolvedAccount);
+      if (resolvedAgentId !== undefined) task.agentId = resolvedAgentId;
       if (command.dependencies?.length) {
         for (const depId of command.dependencies) {
           requireTask(depId);
@@ -290,25 +378,37 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'task.update': {
       const task = requireTask(command.taskId);
-      if ('account' in command.patch && command.patch.account !== undefined && command.patch.account !== null) {
-        requireAccount(command.patch.account);
+      const patch = { ...command.patch };
+      if ('agentId' in patch) {
+        if (patch.agentId === null) {
+          patch.agentId = null;
+        } else if (patch.agentId !== undefined) {
+          const ag = requireAgent(patch.agentId);
+          patch.account = ag.accountId;
+        }
       }
-      if ('account' in command.patch && task.account !== command.patch.account) {
+      if ('account' in patch && patch.account !== undefined && patch.account !== null) {
+        requireAccount(patch.account);
+      }
+      if ('account' in patch && task.account !== patch.account) {
         if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
         if (task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the account of an active task or conversation.');
+        if (!('agentId' in patch)) {
+          patch.agentId = null;
+        }
       }
-      if ((command.patch.description || command.patch.acceptance || command.patch.dependencies !== undefined) && task.status === 'Done') {
+      if ((patch.description || patch.acceptance || patch.dependencies !== undefined) && task.status === 'Done') {
         throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its acceptance criteria.');
       }
-      if ('dependencies' in command.patch && command.patch.dependencies !== undefined) {
-        for (const depId of command.patch.dependencies) {
+      if ('dependencies' in patch && patch.dependencies !== undefined) {
+        for (const depId of patch.dependencies) {
           requireTask(depId);
         }
-        if (hasDependencyCycle(state.tasks, task.id, command.patch.dependencies)) {
+        if (hasDependencyCycle(state.tasks, task.id, patch.dependencies)) {
           throw new DeckError('DEPENDENCY_CYCLE', 'Task dependencies cannot form a cycle.');
         }
       }
-      Object.assign(task, command.patch);
+      Object.assign(task, patch);
       activity('Task details updated', task.id);
       break;
     }
@@ -375,6 +475,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       effects.contexts.push(context);
       task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for Gemini · ${destAcc.name}. A fresh conversation will start on this account without copying native history.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
       task.account = command.account;
+      task.agentId = null;
       task.blocked = undefined;
       task.conversationId = undefined;
       task.contextRevision = context.revision;
@@ -417,6 +518,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'workspace.reset': {
       const preservedAccounts = structuredClone(state.accounts);
+      const preservedAgents = structuredClone(state.agents);
       state = structuredClone(initialState);
       if (preservedAccounts.length > 0) {
         state.accounts = preservedAccounts;
@@ -428,6 +530,14 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
           if (validIds.has(accId)) return accId;
           return accId === 'work' ? fallbackSecondary : fallbackPrimary;
         };
+        if (preservedAgents.length > 0) {
+          state.agents = preservedAgents.map(ag => ({
+            ...ag,
+            accountId: validIds.has(ag.accountId) ? ag.accountId : fallbackPrimary,
+          }));
+        } else {
+          state.agents = buildDefaultAgentsForAccounts(preservedAccounts);
+        }
         for (const t of state.tasks) {
           t.account = remapAccount(t.account);
           for (const m of t.messages) {
@@ -438,7 +548,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         }
       }
       effects.reset = true;
-      activity('Sample workspace restored', 'Sample projects, tasks, and queues were reset. Accounts, CLI profiles, and real files are preserved.');
+      activity('Sample workspace restored', 'Sample projects, tasks, and queues were reset. Accounts, agents, CLI profiles, and real files are preserved.');
       break;
     }
   }

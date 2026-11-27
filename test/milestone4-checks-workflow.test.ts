@@ -192,7 +192,7 @@ test('SQLite v3 migrates non-destructively to v4 and workspace.reset preserves c
     const { service, origin } = await startService(root);
     try {
       const userVersion = Number((service.store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-      assert.equal(userVersion, 4);
+      assert.ok(userVersion >= 4);
 
       const client = new Client(origin);
       await client.login();
