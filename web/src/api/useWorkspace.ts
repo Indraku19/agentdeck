@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { initialState } from './model';
+import { initialState } from '../model';
 import type {
   ActiveRoomTurnSummary,
   ActiveRunSummary,
@@ -14,8 +14,8 @@ import type {
   WorkflowStepResult,
   WorkspaceCommand,
   WorkspaceEnvelope,
-} from '../../shared/types/commands.ts';
-import type { Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
+} from '../../../shared/types/commands.ts';
+import type { Task, WorkspaceAgent } from '../../../shared/types/workspace.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';

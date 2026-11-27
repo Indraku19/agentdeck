@@ -5,8 +5,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
-import type { Page, Project } from "../model";
-import type { ConnectionState } from "../useWorkspace";
+import type { Page, Project } from "../../model";
+import type { ConnectionState } from "../../api/useWorkspace";
 
 export function Topbar({
   collapsed,

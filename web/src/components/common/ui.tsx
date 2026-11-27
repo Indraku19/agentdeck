@@ -8,21 +8,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { defaultAccounts } from "../model";
-import type { AccountId, AccountProfile, Status } from "../model";
-
-export const formatTime = (value: string) => {
-  if (/^\d{2}:\d{2}$/.test(value)) return value;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
-
-export const statusClass = (status: Status) =>
-  status.toLowerCase().replaceAll(" ", "-");
+import { defaultAccounts } from "../../model";
+import type { AccountId, AccountProfile, Status } from "../../model";
+import { statusClass } from "../../lib/format";
 
 export function StatusIcon({
   status,
