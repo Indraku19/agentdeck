@@ -54,6 +54,9 @@ export type AccountProfile = {
   verifiedAt?: string;
   agyVersion?: string;
   tokenBudget?: number | null;
+  limit5hTokens?: number | null;
+  limitWeeklyTokens?: number | null;
+  proExpiresAt?: string | null;
   quotaStatus: QuotaStatus;
   quotaResetAt?: string | null;
   quotaNote?: string | null;
@@ -581,7 +584,17 @@ export function isState(value: unknown): value is State {
         ["ok", "warning", "limited", "unknown"].includes(a.quotaStatus) &&
         (a.tokenBudget === undefined ||
           a.tokenBudget === null ||
-          (Number.isInteger(a.tokenBudget) && a.tokenBudget > 0)),
+          (Number.isInteger(a.tokenBudget) && a.tokenBudget > 0)) &&
+        (a.limit5hTokens === undefined ||
+          a.limit5hTokens === null ||
+          (Number.isInteger(a.limit5hTokens) && a.limit5hTokens > 0)) &&
+        (a.limitWeeklyTokens === undefined ||
+          a.limitWeeklyTokens === null ||
+          (Number.isInteger(a.limitWeeklyTokens) && a.limitWeeklyTokens > 0)) &&
+        (a.proExpiresAt === undefined ||
+          a.proExpiresAt === null ||
+          (typeof a.proExpiresAt === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(a.proExpiresAt))),
     )
   ) {
     return false;

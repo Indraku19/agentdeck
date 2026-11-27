@@ -171,6 +171,9 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         provider: 'antigravity',
         authState: 'unverified',
         tokenBudget: command.tokenBudget ?? null,
+        limit5hTokens: command.limit5hTokens ?? null,
+        limitWeeklyTokens: command.limitWeeklyTokens ?? null,
+        proExpiresAt: command.proExpiresAt ?? null,
         quotaStatus: 'unknown',
         quotaResetAt: null,
         quotaNote: null,
@@ -189,6 +192,9 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (command.label !== undefined) acc.email = command.label;
       if (command.color !== undefined) acc.color = command.color;
       if (command.tokenBudget !== undefined) acc.tokenBudget = command.tokenBudget;
+      if (command.limit5hTokens !== undefined) acc.limit5hTokens = command.limit5hTokens;
+      if (command.limitWeeklyTokens !== undefined) acc.limitWeeklyTokens = command.limitWeeklyTokens;
+      if (command.proExpiresAt !== undefined) acc.proExpiresAt = command.proExpiresAt;
       activity('Account settings updated', acc.name);
       break;
     }

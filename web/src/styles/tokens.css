@@ -1,0 +1,72 @@
+:root {
+  /* Obsidian Instrument Deck — Elevation Ladder */
+  --bg-canvas: #0b0d10;
+  --bg-rail: #0f1217;
+  --bg-surface: #141820;
+  --bg-surface-raised: #1a1f29;
+  --bg-surface-overlay: #202633;
+  --bg-well: rgba(255, 255, 255, 0.022);
+
+  /* Hairline Borders & Inner Specular Highlights */
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-focus: rgba(52, 211, 153, 0.65);
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --text-primary: #eef1f6;
+  --text-secondary: #a2abb9;
+  --text-muted: #6f7887;
+  --text-faint: #525b69;
+
+  /* Semantic Accents */
+  --accent: #34d399;
+  --accent-hover: #4adeaa;
+  --accent-ink: #041d15;
+  --accent-surface: rgba(52, 211, 153, 0.11);
+  --accent-border: rgba(52, 211, 153, 0.28);
+
+  --amber: #f5b952;
+  --amber-surface: rgba(245, 185, 82, 0.12);
+  --amber-border: rgba(245, 185, 82, 0.30);
+
+  --violet: #a78bfa;
+  --violet-surface: rgba(167, 139, 250, 0.12);
+  --violet-border: rgba(167, 139, 250, 0.28);
+
+  --blue: #60a5fa;
+  --blue-surface: rgba(96, 165, 250, 0.12);
+  --blue-border: rgba(96, 165, 250, 0.28);
+
+  --danger: #f87171;
+  --danger-surface: rgba(248, 113, 113, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.32);
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 11px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  /* Elevation Shadows */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.09);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 110ms;
+  --dur-base: 170ms;
+  --dur-drawer: 220ms;
+
+  /* Shell Geometry */
+  --sidebar: 236px;
+  --topbar-h: 48px;
+  --statusbar-h: 28px;
+}

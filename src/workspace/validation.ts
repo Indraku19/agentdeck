@@ -147,6 +147,32 @@ function parseTokenBudget(value: unknown): number | null {
   }
   return value;
 }
+function parseWindowLimit(value: unknown, max: number, label: string): number | null {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1000 || value > max) {
+    invalid(`${label} must be null or an integer between 1,000 and ${max.toLocaleString()}.`);
+  }
+  return value;
+}
+function parseIsoDateOnly(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') invalid('Pro expiration date must be a YYYY-MM-DD string or null.');
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) invalid('Pro expiration date must use YYYY-MM-DD format.');
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() + 1 !== month ||
+    utc.getUTCDate() !== day
+  ) {
+    invalid('Pro expiration date is not a valid calendar date.');
+  }
+  return trimmed;
+}
 export function parseDispatchItem(input: unknown): { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' } {
   const data = object(input);
   keys(data, ['taskId', 'dispatchId', 'workflowMode']);
@@ -195,7 +221,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
   const type = data.type;
   switch (type) {
     case 'account.create': {
-      keys(data, ['type', 'id', 'name', 'label', 'color', 'tokenBudget']);
+      keys(data, ['type', 'id', 'name', 'label', 'color', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown account color.');
       return {
@@ -205,10 +231,13 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         ...(data.label !== undefined ? { label: text(data.label, 120) } : {}),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
         ...(data.tokenBudget !== undefined ? { tokenBudget: parseTokenBudget(data.tokenBudget) } : {}),
+        ...(data.limit5hTokens !== undefined ? { limit5hTokens: parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit') } : {}),
+        ...(data.limitWeeklyTokens !== undefined ? { limitWeeklyTokens: parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit') } : {}),
+        ...(data.proExpiresAt !== undefined ? { proExpiresAt: parseIsoDateOnly(data.proExpiresAt) } : {}),
       };
     }
     case 'account.update': {
-      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'tokenBudget']);
+      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const result: Extract<WorkspaceCommand, { type: 'account.update' }> = {
         type,
         accountId: account(data.accountId)!,
@@ -220,6 +249,9 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         result.color = data.color as 'mint' | 'blue' | 'purple';
       }
       if ('tokenBudget' in data) result.tokenBudget = parseTokenBudget(data.tokenBudget);
+      if ('limit5hTokens' in data) result.limit5hTokens = parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit');
+      if ('limitWeeklyTokens' in data) result.limitWeeklyTokens = parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit');
+      if ('proExpiresAt' in data) result.proExpiresAt = parseIsoDateOnly(data.proExpiresAt);
       if (Object.keys(result).length === 2) invalid();
       return result;
     }

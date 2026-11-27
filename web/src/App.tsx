@@ -1,63 +1,46 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import {
   Activity as ActivityIcon,
-  ArrowUp,
-  ArrowDown,
-  Bell,
+  AlertCircle,
   BookOpen,
   Box,
+  Calendar,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronRight,
-  Circle,
   CircleCheck,
   CircleDashed,
-  CircleDot,
-  Clock3,
-  Code2,
-  Command,
   CornerDownLeft,
   ExternalLink,
   FileCode2,
   FileText,
-  Flag,
   FolderGit2,
   GitBranch,
-  GripVertical,
-  Layers,
   LayoutGrid,
-  ListFilter,
   LoaderCircle,
   LockKeyhole,
   Maximize2,
   MessageSquare,
-  MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Settings2,
   ShieldCheck,
   Sparkles,
   Square,
-  SquareArrowOutUpRight,
   Terminal,
   Trash2,
   Users,
   Workflow,
   X,
-  AlertCircle,
 } from "lucide-react";
 import {
   agentRoles,
   columns,
-  defaultAccounts,
   workflowModes,
 } from "./model";
 import type {
@@ -80,96 +63,107 @@ import type {
   TaskChanges,
 } from "../../shared/commands.ts";
 import { useWorkspace } from "./useWorkspace";
+import {
+  Avatar,
+  DiffView,
+  formatTime,
+  GeminiMark,
+  Modal,
+  PageHeading,
+  statusClass,
+  StatusIcon,
+} from "./components/ui";
+import { Sidebar } from "./components/Sidebar";
+import { Topbar } from "./components/Topbar";
+import { StatusBar } from "./components/StatusBar";
+import { BoardHeader } from "./components/BoardHeader";
+import { TaskCard } from "./components/TaskCard";
+import { Conversation } from "./components/Conversation";
+import { ChatMarkdown } from "./components/ChatMarkdown";
 
-const formatTime = (value: string) => {
-  if (/^\d{2}:\d{2}$/.test(value)) return value;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleTimeString("en-GB", {
+function formatExactResetTime(iso: string | null): string | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms) || ms <= 0) return undefined;
+  return new Date(ms).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
     hour: "2-digit",
     minute: "2-digit",
   });
-};
-const statusClass = (status: Status) =>
-  status.toLowerCase().replaceAll(" ", "-");
-function StatusIcon({ status, size = 14 }: { status: Status; size?: number }) {
-  const Icon =
-    status === "Done"
-      ? CircleCheck
-      : status === "In progress"
-        ? CircleDot
-        : status === "Review"
-          ? CircleDashed
-          : status === "Ready"
-            ? Circle
-            : CircleDashed;
-  return <Icon size={size} className={`status-icon ${statusClass(status)}`} />;
 }
-function Avatar({
-  account,
-  accountsList = defaultAccounts,
-  small = false,
-}: {
-  account: AccountId | null;
-  accountsList?: AccountProfile[];
-  small?: boolean;
-}) {
-  const a = accountsList.find((a) => a.id === account);
-  return a ? (
-    <span
-      className={`avatar ${a.color} ${small ? "small" : ""}`}
-      title={`Gemini · ${a.name}`}
-    >
-      {a.letter}
-    </span>
-  ) : (
-    <span
-      className={`avatar unassigned ${small ? "small" : ""}`}
-      title="Unassigned"
-    >
-      <Users size={small ? 11 : 13} />
-    </span>
-  );
+
+function formatResetCountdown(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso) - Date.now();
+  if (Number.isNaN(ms) || ms <= 0) return null;
+  const totalMinutes = Math.max(1, Math.round(ms / 60_000));
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  if (days > 0) return `resets ${days}d ${hours}h`;
+  if (hours > 0) return `resets ${hours}h ${mins}m`;
+  return `resets ${mins}m`;
 }
-function Modal({
-  open,
-  onClose,
-  title,
-  description,
-  children,
-  wide = false,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  description: string;
-  children: ReactNode;
-  wide?: boolean;
-}) {
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(v) => {
-        if (!v) onClose();
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className={`dialog ${wide ? "wide" : ""}`}>
-          <div className="dialog-heading">
-            <div>
-              <Dialog.Title>{title}</Dialog.Title>
-              <Dialog.Description>{description}</Dialog.Description>
-            </div>
-            <Dialog.Close className="icon-button" aria-label="Close dialog">
-              <X size={18} />
-            </Dialog.Close>
-          </div>
-          {children}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+
+function formatProExpiry(isoDate: string | null | undefined): {
+  label: string;
+  countdown: string;
+  tone: "mint" | "amber" | "danger" | "neutral";
+  isSet: boolean;
+} {
+  if (!isoDate) {
+    return {
+      label: "Pro expiry not set",
+      countdown: "Set date",
+      tone: "neutral",
+      isSet: false,
+    };
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) {
+    return {
+      label: `Pro until ${isoDate}`,
+      countdown: "Active",
+      tone: "neutral",
+      isSet: true,
+    };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const targetUtc = Date.UTC(year, month - 1, day);
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((targetUtc - todayUtc) / 86_400_000);
+  const formatted = new Date(year, month - 1, day).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+
+  if (diffDays < 0) {
+    return {
+      label: `Pro expired ${formatted}`,
+      countdown: `${Math.abs(diffDays)}d ago`,
+      tone: "danger",
+      isSet: true,
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      label: `Pro until ${formatted}`,
+      countdown: "Today",
+      tone: "amber",
+      isSet: true,
+    };
+  }
+  return {
+    label: `Pro until ${formatted}`,
+    countdown: `${diffDays}d left`,
+    tone: diffDays <= 7 ? "amber" : "mint",
+    isSet: true,
+  };
 }
 
 type Draft = {
@@ -213,6 +207,7 @@ export function App() {
     createTasksFromRoomMessage,
     stopRoomTurns,
     clearRoomMessages,
+    refreshAccountQuota,
   } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
@@ -250,12 +245,13 @@ export function App() {
   const [editProjectRepos, setEditProjectRepos] = useState<{ name: string; path: string; checkCommand: string }[]>([]);
   const [newAccountName, setNewAccountName] = useState("");
   const [newAccountLabel, setNewAccountLabel] = useState("");
-  const [newAccountBudget, setNewAccountBudget] = useState("");
+  const [newAccountProExpires, setNewAccountProExpires] = useState("");
   const [editAccountId, setEditAccountId] = useState<string | null>(null);
   const [editAccountName, setEditAccountName] = useState("");
   const [editAccountLabel, setEditAccountLabel] = useState("");
   const [editAccountColor, setEditAccountColor] = useState<"mint" | "blue" | "purple">("mint");
-  const [editAccountBudget, setEditAccountBudget] = useState("");
+  const [editAccountProExpires, setEditAccountProExpires] = useState("");
+  const [quotaRefreshing, setQuotaRefreshing] = useState(false);
   const [newAgentHandle, setNewAgentHandle] = useState("");
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentRole, setNewAgentRole] = useState<AgentRole>("developer");
@@ -329,8 +325,13 @@ export function App() {
     setEditAccountName(acc.name);
     setEditAccountLabel(acc.email);
     setEditAccountColor(acc.color);
-    setEditAccountBudget(acc.tokenBudget ? String(acc.tokenBudget) : "");
+    setEditAccountProExpires(acc.proExpiresAt ?? "");
     setDialog("edit-account");
+  };
+  const triggerQuotaRefresh = async (accountId?: string) => {
+    setQuotaRefreshing(true);
+    await refreshAccountQuota(accountId);
+    setQuotaRefreshing(false);
   };
   const openAddAgent = () => {
     clearError();
@@ -500,6 +501,26 @@ export function App() {
     };
   }, [dialog, loginAccountId, loginFlow?.flowId, loginFlow?.phase, getAccountLoginStatus]);
   useEffect(() => {
+    if (page !== "Accounts" || connection !== "connected") return;
+    const now = Date.now();
+    const needsSync = state.accounts.some((acc) => {
+      if (acc.authState !== "user-confirmed") return false;
+      const live = runtime.liveQuotaByAccount?.[acc.id];
+      if (!live) return true;
+      const fetchedAtMs = Date.parse(live.fetchedAt);
+      return Number.isNaN(fetchedAtMs) || now - fetchedAtMs > 60_000;
+    });
+    if (!needsSync) return;
+    let cancelled = false;
+    setQuotaRefreshing(true);
+    void refreshAccountQuota().then(() => {
+      if (!cancelled) setQuotaRefreshing(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [page, connection, state.accounts, runtime.liveQuotaByAccount, refreshAccountQuota]);
+  useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       const input =
         e.target instanceof HTMLElement &&
@@ -514,6 +535,9 @@ export function App() {
       } else if (e.key === "n" && !input && !dialog) {
         e.preventDefault();
         setDialog("new");
+      } else if (e.key === "?" && !input && !dialog) {
+        e.preventDefault();
+        setDialog("shortcuts");
       }
     };
     document.addEventListener("keydown", handle);
@@ -589,26 +613,6 @@ export function App() {
       if (!overrideText) setRoomInput("");
       await refreshRoom(project);
     }
-  }
-
-  function renderRoomText(text: string) {
-    return text.split("\n").map((line, lineIdx) => {
-      const parts = line.split(/(@[a-z0-9][a-z0-9_-]{0,23}\b)/gi);
-      return (
-        <div key={lineIdx} className="room-msg-line">
-          {parts.length === 1 && line === "" ? "\u00A0" : null}
-          {parts.map((part, partIdx) =>
-            part.startsWith("@") ? (
-              <span className="room-mention-chip" key={partIdx}>
-                {part}
-              </span>
-            ) : (
-              <span key={partIdx}>{part}</span>
-            ),
-          )}
-        </div>
-      );
-    });
   }
   function openTask(taskId: string, initialTab = "Overview") {
     opener.current = document.activeElement as HTMLElement;
@@ -836,175 +840,40 @@ export function App() {
       <a className="skip-link" href="#main-content">
         Skip to workspace
       </a>
-      <aside className="sidebar">
-        <button
-          className="brand"
-          onClick={() => navigate("Board")}
-          title="AgentDeck home"
-        >
-          <span className="brand-mark">
-            <Layers size={20} />
-          </span>
-          <span>AgentDeck</span>
-          <ChevronDown size={13} />
-        </button>
-        <button
-          className="workspace-search"
-          onClick={() => setDialog("search")}
-        >
-          <Search size={15} />
-          <span>Search anything</span>
-          <kbd>⌘ K</kbd>
-        </button>
-        <div className="nav-label">
-          PROJECTS{" "}
-          <button
-            aria-label="Add project"
-            className="icon-button"
-            onClick={() => setDialog("new-project")}
-          >
-            <Plus size={13} />
-          </button>
-        </div>
-        <div className="project-nav">
-          {state.projects.map((item) => (
-            <button
-              key={item.id}
-              className={`project-link ${activeProjectId === item.id ? "selected" : ""}`}
-              onClick={() => switchProject(item.id)}
-              title={item.name}
-            >
-              <span className={`project-symbol ${item.color}`}>
-                {item.short}
-              </span>
-              <span>{item.name}</span>
-              {activeProjectId === item.id && <ChevronDown size={13} />}
-            </button>
-          ))}
-        </div>
-        <div className="sidebar-rule" />
-        <div className="nav-label">PROJECT</div>
-        <nav aria-label="Project navigation">
-          {(["Board", "Team room", "Conversations", "Context", "Activity"] as Page[]).map(
-            (item) => (
-              <button
-                key={item}
-                className={`nav-link ${page === item ? "active" : ""}`}
-                onClick={() => navigate(item)}
-                title={item}
-              >
-                {navIcon[item]}
-                <span>{item}</span>
-                {item === "Board" && (
-                  <span className="nav-count">
-                    {tasks.filter((t) => t.status !== "Done").length}
-                  </span>
-                )}
-                {item === "Team room" && projectActiveRoomTurns.length > 0 && (
-                  <span className="nav-count">
-                    {projectActiveRoomTurns.length}
-                  </span>
-                )}
-                {item === "Activity" && <span className="nav-dot" />}
-              </button>
-            ),
-          )}
-        </nav>
-        <div className="nav-label workspace-label">WORKSPACE</div>
-        <nav aria-label="Workspace navigation">
-          {(["Accounts", "Agent presets", "Settings"] as Page[]).map((item) => (
-            <button
-              key={item}
-              className={`nav-link ${page === item ? "active" : ""}`}
-              onClick={() => navigate(item)}
-              title={item}
-            >
-              {navIcon[item]}
-              <span>{item === "Agent presets" ? "Agents" : item}</span>
-              {item === "Accounts" && (
-                <span className="nav-count">{state.accounts.length}</span>
-              )}
-              {item === "Agent presets" && (
-                <span className="nav-count">{state.agents.length}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="local-note">
-            <ShieldCheck size={16} />
-            <div>
-              <strong>Yours, locally.</strong>
-              <span>Your workspace stays on this device.</span>
-            </div>
-          </div>
-          <button
-            className="profile-button"
-            onClick={() => navigate("Settings")}
-          >
-            <span className="user-avatar">AD</span>
-            <span>
-              <strong>Personal workspace</strong>
-              <small>
-                {runtime.connected
-                  ? `${runtime.mode} · ${runtime.activeRuns.length}/2 running`
-                  : "SQLite · standby"}
-              </small>
-            </span>
-            <MoreHorizontal size={17} />
-          </button>
-        </div>
-      </aside>
+      <Sidebar
+        projects={state.projects}
+        activeProjectId={activeProjectId}
+        page={page}
+        tasks={tasks}
+        projectActiveRoomTurnsCount={projectActiveRoomTurns.length}
+        accountsCount={state.accounts.length}
+        agentsCount={state.agents.length}
+        runtimeConnected={runtime.connected}
+        runtimeMode={runtime.mode}
+        activeRunsCount={runtime.activeRuns.length}
+        maxConcurrency={runtime.maxConcurrency}
+        navIcon={navIcon}
+        onNavigate={navigate}
+        onSwitchProject={switchProject}
+        onAddProject={() => setDialog("new-project")}
+        onOpenSearch={() => setDialog("search")}
+      />
 
       <div className="workspace">
-        <header className="topbar">
-          <div className="breadcrumbs">
-            <button
-              className="icon-button"
-              onClick={() => setCollapsed(!collapsed)}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {collapsed ? (
-                <PanelLeftOpen size={17} />
-              ) : (
-                <PanelLeftClose size={17} />
-              )}
-            </button>
-            <span className={`project-symbol ${p.color}`}>{p.short}</span>
-            <span>{p.name}</span>
-            <ChevronRight size={13} />
-            <strong>{page}</strong>
-          </div>
-          <div className="topbar-actions">
-            <span
-              className={`demo-badge ${connection === "connected" ? "connected" : connection === "offline" ? "offline" : "connecting"}`}
-            >
-              <span />
-              {saving
-                ? "Saving…"
-                : connection === "connected"
-                  ? runtime.connected
-                    ? `Local service · ${runtime.activeRuns.length}/2 running`
-                    : "Local service · SQLite"
-                  : connection === "connecting"
-                    ? "Connecting…"
-                    : "Offline"}
-            </span>
-            {connection === "offline" && (
-              <button className="button subtle" onClick={reconnect}>
-                Reconnect
-              </button>
-            )}
-            <button
-              className="icon-button"
-              aria-label="Open activity"
-              onClick={() => navigate("Activity")}
-            >
-              <Bell size={17} />
-            </button>
-            <span className="user-avatar small">AD</span>
-          </div>
-        </header>
+        <Topbar
+          collapsed={collapsed}
+          onToggleCollapse={() => setCollapsed(!collapsed)}
+          project={p}
+          page={page}
+          connection={connection}
+          saving={saving}
+          runtimeConnected={runtime.connected}
+          activeRunsCount={runtime.activeRuns.length}
+          maxConcurrency={runtime.maxConcurrency}
+          onReconnect={reconnect}
+          onOpenActivity={() => navigate("Activity")}
+          onOpenShortcuts={() => setDialog("shortcuts")}
+        />
         <main id="main-content" className="main-content">
           {(connection === "offline" || error) && (
             <div
@@ -1051,46 +920,6 @@ export function App() {
           )}
           {page === "Board" && (
             <>
-              <section className="page-heading">
-                <div className="eyebrow">
-                  <span className={`project-symbol ${p.color}`}>{p.short}</span>{" "}
-                  PROJECT WORKSPACE
-                </div>
-                <div className="title-row">
-                  <div>
-                    <h1>{p.name}</h1>
-                    <p>{p.description}</p>
-                  </div>
-                  <div className="title-actions">
-                    <button
-                      className="button subtle"
-                      onClick={openEditProject}
-                      title="Configure project repositories, check commands, and workflow mode"
-                    >
-                      <Settings2 size={14} />
-                      Project settings
-                    </button>
-                    <button
-                      className="agent-capacity"
-                      onClick={() => setDialog("agents")}
-                    >
-                      <span className="avatar-stack">
-                        {state.accounts.slice(0, 2).map((acc) => (
-                          <Avatar key={acc.id} account={acc.id} accountsList={state.accounts} />
-                        ))}
-                      </span>
-                      <span>
-                        <strong>
-                          {runtime.activeRuns.length}
-                          <span>/2</span>
-                        </strong>{" "}
-                        running
-                      </span>
-                      <ChevronRight size={14} />
-                    </button>
-                  </div>
-                </div>
-              </section>
               {(() => {
                 const readyCount = tasks.filter(
                   (t) =>
@@ -1109,204 +938,90 @@ export function App() {
                     ),
                 ).length;
                 return (
-                  <section className="orchestrator-bar">
-                    <span className="orchestrator-icon">
-                      <Workflow size={18} />
-                    </span>
-                    <div>
-                      <strong>
-                        {currentWorkflowMode}
-                        {isSchedulerActive && (
-                          <span className="badge mint" style={{ marginLeft: "8px" }}>
-                            Auto active
-                          </span>
-                        )}
-                      </strong>
-                      <span>
-                        {readyCount} DAG-ready · {waitingDeps} waiting on dependencies ·{" "}
-                        {runtime.activeChecks.length} check{runtime.activeChecks.length === 1 ? "" : "s"} running
-                      </span>
-                    </div>
-                    <div className="workflow-controls">
-                      <select
-                        aria-label="Project workflow mode"
-                        className="workflow-select"
-                        disabled={saving || workflowBusy}
-                        value={currentWorkflowMode}
-                        onChange={async (e) => {
-                          const nextMode = e.target.value as WorkflowMode;
-                          if (nextMode !== "Automatic" && isSchedulerActive) {
-                            await pauseWorkflowScheduler(activeProjectId);
-                          }
-                          const res = await execute({
-                            type: "workflow.mode.set",
-                            projectId: activeProjectId,
-                            mode: nextMode,
-                          });
-                          if (res.ok) setToast(`${p.name} workflow set to ${nextMode}.`);
-                        }}
-                      >
-                        {workflowModes.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                      {currentWorkflowMode === "Plan & approve" && (
-                        <button
-                          className="button primary"
-                          disabled={workflowBusy || saving}
-                          onClick={async () => {
-                            setWorkflowBusy(true);
-                            const result = await runWorkflowStep(activeProjectId);
-                            setWorkflowBusy(false);
-                            if (result) {
-                              setToast(
-                                `Workflow step: ${result.dispatchedRuns.length} dispatched, ${result.promotedTaskIds.length} promoted, ${result.skipped.length} skipped.`,
-                              );
-                            }
-                          }}
-                        >
-                          <Play size={14} />
-                          {workflowBusy ? "Dispatching…" : "Run ready batch"}
-                        </button>
-                      )}
-                      {currentWorkflowMode === "Automatic" && (
-                        <button
-                          className={`button ${isSchedulerActive ? "subtle" : "primary"}`}
-                          disabled={workflowBusy || saving}
-                          onClick={async () => {
-                            setWorkflowBusy(true);
-                            if (isSchedulerActive) {
-                              const ok = await pauseWorkflowScheduler(activeProjectId);
-                              setWorkflowBusy(false);
-                              if (ok) setToast(`Automatic scheduler paused for ${p.name}.`);
-                            } else {
-                              const result = await startWorkflowScheduler(activeProjectId);
-                              setWorkflowBusy(false);
-                              if (result) {
-                                setToast(
-                                  `Automatic scheduler started: ${result.dispatchedRuns.length} dispatched, ${result.skipped.length} waiting.`,
-                                );
-                              }
-                            }
-                          }}
-                        >
-                          {isSchedulerActive ? <Pause size={14} /> : <Play size={14} />}
-                          {isSchedulerActive ? "Pause scheduler" : "Start scheduler"}
-                        </button>
-                      )}
-                      <button
-                        className="button orchestrator-button"
-                        onClick={() => {
-                          setGoal("");
-                          setMode(currentWorkflowMode);
-                          setDialog("plan");
-                        }}
-                      >
-                        <Sparkles size={14} />
-                        Plan work
-                      </button>
-                    </div>
-                  </section>
-                );
-              })()}
-              <div className="board-toolbar">
-                <div className="board-tab">
-                  <LayoutGrid size={15} />
-                  Board<span>{tasks.length}</span>
-                </div>
-                <div className="toolbar-spacer" />
-                <label className="board-search">
-                  <Search size={14} />
-                  <input
-                    aria-label="Search tasks"
-                    placeholder="Search tasks…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button
-                      className="icon-button"
-                      onClick={() => setSearch("")}
-                      aria-label="Clear task search"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </label>
-                <button
-                  className={`button subtle ${filterOpen || filterCount ? "chosen" : ""}`}
-                  onClick={() => setFilterOpen(!filterOpen)}
-                  aria-expanded={filterOpen}
-                >
-                  <ListFilter size={15} />
-                  Filter
-                  {filterCount > 0 && (
-                    <span className="tiny-count">{filterCount}</span>
-                  )}
-                </button>
-                <span className="toolbar-divider" />
-                <button
-                  className="button primary"
-                  onClick={() => setDialog("new")}
-                >
-                  <Plus size={15} />
-                  New task<kbd>N</kbd>
-                </button>
-              </div>
-              {filterOpen && (
-                <div className="filter-row">
-                  <label>
-                    Repository
-                    <select
-                      value={repoFilter}
-                      onChange={(e) => setRepoFilter(e.target.value)}
-                    >
-                      <option value="all">All repositories</option>
-                      {p.repos.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Account
-                    <select
-                      value={accountFilter}
-                      onChange={(e) => setAccountFilter(e.target.value)}
-                    >
-                      <option value="all">All accounts</option>
-                      {state.accounts.map((a) => (
-                        <option value={a.id} key={a.id}>
-                          Gemini · {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Priority
-                    <select
-                      value={priorityFilter}
-                      onChange={(e) => setPriorityFilter(e.target.value)}
-                    >
-                      <option value="all">All priorities</option>
-                      {["High", "Medium", "Low"].map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    className="text-button"
-                    onClick={() => {
+                  <BoardHeader
+                    project={p}
+                    accounts={state.accounts}
+                    totalTaskCount={tasks.length}
+                    readyCount={readyCount}
+                    waitingDeps={waitingDeps}
+                    activeRunsCount={runtime.activeRuns.length}
+                    maxConcurrency={runtime.maxConcurrency}
+                    activeChecksCount={runtime.activeChecks.length}
+                    currentWorkflowMode={currentWorkflowMode}
+                    isSchedulerActive={isSchedulerActive}
+                    saving={saving}
+                    workflowBusy={workflowBusy}
+                    compact={state.compact}
+                    search={search}
+                    filterOpen={filterOpen}
+                    filterCount={filterCount}
+                    repoFilter={repoFilter}
+                    accountFilter={accountFilter}
+                    priorityFilter={priorityFilter}
+                    onEditProject={openEditProject}
+                    onOpenAgentsModal={() => setDialog("agents")}
+                    onChangeWorkflowMode={async (nextMode) => {
+                      if (nextMode !== "Automatic" && isSchedulerActive) {
+                        await pauseWorkflowScheduler(activeProjectId);
+                      }
+                      const res = await execute({
+                        type: "workflow.mode.set",
+                        projectId: activeProjectId,
+                        mode: nextMode,
+                      });
+                      if (res.ok) setToast(`${p.name} workflow set to ${nextMode}.`);
+                    }}
+                    onRunWorkflowStep={async () => {
+                      setWorkflowBusy(true);
+                      const result = await runWorkflowStep(activeProjectId);
+                      setWorkflowBusy(false);
+                      if (result) {
+                        setToast(
+                          `Workflow step: ${result.dispatchedRuns.length} dispatched, ${result.promotedTaskIds.length} promoted, ${result.skipped.length} skipped.`,
+                        );
+                      }
+                    }}
+                    onToggleScheduler={async () => {
+                      setWorkflowBusy(true);
+                      if (isSchedulerActive) {
+                        const ok = await pauseWorkflowScheduler(activeProjectId);
+                        setWorkflowBusy(false);
+                        if (ok) setToast(`Automatic scheduler paused for ${p.name}.`);
+                      } else {
+                        const result = await startWorkflowScheduler(activeProjectId);
+                        setWorkflowBusy(false);
+                        if (result) {
+                          setToast(
+                            `Automatic scheduler started: ${result.dispatchedRuns.length} dispatched, ${result.skipped.length} waiting.`,
+                          );
+                        }
+                      }
+                    }}
+                    onOpenPlan={() => {
+                      setGoal("");
+                      setMode(currentWorkflowMode);
+                      setDialog("plan");
+                    }}
+                    onSearchChange={setSearch}
+                    onToggleFilter={() => setFilterOpen(!filterOpen)}
+                    onToggleCompact={() =>
+                      void execute({
+                        type: "preferences.update",
+                        compact: !state.compact,
+                      })
+                    }
+                    onNewTask={() => setDialog("new")}
+                    onRepoFilterChange={setRepoFilter}
+                    onAccountFilterChange={setAccountFilter}
+                    onPriorityFilterChange={setPriorityFilter}
+                    onClearFilters={() => {
                       setRepoFilter("all");
                       setAccountFilter("all");
                       setPriorityFilter("all");
                     }}
-                  >
-                    Clear filters
-                  </button>
-                </div>
-              )}
+                  />
+                );
+              })()}
               <div className="board-scroll">
                 <div className="kanban" aria-label="Project task board">
                   {columns.map((column) => (
@@ -1322,17 +1037,17 @@ export function App() {
                         if (!e.currentTarget.contains(e.relatedTarget as Node))
                           setDropColumn(null);
                       }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          const task = state.tasks.find(
-                            (t) =>
-                              t.id ===
-                              (e.dataTransfer.getData("text/plain") || dragged),
-                          );
-                          if (task) void moveTask(task, column);
-                          setDragged(null);
-                          setDropColumn(null);
-                        }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const task = state.tasks.find(
+                          (t) =>
+                            t.id ===
+                            (e.dataTransfer.getData("text/plain") || dragged),
+                        );
+                        if (task) void moveTask(task, column);
+                        setDragged(null);
+                        setDropColumn(null);
+                      }}
                     >
                       <div className="column-heading">
                         <StatusIcon status={column} />
@@ -1357,6 +1072,7 @@ export function App() {
                               key={task.id}
                               task={task}
                               accountsList={state.accounts}
+                              agentsList={state.agents}
                               isRunning={runtime.activeRuns.some((r) => r.taskId === task.id)}
                               unresolvedDependencies={task.dependencies.filter(
                                 (dep) =>
@@ -1375,8 +1091,8 @@ export function App() {
                               {search || filterCount
                                 ? "No matching tasks"
                                 : column === "Done"
-                                  ? "Good work lands here"
-                                  : "Room for what’s next"}
+                                  ? "No completed tasks"
+                                  : "No tasks"}
                             </span>
                           </div>
                         )}
@@ -1392,23 +1108,15 @@ export function App() {
                   ))}
                 </div>
               </div>
-              <div className="board-bottom">
-                <span>
-                  <GitBranch size={13} />
-                  {p.repos.length} connected{" "}
-                  {p.repos.length === 1 ? "repository" : "repositories"}
-                </span>
-                <span>Small tasks. Shared context. Better work.</span>
-              </div>
             </>
           )}
 
           {page === "Context" && (
             <div className="content-page">
               <PageHeading
-                eyebrow="PROJECT KNOWLEDGE"
-                title="One project. Shared understanding."
-                description="The right context follows every agent, account, and conversation."
+                eyebrow="KNOWLEDGE"
+                title="Project Context"
+                description="Context revisions are tracked per project and attached as immutable packets to queued instructions."
               />
               <div className="context-summary">
                 <span className="context-orb">
@@ -1484,7 +1192,7 @@ export function App() {
                           ? ` · ${repo.skippedSensitiveCount} sensitive/symlink skipped`
                           : ""}
                       </p>
-                      <p className="muted" style={{ fontSize: "11px" }}>
+                      <p className="muted-sm">
                         {repo.repoPath}
                       </p>
                     </section>
@@ -1549,18 +1257,28 @@ export function App() {
             <div className="content-page">
               <div className="accounts-header-row">
                 <PageHeading
-                  eyebrow="ANTIGRAVITY ACCOUNTS & TOKEN MONITOR"
-                  title="Two accounts. Isolated profiles."
-                  description="Launch official login per profile, confirm identity before dispatch, and monitor token usage and rate limits without auto-rotation."
+                  eyebrow="ANTIGRAVITY PROFILES"
+                  title="Accounts"
+                  description="Manage isolated profiles, confirm Google login before dispatch, and monitor live Antigravity quota without auto-rotation."
                 />
-                <button
-                  className="button primary"
-                  disabled={saving}
-                  onClick={() => setDialog("new-account")}
-                >
-                  <Plus size={14} />
-                  Add account
-                </button>
+                <div className="accounts-header-actions">
+                  <button
+                    className="button"
+                    disabled={saving || quotaRefreshing}
+                    onClick={() => void triggerQuotaRefresh()}
+                  >
+                    <RefreshCw size={14} className={quotaRefreshing ? "spin" : ""} />
+                    {quotaRefreshing ? "Syncing…" : "Refresh quota"}
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={saving}
+                    onClick={() => setDialog("new-account")}
+                  >
+                    <Plus size={14} />
+                    Add account
+                  </button>
+                </div>
               </div>
               <div className="notice">
                 <ShieldCheck size={17} />
@@ -1572,136 +1290,202 @@ export function App() {
               </div>
               <div className="account-grid">
                 {state.accounts.map((a) => {
-                  const usage = runtime.usageByAccount[a.id];
                   const runningSlot = runtime.activeRuns.find((r) => r.accountId === a.id);
-                  const usedTokens = usage?.totalTokens ?? 0;
-                  const pct =
-                    a.tokenBudget && a.tokenBudget > 0
-                      ? Math.min(100, Math.round((usedTokens / a.tokenBudget) * 100))
-                      : null;
+                  const isSigningIn = runtime.activeLogin?.accountId === a.id;
+                  const statusBadge = isSigningIn
+                    ? { label: "Signing in…", tone: "mint" as const }
+                    : runningSlot
+                      ? { label: `Running ${runningSlot.taskId}`, tone: "mint" as const }
+                      : a.quotaStatus === "limited"
+                        ? { label: "429 Limited", tone: "danger" as const }
+                        : a.authState === "collision-detected"
+                          ? { label: "Collision", tone: "amber" as const }
+                          : a.authState === "user-confirmed"
+                            ? a.quotaStatus === "warning"
+                              ? { label: "Near limit", tone: "amber" as const }
+                              : { label: "Ready", tone: "mint" as const }
+                            : { label: "Unverified", tone: "neutral" as const };
+
+                  const pro = formatProExpiry(a.proExpiresAt);
+                  const live = runtime.liveQuotaByAccount?.[a.id];
+                  const primaryGroup =
+                    live?.status === "ok"
+                      ? live.groups.find((g) => /gemini/i.test(g.name)) ?? live.groups[0]
+                      : undefined;
+                  const bucket5h = primaryGroup?.buckets.find((b) => b.window === "5h");
+                  const bucketWeekly = primaryGroup?.buckets.find((b) => b.window === "weekly");
+                  const secondaryGroups =
+                    live?.status === "ok"
+                      ? live.groups.filter((g) => g !== primaryGroup)
+                      : [];
+                  const showNote =
+                    Boolean(a.quotaNote) &&
+                    (a.quotaStatus === "limited" || a.authState === "collision-detected");
+
                   return (
                     <section className="account-card" key={a.id}>
-                      <div className="account-card-top">
+                      <div className="account-card-head">
                         <Avatar account={a.id} accountsList={state.accounts} />
-                        <div className="account-badges">
-                          {runtime.activeLogin?.accountId === a.id && (
-                            <span className="badge mint">Signing in…</span>
+                        <div className="account-card-identity">
+                          <h2>{a.name}</h2>
+                          <p className="account-card-sub">
+                            {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
+                            <code>{a.profileId}</code>
+                          </p>
+                        </div>
+                        <span className={`badge ${statusBadge.tone}`}>
+                          {statusBadge.label}
+                        </span>
+                      </div>
+
+                      <div className="account-pro-row">
+                        <Calendar size={13} />
+                        {pro.isSet ? (
+                          <>
+                            <span>{pro.label}</span>
+                            <span className={`badge ${pro.tone}`}>{pro.countdown}</span>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="account-pro-trigger"
+                            onClick={() => openEditAccount(a)}
+                          >
+                            <span>{pro.label}</span>
+                            <span className="badge neutral">{pro.countdown}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {a.authState !== "user-confirmed" ? (
+                        <div className="account-quota-empty">
+                          <span>Sign in &amp; confirm account to sync live 5h and weekly quota.</span>
+                        </div>
+                      ) : live?.status === "ok" && primaryGroup ? (
+                        <div className="account-limits">
+                          {bucket5h && (
+                            <div className="account-limit-row">
+                              <div className="account-limit-head">
+                                <span className="account-limit-label">
+                                  5h limit
+                                  {formatResetCountdown(bucket5h.resetTime) && (
+                                    <span
+                                      className="account-limit-reset"
+                                      title={formatExactResetTime(bucket5h.resetTime)}
+                                    >
+                                      · {formatResetCountdown(bucket5h.resetTime)}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="account-limit-value">
+                                  {bucket5h.remainingPercent}% left
+                                </span>
+                              </div>
+                              <div className="token-progress-track">
+                                <div
+                                  className={`token-progress-fill ${
+                                    bucket5h.remainingPercent <= 5
+                                      ? "danger"
+                                      : bucket5h.remainingPercent <= 20
+                                        ? "warn"
+                                        : ""
+                                  }`}
+                                  style={{ width: `${bucket5h.remainingPercent}%` }}
+                                />
+                              </div>
+                            </div>
                           )}
-                          <span
-                            className={`badge ${
-                              a.authState === "user-confirmed"
-                                ? "mint"
-                                : a.authState === "collision-detected"
-                                  ? "amber"
-                                  : "neutral"
-                            }`}
+
+                          {bucketWeekly && (
+                            <div className="account-limit-row">
+                              <div className="account-limit-head">
+                                <span className="account-limit-label">
+                                  Weekly limit
+                                  {formatResetCountdown(bucketWeekly.resetTime) && (
+                                    <span
+                                      className="account-limit-reset"
+                                      title={formatExactResetTime(bucketWeekly.resetTime)}
+                                    >
+                                      · {formatResetCountdown(bucketWeekly.resetTime)}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="account-limit-value">
+                                  {bucketWeekly.remainingPercent}% left
+                                </span>
+                              </div>
+                              <div className="token-progress-track">
+                                <div
+                                  className={`token-progress-fill ${
+                                    bucketWeekly.remainingPercent <= 5
+                                      ? "danger"
+                                      : bucketWeekly.remainingPercent <= 20
+                                        ? "warn"
+                                        : ""
+                                  }`}
+                                  style={{ width: `${bucketWeekly.remainingPercent}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {secondaryGroups.length > 0 && (
+                            <div className="account-secondary-quota">
+                              {secondaryGroups.map((g) => {
+                                const b5 = g.buckets.find((b) => b.window === "5h");
+                                const bw = g.buckets.find((b) => b.window === "weekly");
+                                const shortName = /claude|gpt/i.test(g.name) ? "Claude / GPT" : g.name;
+                                return (
+                                  <span key={g.name}>
+                                    {shortName} · 5h {b5 ? `${b5.remainingPercent}%` : "—"} · Weekly{" "}
+                                    {bw ? `${bw.remainingPercent}%` : "—"}
+                                  </span>
+                                );
+                              })}
+                              <span className="account-quota-synced" title={live.fetchedAt}>
+                                Synced {formatTime(live.fetchedAt)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : !live ? (
+                        <div className="account-quota-empty">
+                          <LoaderCircle size={13} className="spin" />
+                          <span>Syncing live quota from Antigravity…</span>
+                        </div>
+                      ) : (
+                        <div className="account-quota-empty is-error">
+                          <span>{live.error ?? "Unable to read live quota."}</span>
+                          <button
+                            type="button"
+                            className="button sm"
+                            disabled={quotaRefreshing}
+                            onClick={() => void triggerQuotaRefresh(a.id)}
                           >
-                            {a.authState === "user-confirmed"
-                              ? "Login confirmed"
-                              : a.authState === "collision-detected"
-                                ? "Collision reported"
-                                : "Auth unverified"}
-                          </span>
-                          <span
-                            className={`badge ${
-                              a.quotaStatus === "limited" || a.quotaStatus === "warning"
-                                ? "amber"
-                                : a.quotaStatus === "ok"
-                                  ? "mint"
-                                  : "neutral"
-                            }`}
-                          >
-                            {a.quotaStatus === "limited"
-                              ? "Rate limited"
-                              : a.quotaStatus === "warning"
-                                ? "Near budget"
-                                : a.quotaStatus === "ok"
-                                  ? "Quota OK"
-                                  : "Quota unknown"}
-                          </span>
-                        </div>
-                      </div>
-                      <h2>{a.name}</h2>
-                      <p>
-                        {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
-                        <code>{a.profileId}</code>
-                      </p>
-                      <div className="provider-line">
-                        <GeminiMark />
-                        Google Antigravity
-                        <span>{runningSlot ? `Running ${runningSlot.taskId}` : "Idle"}</span>
-                      </div>
-                      <dl>
-                        <div>
-                          <dt>Auth gate</dt>
-                          <dd>
-                            {a.authState === "user-confirmed"
-                              ? `Confirmed${a.agyVersion ? ` (${a.agyVersion})` : ""}`
-                              : a.authState === "collision-detected"
-                                ? "Blocked · collision"
-                                : "Unverified"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Current slot</dt>
-                          <dd>
-                            {runningSlot
-                              ? `${runningSlot.taskId} (${runningSlot.repo})`
-                              : active.find((t) => t.account === a.id)?.id ?? "Idle"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Observed tokens</dt>
-                          <dd>
-                            {usage && usage.totalTokens > 0
-                              ? `${usage.totalTokens.toLocaleString()} (${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out)`
-                              : "0 recorded"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Turns / limits</dt>
-                          <dd>
-                            {usage
-                              ? `${usage.turnsCompleted} ok · ${usage.turnsFailed} err · ${usage.rateLimitHits} 429`
-                              : "0 ok · 0 err · 0 429"}
-                            {usage?.lastModel ? ` · ${usage.lastModel}` : ""}
-                          </dd>
-                        </div>
-                      </dl>
-                      {pct !== null && (
-                        <div className="token-budget-bar">
-                          <div className="token-budget-meta">
-                            <span>Soft token budget</span>
-                            <span>
-                              {usedTokens.toLocaleString()} / {a.tokenBudget!.toLocaleString()} ({pct}%)
-                            </span>
-                          </div>
-                          <div className="token-progress-track">
-                            <div
-                              className={`token-progress-fill ${pct >= 80 ? "warn" : ""}`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
+                            Retry
+                          </button>
                         </div>
                       )}
-                      {a.quotaNote && (
-                        <p className="muted" style={{ fontSize: "11px" }}>
+
+                      {showNote && (
+                        <p className="muted-sm mt-sm">
                           {a.quotaNote}
                           {a.quotaResetAt ? ` · Reset: ${a.quotaResetAt}` : ""}
                         </p>
                       )}
+
                       <div className="account-actions">
                         {a.authState !== "user-confirmed" ? (
                           <>
                             <button
-                              className="button primary"
+                              className="button primary sm"
                               onClick={() => openGoogleLogin(a.id)}
                             >
-                              <ExternalLink size={14} />
+                              <ExternalLink size={13} />
                               Sign in with Google
                             </button>
                             <button
-                              className="button"
+                              className="button sm"
                               disabled={saving}
                               onClick={async () => {
                                 const res = await execute({
@@ -1712,33 +1496,48 @@ export function App() {
                                 });
                                 if (res.ok) {
                                   setToast(`${a.name} marked user-confirmed for runtime dispatch.`);
+                                  void triggerQuotaRefresh(a.id);
                                 }
                               }}
                             >
-                              <Check size={14} />
+                              <Check size={13} />
                               Confirm login
                             </button>
                             <button
-                              className="button subtle"
+                              className="button subtle sm account-action-right"
                               disabled={saving}
                               onClick={() => openEditAccount(a)}
                             >
-                              <Settings2 size={14} />
+                              <Settings2 size={13} />
                               Edit
                             </button>
                           </>
                         ) : (
                           <>
                             <button
-                              className="button"
+                              className="button sm"
                               disabled={saving}
                               onClick={() => openEditAccount(a)}
                             >
-                              <Settings2 size={14} />
-                              Edit account
+                              <Settings2 size={13} />
+                              Edit
                             </button>
+                            {a.quotaStatus === "limited" && (
+                              <button
+                                className="button sm"
+                                disabled={saving}
+                                onClick={() =>
+                                  void execute({
+                                    type: "account.quota.clear",
+                                    accountId: a.id,
+                                  })
+                                }
+                              >
+                                Clear limit
+                              </button>
+                            )}
                             <button
-                              className="button subtle"
+                              className="button subtle sm account-action-right"
                               disabled={saving}
                               onClick={() =>
                                 void execute({
@@ -1753,20 +1552,6 @@ export function App() {
                             </button>
                           </>
                         )}
-                        {a.quotaStatus === "limited" && (
-                          <button
-                            className="button"
-                            disabled={saving}
-                            onClick={() =>
-                              void execute({
-                                type: "account.quota.clear",
-                                accountId: a.id,
-                              })
-                            }
-                          >
-                            Clear limit
-                          </button>
-                        )}
                       </div>
                     </section>
                   );
@@ -1775,22 +1560,22 @@ export function App() {
               <div className="future-provider">
                 <Box size={19} />
                 <div>
-                  <strong>A workspace for your whole team.</strong>
+                  <strong>Additional providers</strong>
                   <p>
-                    Codex and Claude Code adapters are planned for a later
-                    release. They are not connected here.
+                    Codex CLI and Claude Code adapters are planned for a future
+                    release.
                   </p>
                 </div>
-                <span className="badge neutral">Coming later</span>
+                <span className="badge neutral">Planned</span>
               </div>
             </div>
           )}
           {page === "Activity" && (
             <div className="content-page">
               <PageHeading
-                eyebrow="WORKSPACE HISTORY"
-                title="Every step, in the open."
-                description="A local record of assignments, approvals, and changes in this demo."
+                eyebrow="AUDIT LOG"
+                title="Activity"
+                description="Local record of assignments, approvals, runs, checks, and workspace updates."
               />
               <div className="activity-list">
                 {state.activity.map((event) => (
@@ -1811,9 +1596,9 @@ export function App() {
           {page === "Conversations" && (
             <div className="content-page">
               <PageHeading
-                eyebrow="PROJECT CONVERSATIONS"
-                title="Keep the conversation with the task."
-                description="Instructions, decisions, and handoffs stay tied to their project context."
+                eyebrow="TASK THREADS"
+                title="Conversations"
+                description="Instructions, decisions, and handoffs stay attached to each task."
               />
               {tasks
                 .filter((t) => t.messages.length)
@@ -1856,7 +1641,7 @@ export function App() {
                     <p className="room-subtitle">
                       {activeAgents.length} active {activeAgents.length === 1 ? "agent" : "agents"} across{" "}
                       {state.accounts.length} Gemini {state.accounts.length === 1 ? "account" : "accounts"}.
-                      Greet everyone or @mention specific roles.
+                      Mention @all or target specific @handles.
                     </p>
                   </div>
                   <div className="room-header-actions">
@@ -1920,7 +1705,7 @@ export function App() {
                   {!roomLoading && roomMessages.length === 0 && (
                     <div className="large-empty room-empty">
                       <Users size={30} />
-                      <h2>Say hello to your agent team.</h2>
+                      <h2>Start a conversation with your team</h2>
                       <p>
                         Send a greeting without tags (or use <code>@all</code>) so every active
                         agent across your Gemini accounts introduces themselves, or ask{" "}
@@ -1932,13 +1717,13 @@ export function App() {
                           disabled={roomSending}
                           onClick={() =>
                             void sendRoomMessage(
-                              "Halo semuanya! Silakan perkenalkan peran dan fokus kalian di project ini.",
+                              "Hello everyone! Please introduce your role and focus for this project.",
                               false,
                             )
                           }
                         >
                           <Send size={14} />
-                          Say hello to all agents
+                          Greet all agents
                         </button>
                         <button
                           className="button"
@@ -1968,6 +1753,19 @@ export function App() {
                       m.mentions.some((h) =>
                         activeAgents.some((a) => a.handle === h && a.role !== "orchestrator"),
                       );
+                    const deliveryBadge =
+                      m.delivery === "queued" ? (
+                        <span className="message-status queued">Queued</span>
+                      ) : m.delivery === "running" ? (
+                        <span className="message-status queued">Responding…</span>
+                      ) : m.delivery === "rate-limited" ? (
+                        <span className="message-status queued">429 Rate limited</span>
+                      ) : m.delivery === "failed" ? (
+                        <span className="message-status cancelled">Failed</span>
+                      ) : m.delivery === "cancelled" ? (
+                        <span className="message-status cancelled">Cancelled</span>
+                      ) : null;
+
                     return (
                       <article
                         key={m.id}
@@ -1981,59 +1779,42 @@ export function App() {
                                 : "is-agent"
                         }`}
                       >
-                        <div className="room-msg-head">
-                          <span
-                            className={`avatar small ${
-                              m.senderType === "user"
-                                ? "mint"
-                                : m.senderType === "system"
+                        {m.senderType !== "user" && (
+                          <div className="room-msg-head">
+                            <span
+                              className={`avatar small ${
+                                m.senderType === "system"
                                   ? "neutral"
                                   : senderAgent?.color ?? senderAcc?.color ?? "blue"
-                            }`}
-                          >
-                            {m.senderType === "user"
-                              ? "Y"
-                              : m.senderType === "system"
+                              }`}
+                            >
+                              {m.senderType === "system"
                                 ? "S"
                                 : m.senderName.trim()[0]?.toUpperCase() || "A"}
-                          </span>
-                          <strong>{m.senderName}</strong>
-                          {m.senderHandle && (
-                            <span className="agent-handle-tag">@{m.senderHandle}</span>
-                          )}
-                          {m.senderRole && (
-                            <span className={`badge ${m.senderRole === "orchestrator" ? "mint" : "neutral"}`}>
-                              {m.senderRole === "orchestrator"
-                                ? "PM"
-                                : m.senderRole}
                             </span>
-                          )}
-                          {senderAcc && (
-                            <span className="badge neutral">{senderAcc.name}</span>
-                          )}
-                          {m.kind === "delegation" && (
-                            <span className="badge mint">Delegation</span>
-                          )}
-                          {m.delivery === "queued" && (
-                            <span className="message-status queued">Queued</span>
-                          )}
-                          {m.delivery === "running" && (
-                            <span className="message-status queued">Responding…</span>
-                          )}
-                          {m.delivery === "rate-limited" && (
-                            <span className="message-status queued">429 Rate limited</span>
-                          )}
-                          {m.delivery === "failed" && (
-                            <span className="message-status cancelled">Failed</span>
-                          )}
-                          {m.delivery === "cancelled" && (
-                            <span className="message-status cancelled">Cancelled</span>
-                          )}
-                          <time className="room-msg-time" title={m.time}>
-                            {formatTime(m.time)}
-                          </time>
+                            <strong>{m.senderName}</strong>
+                            {m.senderHandle && (
+                              <span className="agent-handle-tag">@{m.senderHandle}</span>
+                            )}
+                            {m.senderRole && (
+                              <span className={`badge ${m.senderRole === "orchestrator" ? "mint" : "neutral"}`}>
+                                {m.senderRole === "orchestrator"
+                                  ? "PM"
+                                  : m.senderRole}
+                              </span>
+                            )}
+                            {senderAcc && (
+                              <span className="badge neutral">{senderAcc.name}</span>
+                            )}
+                            {m.kind === "delegation" && (
+                              <span className="badge mint">Delegation</span>
+                            )}
+                            {deliveryBadge}
+                          </div>
+                        )}
+                        <div className="room-msg-body">
+                          <ChatMarkdown text={m.text} />
                         </div>
-                        <div className="room-msg-body">{renderRoomText(m.text)}</div>
                         {(m.delegatedTaskIds?.length || canCreateTasks) && (
                           <div className="room-msg-footer">
                             {m.delegatedTaskIds?.map((tid) => (
@@ -2077,6 +1858,17 @@ export function App() {
                             )}
                           </div>
                         )}
+                        <div className="room-msg-meta">
+                          {m.senderType === "user" && deliveryBadge}
+                          {m.usage && m.usage.totalTokens > 0 && (
+                            <span className="room-msg-usage">
+                              {m.usage.totalTokens.toLocaleString()} tok
+                            </span>
+                          )}
+                          <time className="room-msg-time" title={m.time}>
+                            {formatTime(m.time)}
+                          </time>
+                        </div>
                       </article>
                     );
                   })}
@@ -2238,9 +2030,9 @@ export function App() {
             <div className="content-page">
               <div className="accounts-header-row">
                 <PageHeading
-                  eyebrow="MULTI-AGENT TEAM"
-                  title="Agents across your Gemini accounts."
-                  description="Host multiple specialized agents (@pm, @backend, @frontend, @reviewer) on the same or different Gemini Pro accounts."
+                  eyebrow="MULTI-AGENT ROSTER"
+                  title="Agents"
+                  description="Bind specialized agents (@pm, @backend, @frontend, @reviewer) to any Gemini Pro account."
                 />
                 <button
                   className="button primary"
@@ -2295,7 +2087,7 @@ export function App() {
                         <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
                         {hostAcc ? `Gemini · ${hostAcc.name} (${hostAcc.profileId})` : ag.accountId}
                       </p>
-                      <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+                      <p className="muted mt-sm">
                         {ag.specialty}
                       </p>
                       <div className="account-actions">
@@ -2339,9 +2131,9 @@ export function App() {
           {page === "Settings" && (
             <div className="content-page settings-page">
               <PageHeading
-                eyebrow="WORKSPACE"
-                title="A little more your own."
-                description="Local workspace preferences stored in workspace.db."
+                eyebrow="PREFERENCES"
+                title="Settings"
+                description="Local workspace preferences persisted in workspace.db."
               />
               <section className="settings-section">
                 <h2>Appearance</h2>
@@ -2448,40 +2240,18 @@ export function App() {
             </div>
           )}
         </main>
-        <footer className="statusbar">
-          <span>
-            <span
-              className={`status-dot ${
-                saving
-                  ? "saving-dot"
-                  : connection === "connected"
-                    ? "connected-dot"
-                    : connection === "offline"
-                      ? "offline-dot"
-                      : "neutral-dot"
-              }`}
-            />
-            {saving
-              ? "Saving to SQLite…"
-              : connection === "connected"
-                ? runtime.connected
-                  ? `Local service connected · ${runtime.activeRuns.length}/2 running (${runtime.agyVersion ?? "agy"})`
-                  : "Local service connected · runtime standby"
-                : connection === "connecting"
-                  ? "Connecting to local service…"
-                  : "Offline · changes disabled"}
-          </span>
-          <span className="footer-context">
-            <BookOpen size={12} />
-            {p.name} rev. {projectRevision}
-            <span className="footer-divider" />
-            Stored in SQLite (workspace.db)
-          </span>
-          <button onClick={() => setDialog("shortcuts")}>
-            <Command size={12} />
-            Shortcuts
-          </button>
-        </footer>
+        <StatusBar
+          connection={connection}
+          saving={saving}
+          runtimeConnected={runtime.connected}
+          activeRunsCount={runtime.activeRuns.length}
+          maxConcurrency={runtime.maxConcurrency}
+          agyVersion={runtime.agyVersion}
+          projectName={p.name}
+          projectRevision={projectRevision}
+          repoCount={p.repos.length}
+          onOpenShortcuts={() => setDialog("shortcuts")}
+        />
       </div>
 
       {current && (
@@ -2668,7 +2438,7 @@ export function App() {
                 {(current.status === "In progress" ||
                   current.messages.length > 0) &&
                   current.status !== "Done" && (
-                    <p className="muted" style={{ marginTop: "-8px", marginBottom: "14px", fontSize: "11px" }}>
+                    <p className="hint-inline">
                       Account changes on active conversations require an explicit handoff.
                     </p>
                   )}
@@ -2835,7 +2605,7 @@ export function App() {
                       </div>
                       {current.worktree ? (
                         <>
-                          <p className="muted" style={{ fontSize: "11px" }}>
+                          <p className="muted-sm">
                             {current.worktree.branch} · {current.worktree.path}
                           </p>
                           <div className="worktree-actions">
@@ -2937,7 +2707,7 @@ export function App() {
                           {file.excluded ? (
                             <span className="badge amber">Excluded (sensitive)</span>
                           ) : (
-                            <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                            <span className="muted-sm ml-auto">
                               +{file.additions} / -{file.deletions}
                             </span>
                           )}
@@ -2949,7 +2719,7 @@ export function App() {
                         <h3>
                           Diff preview{taskChanges.truncated ? " (truncated)" : ""}
                         </h3>
-                        <pre className="diff-preview">{taskChanges.diffPreview}</pre>
+                        <DiffView diff={taskChanges.diffPreview} />
                       </>
                     )}
                   </>
@@ -3051,7 +2821,7 @@ export function App() {
                                 {preset}
                               </button>
                             ))}
-                            <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                            <span className="muted-sm ml-auto">
                               Runs in {current.worktree ? current.worktree.branch : "linked repo"}
                             </span>
                           </div>
@@ -3090,7 +2860,7 @@ export function App() {
                                   {check.status}
                                 </span>
                                 <code>{check.command}</code>
-                                <span className="muted" style={{ marginLeft: "auto", fontSize: "11px" }}>
+                                <span className="muted-sm ml-auto">
                                   {check.durationMs !== null ? `${check.durationMs}ms · ` : ""}
                                   {formatTime(check.startedAt)}
                                 </span>
@@ -3214,8 +2984,8 @@ export function App() {
       <Modal
         open={dialog === "edit-task"}
         onClose={() => setDialog(null)}
-        title="A clear brief makes better work."
-        description="Update the goal and acceptance criteria for this task. Active work is not silently restarted."
+        title="Edit task brief"
+        description="Update the goal, acceptance criteria, and dependencies for this task."
       >
         <form
           className="dialog-form"
@@ -3289,7 +3059,7 @@ export function App() {
                     );
                   })}
                 {state.tasks.filter((item) => item.project === current.project && item.id !== current.id).length === 0 && (
-                  <p className="muted" style={{ fontSize: "11px" }}>No other tasks in this project yet.</p>
+                  <p className="muted-sm">No other tasks in this project yet.</p>
                 )}
               </div>
             </div>
@@ -3309,8 +3079,8 @@ export function App() {
       <Modal
         open={dialog === "new"}
         onClose={() => setDialog(null)}
-        title="A small task. A clear outcome."
-        description="Add a task to the project backlog. Nothing runs until you explicitly start it."
+        title="New task"
+        description="Add a task to the project backlog. Execution starts only when dispatched."
       >
         <form onSubmit={createTask} className="dialog-form">
           {error && (
@@ -3378,8 +3148,8 @@ export function App() {
       <Modal
         open={dialog === "plan"}
         onClose={() => setDialog(null)}
-        title="What should your agents work on?"
-        description="The draft planner creates an editable backlog proposal. No model request is sent."
+        title="Plan work"
+        description="Generate an editable backlog proposal from a goal. No model request is sent."
       >
         <form onSubmit={generatePlan} className="dialog-form">
           <label>
@@ -3452,8 +3222,8 @@ export function App() {
         wide
         open={dialog === "review-plan"}
         onClose={() => setDialog(null)}
-        title="A plan worth a second look."
-        description="Review the draft before saving it to your SQLite backlog. Approval here never starts an agent."
+        title="Review execution plan"
+        description="Edit tasks, repositories, accounts, and dependencies before saving to SQLite."
       >
         {error && (
           <div className="dialog-alert" role="alert">
@@ -3587,8 +3357,8 @@ export function App() {
         wide
         open={dialog === "handoff"}
         onClose={() => setDialog(null)}
-        title="New account. Same project understanding."
-        description="Review the context packet for an explicit handoff. Native history and credentials are never transferred."
+        title="Hand off task"
+        description="Review the context packet for an explicit account handoff. Native history and credentials are never transferred."
       >
         <div className="dialog-form">
           {error && (
@@ -3721,7 +3491,7 @@ export function App() {
                 {runtime.activeRuns.length}/2 slots running ·{" "}
                 {runtime.agyAvailable ? `agy ${runtime.agyVersion ?? "ready"}` : "agy not found"}
               </span>
-              <div style={{ display: "flex", gap: "8px" }}>
+              <div className="dialog-footer-actions">
                 {candidates.length >= 2 && runtime.agyAvailable && (
                   <button
                     className="button primary"
@@ -3756,8 +3526,8 @@ export function App() {
       <Modal
         open={dialog === "search"}
         onClose={() => setDialog(null)}
-        title="Find your next step."
-        description="Search task titles and IDs across your demo workspace."
+        title="Command palette"
+        description="Jump to any task across your local projects."
       >
         <label className="command-input">
           <Search size={18} />
@@ -3806,11 +3576,11 @@ export function App() {
       <Modal
         open={dialog === "shortcuts"}
         onClose={() => setDialog(null)}
-        title="Keep your hands on the keyboard."
-        description="A few shortcuts for your everyday workflow."
+        title="Keyboard shortcuts"
+        description="Quick navigation and task actions."
       >
         <div className="shortcut-row">
-          <span>Search the workspace</span>
+          <span>Open command palette</span>
           <kbd>⌘ K</kbd>
         </div>
         <div className="shortcut-row">
@@ -3818,11 +3588,15 @@ export function App() {
           <kbd>N</kbd>
         </div>
         <div className="shortcut-row">
-          <span>Close a dialog or task</span>
+          <span>Keyboard shortcuts</span>
+          <kbd>?</kbd>
+        </div>
+        <div className="shortcut-row">
+          <span>Close dialog or task drawer</span>
           <kbd>ESC</kbd>
         </div>
         <div className="shortcut-row">
-          <span>Send an instruction</span>
+          <span>Send or queue instruction</span>
           <kbd>⌘ Enter</kbd>
         </div>
       </Modal>
@@ -3887,7 +3661,7 @@ export function App() {
                       <span className="login-step-badge">1</span>
                       <strong>Open Google sign-in in your browser</strong>
                     </div>
-                    <p className="muted" style={{ fontSize: "12px", margin: 0 }}>
+                    <p className="muted">
                       Sign in with your Google account, then copy the verification code or the full callback page URL.
                     </p>
                     {loginFlow.authUrl && (
@@ -3976,7 +3750,7 @@ export function App() {
 
               <div className="dialog-footer">
                 <span>Profile: {targetAccount?.profileId ?? loginAccountId}</span>
-                <div style={{ display: "flex", gap: "8px" }}>
+                <div className="dialog-footer-actions">
                   {isCancellable && loginAccountId && loginFlow && (
                     <button
                       type="button"
@@ -4052,7 +3826,7 @@ export function App() {
               <details className="login-advanced">
                 <summary>Advanced: cmux or manual terminal fallback</summary>
                 <div className="login-advanced-body">
-                  <p className="muted" style={{ fontSize: "11px", margin: 0 }}>
+                  <p className="muted-sm">
                     {loginFlow?.warning ??
                       "Separate HOME isolates files only, not macOS Keychain. Never weaken cmux socket security or copy raw OAuth tokens."}
                   </p>
@@ -4077,7 +3851,7 @@ export function App() {
                     </div>
                   ) : (
                     <>
-                      <p className="muted" style={{ fontSize: "11px", margin: 0 }}>
+                      <p className="muted-sm">
                         {loginLaunch.reason}
                       </p>
                       <label>
@@ -4103,7 +3877,7 @@ export function App() {
           setEditAccountId(null);
         }}
         title={`Edit account · ${state.accounts.find((item) => item.id === editAccountId)?.profileId ?? editAccountId ?? ""}`}
-        description="Update account display details, soft token budget, or authentication session."
+        description="Update account display details, Pro subscription expiry date, or authentication session."
       >
         {(() => {
           const editingAccount = state.accounts.find((item) => item.id === editAccountId);
@@ -4115,19 +3889,13 @@ export function App() {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!editAccountName.trim() || saving) return;
-                  const rawBudget = editAccountBudget.trim();
-                  const parsedBudget = rawBudget === "" ? null : Number.parseInt(rawBudget, 10);
-                  if (rawBudget !== "" && (!Number.isInteger(parsedBudget) || parsedBudget! < 1000)) {
-                    setToast("Token budget must be an integer >= 1000 or left blank.");
-                    return;
-                  }
                   const res = await execute({
                     type: "account.update",
                     accountId: editingAccount.id,
                     name: editAccountName.trim(),
                     ...(editAccountLabel.trim() ? { label: editAccountLabel.trim() } : {}),
                     color: editAccountColor,
-                    tokenBudget: parsedBudget,
+                    proExpiresAt: editAccountProExpires.trim() || null,
                   });
                   if (!res.ok) return;
                   setDialog(null);
@@ -4171,24 +3939,24 @@ export function App() {
                   <label>
                     Account note / email
                     <input
-                      placeholder="e.g. personal@gmail.com · Google AI Pro"
+                      placeholder="e.g. personal@gmail.com"
                       value={editAccountLabel}
                       onChange={(e) => setEditAccountLabel(e.target.value)}
                       maxLength={120}
                     />
                   </label>
                   <label>
-                    Soft token budget
+                    Pro subscription until
                     <input
-                      placeholder="e.g. 200000 (blank to clear)"
-                      value={editAccountBudget}
-                      onChange={(e) => setEditAccountBudget(e.target.value)}
+                      type="date"
+                      value={editAccountProExpires}
+                      onChange={(e) => setEditAccountProExpires(e.target.value)}
                     />
                   </label>
                 </div>
                 <div className="dialog-footer">
                   <span>Profile: {editingAccount.profileId}</span>
-                  <div style={{ display: "flex", gap: "8px" }}>
+                  <div className="dialog-footer-actions">
                     <button
                       type="button"
                       className="button"
@@ -4270,24 +4038,17 @@ export function App() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!newAccountName.trim() || saving) return;
-            const parsedBudget = newAccountBudget.trim()
-              ? Number.parseInt(newAccountBudget.trim(), 10)
-              : null;
-            if (newAccountBudget.trim() && (!Number.isInteger(parsedBudget) || parsedBudget! < 1000)) {
-              setToast("Token budget must be an integer >= 1000.");
-              return;
-            }
             const res = await execute({
               type: "account.create",
               name: newAccountName.trim(),
               ...(newAccountLabel.trim() ? { label: newAccountLabel.trim() } : {}),
-              ...(parsedBudget !== null ? { tokenBudget: parsedBudget } : {}),
+              ...(newAccountProExpires.trim() ? { proExpiresAt: newAccountProExpires.trim() } : {}),
             });
             if (!res.ok) return;
             setDialog(null);
             setNewAccountName("");
             setNewAccountLabel("");
-            setNewAccountBudget("");
+            setNewAccountProExpires("");
             setToast("Account profile created. Launch official login to authenticate.");
           }}
         >
@@ -4310,20 +4071,20 @@ export function App() {
           </label>
           <div className="form-grid">
             <label>
-              Profile note (optional)
+              Email / profile note (optional)
               <input
-                placeholder="e.g. Google AI Pro"
+                placeholder="e.g. account@gmail.com"
                 value={newAccountLabel}
                 onChange={(e) => setNewAccountLabel(e.target.value)}
                 maxLength={120}
               />
             </label>
             <label>
-              Soft token budget (optional)
+              Pro subscription until (optional)
               <input
-                placeholder="e.g. 200000"
-                value={newAccountBudget}
-                onChange={(e) => setNewAccountBudget(e.target.value)}
+                type="date"
+                value={newAccountProExpires}
+                onChange={(e) => setNewAccountProExpires(e.target.value)}
               />
             </label>
           </div>
@@ -5044,8 +4805,8 @@ export function App() {
       <Modal
         open={dialog === "reset"}
         onClose={() => setDialog(null)}
-        title="Reset the sample workspace?"
-        description="This resets sample projects, tasks, conversations, queues, check runs, and context packets in workspace.db. Your registered accounts, login confirmations, CLI profiles, and real files are preserved."
+        title="Reset workspace"
+        description="This restores sample projects, tasks, conversations, queues, check runs, and context packets in workspace.db. Your registered accounts, login confirmations, CLI profiles, and repository files are preserved."
       >
         {error && (
           <div className="dialog-alert" role="alert">
@@ -5088,383 +4849,6 @@ export function App() {
             </button>
           </div>
         )}
-    </div>
-  );
-}
-
-function TaskCard({
-  task,
-  accountsList,
-  isRunning,
-  unresolvedDependencies,
-  selected,
-  onOpen,
-  onDrag,
-  onMove,
-}: {
-  task: Task;
-  accountsList: AccountProfile[];
-  isRunning: boolean;
-  unresolvedDependencies: string[];
-  selected: boolean;
-  onOpen: () => void;
-  onDrag: (id: string | null) => void;
-  onMove: (status: Status) => void;
-}) {
-  return (
-    <article
-      className={`task-card ${selected ? "selected" : ""} ${task.status === "Done" ? "completed" : ""}`}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData("text/plain", task.id);
-        e.dataTransfer.effectAllowed = "move";
-        onDrag(task.id);
-      }}
-      onDragEnd={() => onDrag(null)}
-    >
-      <button
-        className="card-open"
-        onClick={onOpen}
-        aria-label={`Open ${task.id}: ${task.title}`}
-      >
-        <div className="card-meta">
-          <span>{task.id}</span>
-          <span
-            className={`priority ${task.priority.toLowerCase()}`}
-            title={`${task.priority} priority`}
-          >
-            {task.priority === "High" ? (
-              <ArrowUp size={12} />
-            ) : task.priority === "Low" ? (
-              <ArrowDown size={12} />
-            ) : (
-              <span className="priority-lines">≋</span>
-            )}
-          </span>
-        </div>
-        <h3>{task.title}</h3>
-        <div className="card-tags">
-          {task.tags.map((tag) => (
-            <span
-              key={tag}
-              className={`tag ${tag === "Tests" ? "tag-blue" : tag === "UI" || tag === "UX" ? "tag-purple" : tag === "Backend" || tag === "Architecture" ? "tag-amber" : ""}`}
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-        {task.blocked && (
-          <div className="blocked-label">
-            <AlertCircle size={12} />
-            {task.blocked}
-          </div>
-        )}
-        {unresolvedDependencies.length > 0 && (
-          <div className="dependency-label">
-            <GitBranch size={12} />
-            Waiting for {unresolvedDependencies[0]}
-          </div>
-        )}
-        <div className="card-repo">
-          <FolderGit2 size={12} />
-          {task.repo}
-        </div>
-        <div className="card-footer">
-          <Avatar account={task.account} accountsList={accountsList} small />
-          <span>
-            {task.account
-              ? `Gemini · ${accountsList.find((a) => a.id === task.account)?.letter ?? task.account}`
-              : "Unassigned"}
-          </span>
-          <span className="toolbar-spacer" />
-          {isRunning || task.status === "In progress" ? (
-            <span className="working-label">
-              <span />
-              {isRunning ? "Running" : "Working"}
-            </span>
-          ) : task.checks > 0 ? (
-            <span className="check-label">
-              <CheckCheck size={12} />
-              {task.checks}
-            </span>
-          ) : task.messages.length > 0 ? (
-            <span className="comment-label">
-              <MessageSquare size={12} />
-              {task.messages.length}
-            </span>
-          ) : null}
-        </div>
-      </button>
-      <details className="card-menu">
-        <summary
-          aria-label={`Move ${task.id} to another column`}
-          title="Move task"
-        >
-          <MoreHorizontal size={15} />
-        </summary>
-        <div className="card-menu-content">
-          {columns.map((c) => (
-            <button
-              key={c}
-              disabled={c === task.status}
-              onClick={(e) => {
-                onMove(c);
-                e.currentTarget.closest("details")?.removeAttribute("open");
-              }}
-            >
-              <StatusIcon status={c} />
-              {c}
-            </button>
-          ))}
-        </div>
-      </details>
-    </article>
-  );
-}
-function PageHeading({
-  eyebrow,
-  title,
-  description,
-}: {
-  eyebrow: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="section-heading">
-      <div className="eyebrow">{eyebrow}</div>
-      <h1>{title}</h1>
-      <p>{description}</p>
-    </div>
-  );
-}
-function GeminiMark() {
-  return <span className="gemini-mark">✦</span>;
-}
-function Conversation({
-  task,
-  accountsList,
-  activeRun,
-  runtimeConnected,
-  revision,
-  saving,
-  draft,
-  onDraftChange,
-  onSend,
-  onRun,
-  onStop,
-  onCancel,
-  onInspect,
-  onInspectPacket,
-  onHandoff,
-}: {
-  task: Task;
-  accountsList: AccountProfile[];
-  activeRun: import("../../shared/commands.ts").ActiveRunSummary | null;
-  runtimeConnected: boolean;
-  revision: number;
-  saving: boolean;
-  draft: string;
-  onDraftChange: (value: string) => void;
-  onSend: (text: string) => Promise<boolean>;
-  onRun: (instructionId: string) => void;
-  onStop: (runId: string) => void;
-  onCancel: (instructionId: string) => void;
-  onInspect: () => void;
-  onInspectPacket: (contextId: string) => void;
-  onHandoff: () => void;
-}) {
-  const send = async () => {
-    if (await onSend(draft)) onDraftChange("");
-  };
-  const taskAccount = accountsList.find((a) => a.id === task.account);
-  return (
-    <div className="conversation">
-      <div className="conversation-notice">
-        <ShieldCheck size={13} />
-        {activeRun
-          ? `Running on Gemini · ${taskAccount?.name ?? task.account} (${activeRun.lastEvent ?? "working"})`
-          : runtimeConnected && taskAccount?.authState === "user-confirmed"
-            ? `Antigravity ready for ${taskAccount.name} — queue an instruction then click Run now or use Parallel Slots`
-            : "Local queue · Antigravity runtime not confirmed for this account — instructions are queued, never simulated"}
-      </div>
-      <div className="message-list">
-        {task.messages.map((m) => (
-          <div className={`message ${m.role}`} key={m.id}>
-            <div className="message-heading">
-              {m.role === "agent" ? (
-                <>
-                  <GeminiMark />
-                  <strong>
-                    Gemini ·{" "}
-                    {accountsList.find((a) => a.id === m.account)?.name ?? "Unassigned"}
-                  </strong>
-                </>
-              ) : m.role === "user" ? (
-                <>
-                  <span className="user-avatar small">AD</span>
-                  <strong>
-                    You
-                    {m.account
-                      ? ` → Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
-                      : ""}
-                  </strong>
-                </>
-              ) : (
-                <>
-                  <GitBranch size={14} />
-                  <strong>
-                    {m.delivery === "context-approved" ? "Handoff checkpoint" : "Runtime event"}
-                    {m.account
-                      ? ` · Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
-                      : ""}
-                  </strong>
-                </>
-              )}
-              <time title={m.time}>{formatTime(m.time)}</time>
-            </div>
-            <p>{m.text}</p>
-            <div className="message-meta-row">
-              {m.contextId ? (
-                <button
-                  type="button"
-                  className="message-context context-packet-button"
-                  onClick={() => onInspectPacket(m.contextId!)}
-                >
-                  <BookOpen size={11} />
-                  Context rev. {m.revision} · Inspect packet
-                </button>
-              ) : (
-                <span className="message-context">
-                  <BookOpen size={11} />
-                  Context rev. {m.revision}
-                </span>
-              )}
-              {m.usage && (
-                <span className="message-context">
-                  {m.usage.inputTokens.toLocaleString()} in · {m.usage.outputTokens.toLocaleString()} out · {m.usage.totalTokens.toLocaleString()} total
-                </span>
-              )}
-              {m.delivery === "queued" && (
-                <span className="message-status queued">
-                  {runtimeConnected && taskAccount?.authState === "user-confirmed" ? "Queued" : "Queued — standby"}
-                  {runtimeConnected && taskAccount?.authState === "user-confirmed" && !activeRun && (
-                    <button
-                      type="button"
-                      className="run-queue-button"
-                      disabled={saving}
-                      onClick={() => onRun(m.id)}
-                    >
-                      Run now
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cancel-queue-button"
-                    disabled={saving}
-                    onClick={() => onCancel(m.id)}
-                  >
-                    Cancel
-                  </button>
-                </span>
-              )}
-              {m.delivery === "running" && (
-                <span className="message-status approved">
-                  Running
-                  {activeRun && activeRun.dispatchId === m.id && (
-                    <button
-                      type="button"
-                      className="cancel-queue-button"
-                      onClick={() => onStop(activeRun.runId)}
-                    >
-                      Stop
-                    </button>
-                  )}
-                </span>
-              )}
-              {m.delivery === "rate-limited" && (
-                <span className="message-status queued">Rate limited</span>
-              )}
-              {m.delivery === "failed" && (
-                <span className="message-status cancelled">Failed</span>
-              )}
-              {m.delivery === "cancelled" && (
-                <span className="message-status cancelled">Cancelled</span>
-              )}
-              {m.delivery === "context-approved" && (
-                <span className="message-status approved">
-                  Context approved
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
-        {!task.messages.length && (
-          <div className="large-empty">
-            <MessageSquare size={27} />
-            <h3>A clear instruction goes a long way.</h3>
-            <p>
-              Queued instructions capture an immutable project context packet
-              for this task before dispatching to the selected Antigravity account.
-            </p>
-          </div>
-        )}
-      </div>
-      {task.blocked ? (
-        <div className="blocked-composer">
-          <AlertCircle size={18} />
-          <div>
-            <strong>{task.blocked}</strong>
-            <p>Choose and review a handoff to continue with another account.</p>
-          </div>
-          <button className="button" onClick={onHandoff}>
-            Review handoff
-          </button>
-        </div>
-      ) : (
-        <div className="composer">
-          <div className="composer-route">
-            <GeminiMark />
-            <strong>
-              To: Gemini ·{" "}
-              {taskAccount?.name ?? "Unassigned"}
-            </strong>
-            <span className="badge neutral">
-              {taskAccount?.authState === "user-confirmed" ? "Confirmed" : "Queue only"}
-            </span>
-          </div>
-          <button className="composer-context" onClick={onInspect}>
-            <BookOpen size={12} />
-            Context attached · revision {revision}
-            <span>Inspect</span>
-          </button>
-          <textarea
-            aria-label="Instruction to task agent"
-            placeholder="Queue an instruction for this task…"
-            value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <div className="composer-footer">
-            <span>
-              Saved to local queue. No runtime connected; no fake replies.
-            </span>
-            <button
-              className="send-button"
-              aria-label="Queue instruction"
-              disabled={saving || !draft.trim()}
-              onClick={() => void send()}
-            >
-              <Send size={15} />
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

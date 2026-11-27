@@ -30,6 +30,7 @@ const STANDBY_RUNTIME = {
   scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
   activeLogin: null,
   usageByAccount: {},
+  liveQuotaByAccount: {},
 };
 
 const DISPATCH_STATE_CHECK = "CHECK(state IN ('queued','dispatching','running','completed','failed','rate-limited','cancelled','unknown'))";
@@ -255,6 +256,14 @@ export class WorkspaceStore {
   }
 
   private readUsageSummaries(accounts: AccountProfile[]): Record<string, AccountUsageSummary> {
+    const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+    const WEEKLY_MS = 7 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const cutoff5h = nowMs - FIVE_HOURS_MS;
+    const cutoffWeekly = nowMs - WEEKLY_MS;
+    const earliest5h = new Map<string, number>();
+    const earliestWeekly = new Map<string, number>();
+
     const result: Record<string, AccountUsageSummary> = {};
     for (const acc of accounts) {
       result[acc.id] = {
@@ -266,6 +275,14 @@ export class WorkspaceStore {
         turnsCompleted: 0,
         turnsFailed: 0,
         rateLimitHits: 0,
+        window5hTokens: 0,
+        window5hTurns: 0,
+        window5hRateLimitHits: 0,
+        window5hResetAt: null,
+        windowWeeklyTokens: 0,
+        windowWeeklyTurns: 0,
+        windowWeeklyRateLimitHits: 0,
+        windowWeeklyResetAt: null,
         lastModel: null,
         lastTurnMs: null,
         lastUpdatedAt: null,
@@ -297,6 +314,30 @@ export class WorkspaceStore {
       if (row.duration_ms !== null) target.lastTurnMs = row.duration_ms;
       target.lastUpdatedAt = row.created_at;
       if (row.total_tokens > 0 || row.input_tokens > 0 || row.output_tokens > 0) target.source = 'stream-json';
+
+      const ts = Date.parse(row.created_at);
+      if (!Number.isNaN(ts)) {
+        if (ts >= cutoff5h && ts <= nowMs + 60_000) {
+          target.window5hTokens += row.total_tokens;
+          if (row.outcome === 'completed' || row.outcome === 'rate-limited') target.window5hTurns++;
+          if (row.outcome === 'rate-limited') target.window5hRateLimitHits++;
+          const prev = earliest5h.get(row.account_id);
+          if (prev === undefined || ts < prev) earliest5h.set(row.account_id, ts);
+        }
+        if (ts >= cutoffWeekly && ts <= nowMs + 60_000) {
+          target.windowWeeklyTokens += row.total_tokens;
+          if (row.outcome === 'completed' || row.outcome === 'rate-limited') target.windowWeeklyTurns++;
+          if (row.outcome === 'rate-limited') target.windowWeeklyRateLimitHits++;
+          const prev = earliestWeekly.get(row.account_id);
+          if (prev === undefined || ts < prev) earliestWeekly.set(row.account_id, ts);
+        }
+      }
+    }
+    for (const [accountId, ts] of earliest5h.entries()) {
+      result[accountId].window5hResetAt = new Date(ts + FIVE_HOURS_MS).toISOString();
+    }
+    for (const [accountId, ts] of earliestWeekly.entries()) {
+      result[accountId].windowWeeklyResetAt = new Date(ts + WEEKLY_MS).toISOString();
     }
     return result;
   }
