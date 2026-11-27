@@ -663,6 +663,7 @@ export function App() {
   }
   const navIcon: Record<Page, ReactNode> = {
     Board: <LayoutGrid size={16} />,
+    "Team room": <Users size={16} />,
     Conversations: <MessageSquare size={16} />,
     Context: <BookOpen size={16} />,
     Activity: <ActivityIcon size={16} />,

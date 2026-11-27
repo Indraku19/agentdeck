@@ -1,6 +1,6 @@
-import type { AccountId, AuthGateState, Status, Task, WorkflowMode } from './workspace.ts';
+import type { AccountId, AgentRole, AuthGateState, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
-export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'dependencies'>>;
+export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
 export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
 
 export type WorkspaceCommand =
@@ -8,11 +8,14 @@ export type WorkspaceCommand =
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; agyVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
+  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.delete'; agentId: string }
   | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; workflowMode?: WorkflowMode; repositories: ProjectRepoInput[] }
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
-  | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; dependencies?: string[] }
+  | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.move'; taskId: string; status: Status }
   | { type: 'task.blocker'; taskId: string; blocked: boolean }
