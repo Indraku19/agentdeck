@@ -5,12 +5,14 @@ import { executable } from '../doctor.ts';
 import { DeckError } from '../errors.ts';
 import { candidateCommand, shellQuote } from '../poc.ts';
 import { prepareProfile, profilePaths } from '../profiles.ts';
-import type { ActiveRunSummary, CheckRun, LoginLaunchResult, LoginSessionState, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
+import type { ActiveRunSummary, CheckRun, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
 import type { Project, Task, WorkflowMode } from '../../shared/workspace.ts';
 import { formatTurnPrompt } from './agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
 import { CheckRunner } from './checks.ts';
 import { OfficialLoginManager } from './login.ts';
+import { GroupRoomCoordinator } from './room.ts';
+import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from './store.ts';
 
 type ActiveRunRecord = {
@@ -27,6 +29,7 @@ export class WorkspaceRuntime {
   private readonly onRuntimeChange?: () => void;
   private readonly loginManager: OfficialLoginManager;
   private readonly checkRunner: CheckRunner;
+  private readonly room: GroupRoomCoordinator;
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
   private readonly activeSchedulerProjects = new Set<string>();
   private readonly schedulerTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -55,6 +58,15 @@ export class WorkspaceRuntime {
       agyPath: options.agyPath,
       deadlineMs: options.loginDeadlineMs,
       onStateChange: options.onRuntimeChange,
+    });
+    this.room = new GroupRoomCoordinator({
+      store: this.store,
+      adapter: this.adapter,
+      getActiveTaskRunsCount: () => this.activeRuns.size,
+      isAccountBusyInTaskRun: (accountId) =>
+        Array.from(this.activeRuns.values()).some((r) => r.summary.accountId === accountId),
+      onStateChange: options.onStateChange,
+      onRuntimeChange: options.onRuntimeChange,
     });
   }
 
@@ -88,6 +100,7 @@ export class WorkspaceRuntime {
       maxConcurrency: 2,
       activeRuns: Array.from(this.activeRuns.values()).map((r) => ({ ...r.summary })),
       activeChecks: this.checkRunner.activeSummaries(),
+      activeRoomTurns: this.room.activeSummaries(),
       scheduler: {
         activeProjectIds: Array.from(this.activeSchedulerProjects),
         lastTickAt: this.lastTickAt,
@@ -373,6 +386,7 @@ export class WorkspaceRuntime {
                 }
               }
               this.onWorkspaceChanged();
+              this.room.pumpQueue();
             } catch {
               // Ensure slot is never leaked even if DB write fails during shutdown.
             }
@@ -398,10 +412,13 @@ export class WorkspaceRuntime {
   }
 
   dispatch(input: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): ActiveRunSummary {
-    if (this.activeRuns.size >= 2) {
+    if (this.activeRuns.size + this.room.runningCount() >= 2) {
       throw new DeckError('CAPACITY', 'Both agent slots (2/2) are currently running. Wait for a run to finish or stop one first.');
     }
     const prepared = this.prepareDispatch(input);
+    if (this.room.isAccountBusy(prepared.account.id)) {
+      throw new DeckError('ACCOUNT_BUSY', 'This account is currently replying in Team room.');
+    }
     for (const active of this.activeRuns.values()) {
       if (active.summary.accountId === prepared.account.id) {
         throw new DeckError('ACCOUNT_BUSY', 'This account already has an active run.');
@@ -417,7 +434,7 @@ export class WorkspaceRuntime {
     if (!Array.isArray(items) || items.length < 1 || items.length > 2) {
       throw new DeckError('INVALID_COMMAND', 'Parallel dispatch accepts 1 or 2 instructions.');
     }
-    if (this.activeRuns.size + items.length > 2) {
+    if (this.activeRuns.size + this.room.runningCount() + items.length > 2) {
       throw new DeckError('CAPACITY', 'Not enough free agent slots (max 2 concurrent runs).');
     }
     const preparedList = items.map((item) => this.prepareDispatch(item));
@@ -430,7 +447,7 @@ export class WorkspaceRuntime {
         throw new DeckError('INVALID_COMMAND', 'Duplicate instruction in parallel batch.');
       }
       seenDispatches.add(prepared.dispatch.id);
-      if (seenAccounts.has(prepared.account.id)) {
+      if (seenAccounts.has(prepared.account.id) || this.room.isAccountBusy(prepared.account.id)) {
         throw new DeckError('ACCOUNT_BUSY', 'Parallel runs require distinct accounts.');
       }
       seenAccounts.add(prepared.account.id);
@@ -720,9 +737,26 @@ export class WorkspaceRuntime {
     }
   }
 
+  postRoomMessage(projectId: string, text: string, autoDelegate?: boolean): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
+    return this.room.postUserMessage({ projectId, text, autoDelegate });
+  }
+
+  stopRoomTurns(projectId: string) {
+    this.room.stopProjectTurns(projectId);
+  }
+
+  clearRoomMessages(projectId: string): number {
+    this.room.stopProjectTurns(projectId);
+    const version = this.store.clearRoomMessages(projectId);
+    this.onStateChange?.(version);
+    this.onRuntimeChange?.();
+    return version;
+  }
+
   close() {
     this.loginManager.close();
     this.checkRunner.close();
+    this.room.close();
     for (const timer of this.schedulerTimers.values()) {
       clearTimeout(timer);
     }

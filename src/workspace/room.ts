@@ -1,0 +1,605 @@
+import { randomUUID } from 'node:crypto';
+import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/commands.ts';
+import { parseMentions } from '../../shared/workspace.ts';
+import type { Project, WorkspaceAgent } from '../../shared/workspace.ts';
+import { DeckError } from '../errors.ts';
+import { prepareProfile } from '../profiles.ts';
+import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
+import type { WorkspaceStore } from './store.ts';
+
+const MAX_ROOM_HISTORY_IN_PROMPT = 20;
+
+export function resolveTargetAgents(
+  agents: WorkspaceAgent[],
+  text: string,
+  explicitHandles?: string[],
+): WorkspaceAgent[] {
+  const active = agents.filter((a) => a.active);
+  const mentions = explicitHandles
+    ? explicitHandles.map((h) => h.trim().replace(/^@/, '').toLowerCase()).filter(Boolean)
+    : parseMentions(text);
+  if (mentions.length === 0 || mentions.includes('all')) {
+    return active;
+  }
+  const byHandle = new Map(active.map((a) => [a.handle, a]));
+  const targets: WorkspaceAgent[] = [];
+  const seen = new Set<string>();
+  for (const handle of mentions) {
+    const match = byHandle.get(handle);
+    if (match && !seen.has(match.id)) {
+      seen.add(match.id);
+      targets.push(match);
+    }
+  }
+  return targets;
+}
+
+export function formatRoomTurnPrompt(params: {
+  project: Project;
+  agent: WorkspaceAgent;
+  roster: WorkspaceAgent[];
+  history: RoomMessage[];
+  triggerMessage: RoomMessage;
+  extraDirective?: string;
+}): string {
+  const { project, agent, roster, history, triggerMessage, extraDirective } = params;
+  const recent = history.slice(-MAX_ROOM_HISTORY_IN_PROMPT);
+  const lines: string[] = [
+    `# AgentDeck Team Group Chat (${project.name})`,
+    `You are ${agent.name} (@${agent.handle}).`,
+    `Role: ${agent.role}`,
+    `Specialty: ${agent.specialty}`,
+    '',
+    '## Your instructions',
+    agent.systemPrompt,
+    '',
+    `## Project context`,
+    `Project: ${project.name}`,
+    `Brief: ${project.description}`,
+    `Repositories: ${project.repos.join(', ')}`,
+    '',
+    '## Active team members in this group room',
+    ...roster
+      .filter((member) => member.active)
+      .map((member) => `- @${member.handle} — ${member.name} (${member.role}): ${member.specialty}`),
+    '',
+    '## Recent group chat transcript',
+    ...(recent.length > 0
+      ? recent.map((m) => `[${m.senderHandle ? `@${m.senderHandle}` : m.senderName}]: ${m.text}`)
+      : ['(No prior messages in this room yet.)']),
+    '',
+    '## Current message to reply to',
+    `[${triggerMessage.senderHandle ? `@${triggerMessage.senderHandle}` : triggerMessage.senderName}]: ${triggerMessage.text}`,
+    '',
+    '## Response guidelines',
+    '- Reply naturally and concisely in the same language as the user.',
+    '- Stay in character for your role and specialty; do not claim to have run tools or tests you did not execute.',
+  ];
+
+  if (agent.role === 'orchestrator') {
+    lines.push(
+      '- When breaking down or delegating tasks to developers/reviewers, tag each assignee explicitly with their @handle (for example: `- @backend [repo]: Task title`).',
+    );
+  }
+  if (extraDirective) {
+    lines.push(`- ${extraDirective}`);
+  }
+
+  return lines.join('\n');
+}
+
+export type QueuedAgentInfo = {
+  agentId: string;
+  handle: string;
+  accountId: string;
+};
+
+type QueuedRoomTurn = {
+  turnId: string;
+  projectId: string;
+  agentId: string;
+  accountId: string;
+  triggerMessage: RoomMessage;
+  depth: number;
+  autoDelegate: boolean;
+  extraDirective?: string;
+  enqueuedAt: string;
+};
+
+type ActiveRoomTurnRecord = {
+  summary: ActiveRoomTurnSummary;
+  handle: RunningTurnHandle;
+  stopping: boolean;
+};
+
+export class GroupRoomCoordinator {
+  private readonly store: WorkspaceStore;
+  private readonly adapter: RuntimeAdapter;
+  private readonly getActiveTaskRunsCount: () => number;
+  private readonly isAccountBusyInTaskRun: (accountId: string) => boolean;
+  private readonly onStateChange?: (version: number) => void;
+  private readonly onRuntimeChange?: () => void;
+  private readonly onAfterAgentReply?: (ctx: {
+    projectId: string;
+    agent: WorkspaceAgent;
+    message: RoomMessage;
+    depth: number;
+    autoDelegate: boolean;
+  }) => void;
+
+  private readonly pendingQueue: QueuedRoomTurn[] = [];
+  private readonly activeTurns = new Map<string, ActiveRoomTurnRecord>();
+  private closed = false;
+
+  constructor(options: {
+    store: WorkspaceStore;
+    adapter: RuntimeAdapter;
+    getActiveTaskRunsCount: () => number;
+    isAccountBusyInTaskRun: (accountId: string) => boolean;
+    onStateChange?: (version: number) => void;
+    onRuntimeChange?: () => void;
+    onAfterAgentReply?: (ctx: {
+      projectId: string;
+      agent: WorkspaceAgent;
+      message: RoomMessage;
+      depth: number;
+      autoDelegate: boolean;
+    }) => void;
+  }) {
+    this.store = options.store;
+    this.adapter = options.adapter;
+    this.getActiveTaskRunsCount = options.getActiveTaskRunsCount;
+    this.isAccountBusyInTaskRun = options.isAccountBusyInTaskRun;
+    this.onStateChange = options.onStateChange;
+    this.onRuntimeChange = options.onRuntimeChange;
+    this.onAfterAgentReply = options.onAfterAgentReply;
+  }
+
+  runningCount(): number {
+    return this.activeTurns.size;
+  }
+
+  isAccountBusy(accountId: string): boolean {
+    for (const active of this.activeTurns.values()) {
+      if (active.summary.accountId === accountId) return true;
+    }
+    return false;
+  }
+
+  activeSummaries(): ActiveRoomTurnSummary[] {
+    const running = Array.from(this.activeTurns.values()).map((r) => ({ ...r.summary }));
+    const snap = this.store.snapshot();
+    const queued: ActiveRoomTurnSummary[] = this.pendingQueue.map((item) => {
+      const agent = snap.state.agents.find((a) => a.id === item.agentId);
+      const account = snap.state.accounts.find((a) => a.id === item.accountId);
+      return {
+        turnId: item.turnId,
+        projectId: item.projectId,
+        agentId: item.agentId,
+        agentHandle: agent?.handle ?? item.agentId,
+        agentName: agent?.name ?? item.agentId,
+        accountId: item.accountId,
+        profileId: account?.profileId ?? item.accountId,
+        state: 'queued' as const,
+        startedAt: item.enqueuedAt,
+        lastEvent: 'Queued for account slot',
+      };
+    });
+    return [...running, ...queued];
+  }
+
+  enqueueTargets(params: {
+    projectId: string;
+    targets: WorkspaceAgent[];
+    triggerMessage: RoomMessage;
+    depth: number;
+    autoDelegate: boolean;
+    extraDirective?: string;
+  }): QueuedAgentInfo[] {
+    const snap = this.store.snapshot();
+    const caps = this.adapter.capabilities();
+    const queuedAgents: QueuedAgentInfo[] = [];
+
+    for (const agent of params.targets) {
+      const account = snap.state.accounts.find((a) => a.id === agent.accountId);
+      let standbyReason: string | null = null;
+      if (!caps.agyAvailable) {
+        standbyReason = `@${agent.handle} is in standby because the official agy CLI was not detected on this machine.`;
+      } else if (!account) {
+        standbyReason = `@${agent.handle} could not reply because its bound account (${agent.accountId}) was not found.`;
+      } else if (account.authState === 'collision-detected') {
+        standbyReason = `@${agent.handle} is blocked because identity collision was reported on ${account.name} (${account.profileId}).`;
+      } else if (account.authState !== 'user-confirmed') {
+        standbyReason = `@${agent.handle} is waiting on auth confirmation for ${account.name} (${account.profileId}) before replying.`;
+      } else if (account.quotaStatus === 'limited') {
+        standbyReason = `@${agent.handle} skipped because ${account.name} hit a provider rate limit (auto-rotation disabled).`;
+      }
+
+      if (standbyReason) {
+        const sysMsg: RoomMessage = {
+          id: randomUUID(),
+          projectId: params.projectId,
+          senderType: 'system',
+          agentId: agent.id,
+          accountId: agent.accountId,
+          senderName: agent.name,
+          senderHandle: agent.handle,
+          senderRole: agent.role,
+          kind: 'system',
+          text: standbyReason,
+          mentions: [],
+          replyToId: params.triggerMessage.id,
+          delivery: account?.quotaStatus === 'limited' ? 'rate-limited' : 'standby',
+          time: new Date().toISOString(),
+        };
+        const version = this.store.appendRoomMessage(sysMsg);
+        this.onStateChange?.(version);
+        continue;
+      }
+
+      const alreadyPending =
+        this.pendingQueue.some(
+          (q) => q.projectId === params.projectId && q.agentId === agent.id && q.triggerMessage.id === params.triggerMessage.id,
+        ) ||
+        Array.from(this.activeTurns.values()).some(
+          (a) => a.summary.projectId === params.projectId && a.summary.agentId === agent.id,
+        );
+      if (alreadyPending && params.depth > 0) {
+        continue;
+      }
+
+      this.pendingQueue.push({
+        turnId: randomUUID(),
+        projectId: params.projectId,
+        agentId: agent.id,
+        accountId: agent.accountId,
+        triggerMessage: params.triggerMessage,
+        depth: params.depth,
+        autoDelegate: params.autoDelegate,
+        extraDirective: params.extraDirective,
+        enqueuedAt: new Date().toISOString(),
+      });
+      queuedAgents.push({ agentId: agent.id, handle: agent.handle, accountId: agent.accountId });
+    }
+
+    return queuedAgents;
+  }
+
+  postUserMessage(input: {
+    projectId: string;
+    text: string;
+    autoDelegate?: boolean;
+    explicitHandles?: string[];
+    kind?: RoomMessage['kind'];
+    extraDirective?: string;
+  }): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
+    const snap = this.store.snapshot();
+    const proj = snap.state.projects.find((p) => p.id === input.projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+
+    const mentions = parseMentions(input.text);
+    const userMessage: RoomMessage = {
+      id: randomUUID(),
+      projectId: proj.id,
+      senderType: 'user',
+      agentId: null,
+      accountId: null,
+      senderName: 'You',
+      kind: input.kind ?? 'chat',
+      text: input.text,
+      mentions,
+      delivery: 'sent',
+      time: new Date().toISOString(),
+    };
+    const version = this.store.appendRoomMessage(userMessage);
+    this.onStateChange?.(version);
+
+    const targets = resolveTargetAgents(snap.state.agents, input.text, input.explicitHandles);
+    const queuedAgents = this.enqueueTargets({
+      projectId: proj.id,
+      targets,
+      triggerMessage: userMessage,
+      depth: 0,
+      autoDelegate: input.autoDelegate ?? true,
+      extraDirective: input.extraDirective,
+    });
+
+    this.pumpQueue();
+    this.onRuntimeChange?.();
+    return { message: userMessage, queuedAgents };
+  }
+
+  pumpQueue() {
+    if (this.closed) return;
+    let launchedAny = false;
+
+    // Drain any queued turns whose account became unverified or rate-limited.
+    const preSnap = this.store.snapshot();
+    for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
+      const q = this.pendingQueue[i];
+      const acc = preSnap.state.accounts.find((a) => a.id === q.accountId);
+      const agent = preSnap.state.agents.find((a) => a.id === q.agentId);
+      if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') {
+        this.pendingQueue.splice(i, 1);
+        if (agent) {
+          try {
+            const sysMsg: RoomMessage = {
+              id: randomUUID(),
+              projectId: q.projectId,
+              senderType: 'system',
+              agentId: agent.id,
+              accountId: q.accountId,
+              senderName: agent.name,
+              senderHandle: agent.handle,
+              senderRole: agent.role,
+              kind: 'system',
+              text:
+                acc?.quotaStatus === 'limited'
+                  ? `@${agent.handle} skipped because ${acc.name} hit a provider rate limit (auto-rotation disabled).`
+                  : `@${agent.handle} skipped because account auth is not confirmed.`,
+              mentions: [],
+              replyToId: q.triggerMessage.id,
+              delivery: acc?.quotaStatus === 'limited' ? 'rate-limited' : 'standby',
+              time: new Date().toISOString(),
+            };
+            const v = this.store.appendRoomMessage(sysMsg);
+            this.onStateChange?.(v);
+            launchedAny = true;
+          } catch {}
+        }
+      }
+    }
+
+    while (this.getActiveTaskRunsCount() + this.activeTurns.size < 2) {
+      const snap = this.store.snapshot();
+      const idx = this.pendingQueue.findIndex((item) => {
+        const acc = snap.state.accounts.find((a) => a.id === item.accountId);
+        if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') return false;
+        if (this.isAccountBusy(acc.id) || this.isAccountBusyInTaskRun(acc.id)) return false;
+        return true;
+      });
+      if (idx === -1) break;
+
+      const [item] = this.pendingQueue.splice(idx, 1);
+      const proj = snap.state.projects.find((p) => p.id === item.projectId);
+      const agent = snap.state.agents.find((a) => a.id === item.agentId);
+      const account = snap.state.accounts.find((a) => a.id === item.accountId);
+      if (!proj || !agent || !account) continue;
+
+      const cwd = prepareProfile(this.store.root, account.profileId).workspace;
+      const startedAt = new Date().toISOString();
+      const summary: ActiveRoomTurnSummary = {
+        turnId: item.turnId,
+        projectId: proj.id,
+        agentId: agent.id,
+        agentHandle: agent.handle,
+        agentName: agent.name,
+        accountId: account.id,
+        profileId: account.profileId,
+        state: 'running',
+        startedAt,
+        lastEvent: 'Replying in Team room',
+      };
+      const record: ActiveRoomTurnRecord = {
+        summary,
+        handle: { stop: () => {} },
+        stopping: false,
+      };
+      this.activeTurns.set(item.turnId, record);
+      launchedAny = true;
+
+      const history = this.store.roomMessages(proj.id);
+      const prompt = formatRoomTurnPrompt({
+        project: proj,
+        agent,
+        roster: snap.state.agents,
+        history,
+        triggerMessage: item.triggerMessage,
+        extraDirective: item.extraDirective,
+      });
+
+      const assistantChunks: string[] = [];
+      let lastUsage:
+        | { inputTokens: number; outputTokens: number; cacheReadTokens?: number; totalTokens?: number; model?: string; durationMs?: number }
+        | undefined;
+      let rateLimit: { message: string; resetAt?: string | null } | undefined;
+      let errorMessage: string | undefined;
+
+      try {
+        record.handle = this.adapter.startTurn({
+          runId: item.turnId,
+          dispatchId: item.turnId,
+          taskId: `room:${proj.id}`,
+          accountId: account.id,
+          profileId: account.profileId,
+          cwd,
+          prompt,
+          workflowMode: 'plan',
+          onEvent: (event) => {
+            if (event.type === 'progress') {
+              record.summary.lastEvent = event.summary;
+              return;
+            }
+            if (event.type === 'assistant') {
+              assistantChunks.push(event.text);
+              record.summary.lastEvent = 'Responding';
+              return;
+            }
+            if (event.type === 'usage') {
+              lastUsage = {
+                inputTokens: event.inputTokens,
+                outputTokens: event.outputTokens,
+                ...(event.cacheReadTokens !== undefined ? { cacheReadTokens: event.cacheReadTokens } : {}),
+                totalTokens: event.totalTokens ?? event.inputTokens + event.outputTokens,
+                ...(event.model ? { model: event.model } : {}),
+                ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+              };
+              return;
+            }
+            if (event.type === 'rate-limit') {
+              rateLimit = { message: event.message, resetAt: event.resetAt };
+              record.summary.lastEvent = 'Rate limited';
+              return;
+            }
+            if (event.type === 'error') {
+              errorMessage = event.message;
+              record.summary.lastEvent = 'Error';
+              return;
+            }
+            if (event.type === 'exit') {
+              this.activeTurns.delete(item.turnId);
+              if (this.closed) return;
+
+              const outcome = record.stopping
+                ? 'cancelled'
+                : rateLimit
+                  ? 'rate-limited'
+                  : event.code === 0 && !errorMessage
+                    ? 'completed'
+                    : 'failed';
+              const assistantText = assistantChunks.join('\n\n').trim() || undefined;
+
+              try {
+                this.store.recordRoomUsage({
+                  accountId: account.id,
+                  projectId: proj.id,
+                  turnId: item.turnId,
+                  outcome,
+                  usage: lastUsage,
+                  errorMessage: rateLimit?.message ?? errorMessage,
+                  resetAt: rateLimit?.resetAt ?? null,
+                });
+
+                let nextVersion: number | null = null;
+                let appendedMessage: RoomMessage | null = null;
+
+                if (assistantText) {
+                  const replyMentions = parseMentions(assistantText);
+                  appendedMessage = {
+                    id: randomUUID(),
+                    projectId: proj.id,
+                    senderType: 'agent',
+                    agentId: agent.id,
+                    accountId: account.id,
+                    senderName: agent.name,
+                    senderHandle: agent.handle,
+                    senderRole: agent.role,
+                    kind: agent.role === 'orchestrator' && replyMentions.length > 0 ? 'delegation' : 'chat',
+                    text: assistantText,
+                    mentions: replyMentions,
+                    replyToId: item.triggerMessage.id,
+                    delivery: outcome,
+                    ...(lastUsage && (lastUsage.totalTokens ?? 0) > 0
+                      ? {
+                          usage: {
+                            inputTokens: lastUsage.inputTokens,
+                            outputTokens: lastUsage.outputTokens,
+                            totalTokens: lastUsage.totalTokens ?? lastUsage.inputTokens + lastUsage.outputTokens,
+                            ...(lastUsage.model ? { model: lastUsage.model } : {}),
+                          },
+                        }
+                      : {}),
+                    time: new Date().toISOString(),
+                  };
+                  nextVersion = this.store.appendRoomMessage(appendedMessage);
+                } else if (outcome === 'rate-limited' || outcome === 'failed') {
+                  appendedMessage = {
+                    id: randomUUID(),
+                    projectId: proj.id,
+                    senderType: 'system',
+                    agentId: agent.id,
+                    accountId: account.id,
+                    senderName: agent.name,
+                    senderHandle: agent.handle,
+                    senderRole: agent.role,
+                    kind: 'system',
+                    text:
+                      outcome === 'rate-limited'
+                        ? `@${agent.handle} hit a provider rate limit (${rateLimit?.message ?? '429'}).`
+                        : `@${agent.handle} failed to reply: ${errorMessage ?? 'No output returned.'}`,
+                    mentions: [],
+                    replyToId: item.triggerMessage.id,
+                    delivery: outcome,
+                    time: new Date().toISOString(),
+                  };
+                  nextVersion = this.store.appendRoomMessage(appendedMessage);
+                } else {
+                  nextVersion = this.store.snapshot().version;
+                }
+
+                if (nextVersion !== null) this.onStateChange?.(nextVersion);
+                this.onRuntimeChange?.();
+
+                if (outcome === 'completed' && appendedMessage?.senderType === 'agent') {
+                  this.onAfterAgentReply?.({
+                    projectId: proj.id,
+                    agent,
+                    message: appendedMessage,
+                    depth: item.depth,
+                    autoDelegate: item.autoDelegate,
+                  });
+                }
+              } catch {
+                // Ensure room queue never deadlocks on shutdown/DB error.
+              }
+
+              this.pumpQueue();
+            }
+          },
+        });
+      } catch (err) {
+        this.activeTurns.delete(item.turnId);
+        try {
+          const msg: RoomMessage = {
+            id: randomUUID(),
+            projectId: proj.id,
+            senderType: 'system',
+            agentId: agent.id,
+            accountId: account.id,
+            senderName: agent.name,
+            senderHandle: agent.handle,
+            senderRole: agent.role,
+            kind: 'system',
+            text: err instanceof DeckError ? err.message : `@${agent.handle} could not start.`,
+            mentions: [],
+            replyToId: item.triggerMessage.id,
+            delivery: 'failed',
+            time: new Date().toISOString(),
+          };
+          const v = this.store.appendRoomMessage(msg);
+          this.onStateChange?.(v);
+        } catch {}
+        this.onRuntimeChange?.();
+      }
+    }
+
+    if (launchedAny) {
+      this.onRuntimeChange?.();
+    }
+  }
+
+  stopProjectTurns(projectId: string) {
+    for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
+      if (this.pendingQueue[i].projectId === projectId) {
+        this.pendingQueue.splice(i, 1);
+      }
+    }
+    for (const active of this.activeTurns.values()) {
+      if (active.summary.projectId === projectId) {
+        active.stopping = true;
+        active.handle.stop();
+      }
+    }
+    this.onRuntimeChange?.();
+  }
+
+  close() {
+    this.closed = true;
+    this.pendingQueue.length = 0;
+    for (const active of this.activeTurns.values()) {
+      active.stopping = true;
+      active.handle.stop();
+    }
+    this.activeTurns.clear();
+  }
+}

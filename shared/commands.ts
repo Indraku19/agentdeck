@@ -1,4 +1,4 @@
-import type { AccountId, AgentRole, AuthGateState, Status, Task, WorkflowMode } from './workspace.ts';
+import type { AccountId, AgentRole, AuthGateState, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
 export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
 export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
@@ -214,6 +214,49 @@ export type WorkflowStepResult = {
   skipped: Array<{ taskId: string; reason: string }>;
 };
 
+export type RoomMessageKind = 'chat' | 'delegation' | 'system';
+export type RoomMessageDelivery =
+  | 'sent'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'rate-limited'
+  | 'standby'
+  | 'cancelled';
+
+export type RoomMessage = {
+  id: string;
+  projectId: string;
+  senderType: 'user' | 'agent' | 'system';
+  agentId?: string | null;
+  accountId?: AccountId | null;
+  senderName: string;
+  senderHandle?: string;
+  senderRole?: AgentRole;
+  kind: RoomMessageKind;
+  text: string;
+  mentions: string[];
+  replyToId?: string;
+  delegatedTaskIds?: string[];
+  delivery: RoomMessageDelivery;
+  usage?: MessageUsage;
+  time: string;
+};
+
+export type ActiveRoomTurnSummary = {
+  turnId: string;
+  projectId: string;
+  agentId: string;
+  agentHandle: string;
+  agentName: string;
+  accountId: AccountId;
+  profileId: string;
+  state: 'queued' | 'running';
+  startedAt: string;
+  lastEvent?: string;
+};
+
 export type RuntimeStatus = {
   connected: boolean;
   mode: 'agy-print' | 'cmux' | 'standby';
@@ -227,6 +270,7 @@ export type RuntimeStatus = {
   maxConcurrency: 2;
   activeRuns: ActiveRunSummary[];
   activeChecks: ActiveCheckSummary[];
+  activeRoomTurns: ActiveRoomTurnSummary[];
   scheduler: WorkflowSchedulerState;
   activeLogin: ActiveLoginSummary | null;
   usageByAccount: Record<string, AccountUsageSummary>;

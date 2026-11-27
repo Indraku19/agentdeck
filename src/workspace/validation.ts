@@ -118,6 +118,17 @@ export function parseCheckRunBody(input: unknown): { command?: string } {
   }
   return {};
 }
+export function parseRoomMessageBody(input: unknown): { text: string; autoDelegate?: boolean } {
+  const data = object(input);
+  keys(data, ['text', 'autoDelegate']);
+  if ('autoDelegate' in data && typeof data.autoDelegate !== 'boolean') {
+    invalid('Invalid autoDelegate flag.');
+  }
+  return {
+    text: text(data.text, 8000),
+    ...(typeof data.autoDelegate === 'boolean' ? { autoDelegate: data.autoDelegate } : {}),
+  };
+}
 function parseTokenBudget(value: unknown): number | null {
   if (value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1000 || value > 100_000_000) {
