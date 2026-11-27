@@ -60,10 +60,28 @@ export class CheckRunner {
   private readonly timeoutMs: number;
   private readonly maxOutputChars: number;
   private readonly active = new Map<string, ActiveCheckRecord>();
+  private closed = false;
 
   constructor(options?: { timeoutMs?: number; maxOutputChars?: number }) {
     this.timeoutMs = options?.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
     this.maxOutputChars = options?.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+  }
+
+  private killRecord(record: ActiveCheckRecord, signal: NodeJS.Signals) {
+    const pid = record.child.pid;
+    if (pid) {
+      try {
+        process.kill(-pid, signal);
+        return;
+      } catch {
+        // Fall back to direct child kill if process group no longer exists.
+      }
+    }
+    try {
+      record.child.kill(signal);
+    } catch {
+      // Ignore already-exited child.
+    }
   }
 
   activeSummaries(): ActiveCheckSummary[] {
@@ -94,6 +112,7 @@ export class CheckRunner {
     const child = spawn('/bin/sh', ['-c', input.command], {
       cwd: input.cwd,
       env: checkEnvironment(process.env),
+      detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     }) as unknown as ChildProcessWithoutNullStreams;
 
@@ -137,18 +156,10 @@ export class CheckRunner {
     child.stderr.on('data', appendOutput);
 
     const terminate = () => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        return;
-      }
+      this.killRecord(record, 'SIGTERM');
       record.killTimer = setTimeout(() => {
         if (!record.finished) {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // Ignore already-exited child.
-          }
+          this.killRecord(record, 'SIGKILL');
         }
       }, 2000);
       record.killTimer.unref();
@@ -167,6 +178,7 @@ export class CheckRunner {
       clearTimeout(timeoutTimer);
       if (record.killTimer) clearTimeout(record.killTimer);
       this.active.delete(checkId);
+      if (this.closed) return;
 
       const rawOutput = output.trim() || fallbackError || '';
       const outputPreview = redactSecrets(rawOutput).slice(0, this.maxOutputChars);
@@ -220,19 +232,11 @@ export class CheckRunner {
       throw new DeckError('CHECK_NOT_FOUND', 'Active check run not found.');
     }
     record.stopping = true;
-    try {
-      record.child.kill('SIGTERM');
-    } catch {
-      // Ignore already-exited child.
-    }
+    this.killRecord(record, 'SIGTERM');
     if (!record.killTimer) {
       record.killTimer = setTimeout(() => {
         if (!record.finished) {
-          try {
-            record.child.kill('SIGKILL');
-          } catch {
-            // Ignore already-exited child.
-          }
+          this.killRecord(record, 'SIGKILL');
         }
       }, 2000);
       record.killTimer.unref();
@@ -241,14 +245,12 @@ export class CheckRunner {
   }
 
   close() {
+    this.closed = true;
     for (const record of this.active.values()) {
       record.stopping = true;
+      record.finished = true;
       if (record.killTimer) clearTimeout(record.killTimer);
-      try {
-        record.child.kill('SIGTERM');
-      } catch {
-        // Ignore already-exited child.
-      }
+      this.killRecord(record, 'SIGKILL');
     }
     this.active.clear();
   }
