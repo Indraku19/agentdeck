@@ -267,15 +267,25 @@ test('real check runner records passed/failed/cancelled checks, redacts secrets,
       const blockedDone = await client.commandRaw(snap.version, { type: 'task.move', taskId: task.id, status: 'Done' });
       assert.equal(blockedDone.status, 409);
 
+      const waitForCheck = async (checkId: string, expectedStatus: CheckRun['status']) => {
+        for (let i = 0; i < 40; i++) {
+          const list = await client.taskChecks(task.id);
+          const found = list.find((c) => c.id === checkId);
+          if (found && found.status === expectedStatus) return list;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return client.taskChecks(task.id);
+      };
+
       // Run failing check that emits a fake secret and checks env isolation
       const failRun = await client.runCheckRaw(
         task.id,
         'node -e "console.error(\'OPENAI=\'+Boolean(process.env.OPENAI_API_KEY)+\' token=\'+\'ya29.\'+\'check_secret_leak_123\'); process.exit(2)"',
       );
       assert.equal(failRun.status, 200);
-      await new Promise((r) => setTimeout(r, 250));
+      const failCheckId = (failRun.body as { check: CheckRun }).check.id;
 
-      let checks = await client.taskChecks(task.id);
+      let checks = await waitForCheck(failCheckId, 'failed');
       assert.equal(checks.length, 1);
       assert.equal(checks[0].status, 'failed');
       assert.equal(checks[0].exitCode, 2);
@@ -287,9 +297,9 @@ test('real check runner records passed/failed/cancelled checks, redacts secrets,
       // Passing check using repo default checkCommand increments task.checks and unlocks Done
       const passRun = await client.runCheckRaw(task.id);
       assert.equal(passRun.status, 200);
-      await new Promise((r) => setTimeout(r, 250));
+      const passCheckId = (passRun.body as { check: CheckRun }).check.id;
 
-      checks = await client.taskChecks(task.id);
+      checks = await waitForCheck(passCheckId, 'passed');
       assert.equal(checks[0].status, 'passed');
       snap = await client.workspace();
       assert.equal(snap.state.tasks.find((t) => t.id === task.id)!.checks, 1);
@@ -304,8 +314,7 @@ test('real check runner records passed/failed/cancelled checks, redacts secrets,
       const checkId = (slowRun.body as { check: CheckRun }).check.id;
       const stopped = await client.stopCheck(checkId);
       assert.equal(stopped.status, 200);
-      await new Promise((r) => setTimeout(r, 150));
-      checks = await client.taskChecks(task.id);
+      checks = await waitForCheck(checkId, 'cancelled');
       assert.equal(checks.find((c) => c.id === checkId)!.status, 'cancelled');
     } finally {
       await service.close();
