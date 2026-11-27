@@ -108,6 +108,22 @@ function parseRepositories(value: unknown): ProjectRepoInput[] {
     };
   });
 }
+export function parsePickFolderBody(input: unknown): { defaultPath?: string } {
+  const data = object(input);
+  keys(data, ['defaultPath']);
+  if ('defaultPath' in data && data.defaultPath !== undefined && data.defaultPath !== null) {
+    if (
+      typeof data.defaultPath !== 'string' ||
+      data.defaultPath.length > 1024 ||
+      data.defaultPath.includes('\0')
+    ) {
+      invalid('Default folder path is invalid.');
+    }
+    const trimmed = data.defaultPath.trim();
+    if (trimmed) return { defaultPath: trimmed };
+  }
+  return {};
+}
 export function parseCheckRunBody(input: unknown): { command?: string } {
   const data = object(input);
   keys(data, ['command']);

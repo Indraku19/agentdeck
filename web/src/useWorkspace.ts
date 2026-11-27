@@ -5,6 +5,7 @@ import type {
   ActiveRunSummary,
   CheckRun,
   ContextPacket,
+  FolderPickResult,
   LoginLaunchResult,
   LoginSessionState,
   ProjectIndexReport,
@@ -930,6 +931,38 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const pickLocalFolder = useCallback(
+    async (defaultPath?: string): Promise<FolderPickResult | null> => {
+      try {
+        const response = await fetch('/api/fs/pick-folder', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(defaultPath ? { defaultPath } : {}),
+        });
+        const payload = (await response.json().catch(() => null)) as
+          | (FolderPickResult & { message?: string })
+          | { message?: string }
+          | null;
+        if (!response.ok || !payload || !('cancelled' in payload)) {
+          const errMsg =
+            payload && 'message' in payload && typeof payload.message === 'string'
+              ? payload.message
+              : 'Could not open Finder folder picker.';
+          setError(errMsg);
+          updateStatusKind('error');
+          return null;
+        }
+        return payload;
+      } catch {
+        setError('Could not reach local service to open Finder folder picker.');
+        updateStatusKind('error');
+        return null;
+      }
+    },
+    [updateStatusKind],
+  );
+
   return {
     state: snapshot.state,
     version: snapshot.version,
@@ -965,5 +998,6 @@ export function useWorkspace() {
     stopRoomTurns,
     clearRoomMessages,
     refreshAccountQuota,
+    pickLocalFolder,
   };
 }

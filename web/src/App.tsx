@@ -16,6 +16,7 @@ import {
   FileCode2,
   FileText,
   FolderGit2,
+  FolderOpen,
   GitBranch,
   LayoutGrid,
   LoaderCircle,
@@ -208,6 +209,7 @@ export function App() {
     stopRoomTurns,
     clearRoomMessages,
     refreshAccountQuota,
+    pickLocalFolder,
   } = useWorkspace();
   const [project, setProject] = useState("commerce");
   const [page, setPage] = useState<Page>("Board");
@@ -252,6 +254,7 @@ export function App() {
   const [editAccountColor, setEditAccountColor] = useState<"mint" | "blue" | "purple">("mint");
   const [editAccountProExpires, setEditAccountProExpires] = useState("");
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState<string | null>(null);
   const [newAgentHandle, setNewAgentHandle] = useState("");
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentRole, setNewAgentRole] = useState<AgentRole>("developer");
@@ -332,6 +335,63 @@ export function App() {
     setQuotaRefreshing(true);
     await refreshAccountQuota(accountId);
     setQuotaRefreshing(false);
+  };
+  const handleBrowseRepoFolder = async (
+    mode: "new" | "edit",
+    index: number,
+    quickPick = false,
+  ) => {
+    const key = `${mode}-${index}`;
+    if (pickingFolder) return;
+    clearError();
+    setPickingFolder(key);
+    const currentRow =
+      mode === "new" ? newProjectRepos[index] : editProjectRepos[index];
+    const res = await pickLocalFolder(currentRow?.path?.trim() || undefined);
+    setPickingFolder(null);
+    if (!res || res.cancelled) return;
+
+    const updater = (
+      prev: { name: string; path: string; checkCommand: string }[],
+    ) =>
+      prev.map((item, i) => {
+        if (i !== index) return item;
+        const nextName =
+          !item.name.trim() || item.name.trim() === "app"
+            ? res.suggestedName
+            : item.name;
+        const nextCheck =
+          !item.checkCommand.trim() && res.suggestedCheckCommand
+            ? res.suggestedCheckCommand
+            : item.checkCommand;
+        return {
+          name: nextName,
+          path: res.path,
+          checkCommand: nextCheck,
+        };
+      });
+
+    if (mode === "new") {
+      setNewProjectRepos(updater);
+      if (!newProjectName.trim()) {
+        setNewProjectName(res.suggestedProjectName);
+      }
+      if (quickPick && !newProjectDesc.trim()) {
+        setNewProjectDesc(
+          `Local repository workspace for ${res.suggestedProjectName}.`,
+        );
+      }
+    } else {
+      setEditProjectRepos(updater);
+    }
+
+    if (!res.isGitRepo) {
+      setToast(res.warning ?? "Selected folder is not a Git repository.");
+    } else {
+      setToast(
+        `Selected ${res.suggestedName}${res.defaultBranch ? ` (${res.defaultBranch})` : ""}.`,
+      );
+    }
   };
   const openAddAgent = () => {
     clearError();
@@ -4115,6 +4175,25 @@ export function App() {
               <span>{error}</span>
             </div>
           )}
+          <div className="finder-pick-bar">
+            <div className="finder-pick-copy">
+              <strong>Open folder from Finder</strong>
+              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
+            </div>
+            <button
+              type="button"
+              className="button"
+              disabled={saving || pickingFolder !== null}
+              onClick={() => void handleBrowseRepoFolder("new", 0, true)}
+            >
+              {pickingFolder === "new-0" ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <FolderOpen size={14} />
+              )}
+              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
+            </button>
+          </div>
           <div className="form-grid">
             <label>
               Project name
@@ -4193,18 +4272,30 @@ export function App() {
                   }
                   required
                 />
-                <input
-                  aria-label={`Repository ${index + 1} local path`}
-                  placeholder="/abs/path/to/git-repo (optional)"
-                  value={repo.path}
-                  onChange={(e) =>
-                    setNewProjectRepos((prev) =>
-                      prev.map((item, i) =>
-                        i === index ? { ...item, path: e.target.value } : item,
-                      ),
-                    )
-                  }
-                />
+                <div className="repo-path-group">
+                  <input
+                    aria-label={`Repository ${index + 1} local path`}
+                    placeholder="/abs/path/to/git-repo (optional)"
+                    value={repo.path}
+                    onChange={(e) =>
+                      setNewProjectRepos((prev) =>
+                        prev.map((item, i) =>
+                          i === index ? { ...item, path: e.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="button sm repo-browse-btn"
+                    aria-label={`Browse repository ${index + 1} folder from Finder`}
+                    disabled={saving || pickingFolder !== null}
+                    onClick={() => void handleBrowseRepoFolder("new", index, false)}
+                  >
+                    <FolderOpen size={13} />
+                    Browse
+                  </button>
+                </div>
                 <input
                   aria-label={`Repository ${index + 1} default check command`}
                   placeholder="npm test (optional)"
@@ -4361,6 +4452,25 @@ export function App() {
               <span>{error}</span>
             </div>
           )}
+          <div className="finder-pick-bar">
+            <div className="finder-pick-copy">
+              <strong>Open folder from Finder</strong>
+              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
+            </div>
+            <button
+              type="button"
+              className="button"
+              disabled={saving || pickingFolder !== null}
+              onClick={() => void handleBrowseRepoFolder("new", 0, true)}
+            >
+              {pickingFolder === "new-0" ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <FolderOpen size={14} />
+              )}
+              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
+            </button>
+          </div>
           <div className="form-grid">
             <label>
               Project name
@@ -4422,16 +4532,28 @@ export function App() {
                   }
                   required
                 />
-                <input
-                  aria-label={`Edit repository ${index + 1} local path`}
-                  placeholder="/abs/path/to/git-repo (optional)"
-                  value={repo.path}
-                  onChange={(e) =>
-                    setEditProjectRepos((prev) =>
-                      prev.map((item, i) => (i === index ? { ...item, path: e.target.value } : item)),
-                    )
-                  }
-                />
+                <div className="repo-path-group">
+                  <input
+                    aria-label={`Edit repository ${index + 1} local path`}
+                    placeholder="/abs/path/to/git-repo (optional)"
+                    value={repo.path}
+                    onChange={(e) =>
+                      setEditProjectRepos((prev) =>
+                        prev.map((item, i) => (i === index ? { ...item, path: e.target.value } : item)),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="button sm repo-browse-btn"
+                    aria-label={`Browse edit repository ${index + 1} folder from Finder`}
+                    disabled={saving || pickingFolder !== null}
+                    onClick={() => void handleBrowseRepoFolder("edit", index, false)}
+                  >
+                    <FolderOpen size={13} />
+                    Browse
+                  </button>
+                </div>
                 <input
                   aria-label={`Edit repository ${index + 1} check command`}
                   placeholder="npm test (optional)"
@@ -4505,6 +4627,25 @@ export function App() {
               <span>{error}</span>
             </div>
           )}
+          <div className="finder-pick-bar">
+            <div className="finder-pick-copy">
+              <strong>Open folder from Finder</strong>
+              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
+            </div>
+            <button
+              type="button"
+              className="button"
+              disabled={saving || pickingFolder !== null}
+              onClick={() => void handleBrowseRepoFolder("new", 0, true)}
+            >
+              {pickingFolder === "new-0" ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <FolderOpen size={14} />
+              )}
+              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
+            </button>
+          </div>
           <div className="form-grid">
             <label>
               Tag handle
@@ -4640,6 +4781,25 @@ export function App() {
               <span>{error}</span>
             </div>
           )}
+          <div className="finder-pick-bar">
+            <div className="finder-pick-copy">
+              <strong>Open folder from Finder</strong>
+              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
+            </div>
+            <button
+              type="button"
+              className="button"
+              disabled={saving || pickingFolder !== null}
+              onClick={() => void handleBrowseRepoFolder("new", 0, true)}
+            >
+              {pickingFolder === "new-0" ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <FolderOpen size={14} />
+              )}
+              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
+            </button>
+          </div>
           <div className="form-grid">
             <label>
               Tag handle

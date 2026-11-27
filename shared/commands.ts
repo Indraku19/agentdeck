@@ -323,6 +323,19 @@ export type LoginLaunchResult = {
   target?: { workspaceId: string; windowId: string; surfaceId: string };
 };
 
+export type FolderPickResult =
+  | { cancelled: true }
+  | {
+      cancelled: false;
+      path: string;
+      suggestedName: string;
+      suggestedProjectName: string;
+      isGitRepo: boolean;
+      defaultBranch?: string;
+      suggestedCheckCommand?: string | null;
+      warning?: string;
+    };
+
 export type WorkspaceEnvelope = {
   schemaVersion: 1;
   version: number;

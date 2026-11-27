@@ -9,6 +9,8 @@ import { AgyPrintAdapter } from './agy-adapter.ts';
 import type { RuntimeAdapter } from './agy-adapter.ts';
 import { WorkspaceRuntime } from './runtime.ts';
 import type { QuotaFetcher } from './quota.ts';
+import { pickFolderFromFinder } from './picker.ts';
+import type { FolderPicker } from './picker.ts';
 import { WorkspaceStore } from './store.ts';
 import {
   parseCheckRunBody,
@@ -16,6 +18,7 @@ import {
   parseDispatchParallelBody,
   parseLoginCancelBody,
   parseLoginCompleteBody,
+  parsePickFolderBody,
   parseRoomDelegateBody,
   parseRoomMessageBody,
 } from './validation.ts';
@@ -73,6 +76,7 @@ export function createWorkspaceService(options: {
   runtimeAdapter?: RuntimeAdapter;
   agyPath?: string | null;
   quotaFetcher?: QuotaFetcher;
+  folderPicker?: FolderPicker;
   loginDeadlineMs?: number;
   checkTimeoutMs?: number;
   cmuxFactory?: (binary: string) => Cmux;
@@ -80,6 +84,8 @@ export function createWorkspaceService(options: {
   const store = new WorkspaceStore(options.root, { allowedRepoRoots: options.allowedRepoRoots });
   const sessions = new Map<string, number>();
   const streams = new Set<ServerResponse>();
+  const folderPicker = options.folderPicker ?? pickFolderFromFinder;
+  let pickerBusy = false;
 
   const writeStreamPayload = (payload: string) => {
     for (const stream of streams) {
@@ -189,6 +195,23 @@ export function createWorkspaceService(options: {
         }
         if (url.pathname === '/api/runtime/status' && req.method === 'GET') {
           json(res, 200, runtime.status());
+          return;
+        }
+        if (url.pathname === '/api/fs/pick-folder' && req.method === 'POST') {
+          if (pickerBusy) {
+            throw new DeckError('PICKER_BUSY', 'Finder folder picker is already open.');
+          }
+          const body = parsePickFolderBody(await readJsonBody(req));
+          pickerBusy = true;
+          try {
+            const result = await folderPicker({
+              defaultPath: body.defaultPath,
+              allowedRepoRoots: options.allowedRepoRoots,
+            });
+            json(res, 200, result);
+          } finally {
+            pickerBusy = false;
+          }
           return;
         }
         if (url.pathname === '/api/accounts/quota/refresh' && req.method === 'POST') {
