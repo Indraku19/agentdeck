@@ -209,6 +209,51 @@ test('SQLite v2 migrates to v3, account creation makes private profiles, and log
       assert.equal(createdAcc.authState, 'unverified');
       assert.equal(createdAcc.tokenBudget, 150000);
 
+      // Update account name, note/label, color, and clear budget; verify stale collision note clears on re-confirm
+      snap = await client.command(snap.version, {
+        type: 'account.update',
+        accountId: createdAcc.id,
+        name: 'Agent Alpha',
+        label: 'alpha@example.com · Pro',
+        color: 'purple',
+        tokenBudget: null,
+      });
+      const updatedAcc = snap.state.accounts.find((a) => a.id === createdAcc.id)!;
+      assert.equal(updatedAcc.name, 'Agent Alpha');
+      assert.equal(updatedAcc.letter, 'A');
+      assert.equal(updatedAcc.email, 'alpha@example.com · Pro');
+      assert.equal(updatedAcc.color, 'purple');
+      assert.equal(updatedAcc.tokenBudget, null);
+
+      snap = await client.command(snap.version, {
+        type: 'account.auth.set',
+        accountId: createdAcc.id,
+        authState: 'collision-detected',
+        note: 'Identity collision reported by user',
+      });
+      assert.equal(snap.state.accounts.find((a) => a.id === createdAcc.id)!.quotaNote, 'Identity collision reported by user');
+      snap = await client.command(snap.version, {
+        type: 'account.auth.set',
+        accountId: createdAcc.id,
+        authState: 'user-confirmed',
+        agyVersion: '1.5.18',
+      });
+      assert.equal(snap.state.accounts.find((a) => a.id === createdAcc.id)!.quotaNote, null);
+
+      // Default unverified placeholder clears cleanly on confirmation
+      snap = await client.command(snap.version, {
+        type: 'account.create',
+        name: 'Client D',
+      });
+      const defaultAcc = snap.state.accounts.find((a) => a.name === 'Client D')!;
+      assert.equal(defaultAcc.email, 'account-d (unverified profile)');
+      snap = await client.command(snap.version, {
+        type: 'account.auth.set',
+        accountId: defaultAcc.id,
+        authState: 'user-confirmed',
+      });
+      assert.equal(snap.state.accounts.find((a) => a.id === defaultAcc.id)!.email, 'Signed-in profile');
+
       const launch = await client.launchLogin('personal');
       assert.equal(launch.launched, true);
       assert.equal(launch.mode, 'cmux');

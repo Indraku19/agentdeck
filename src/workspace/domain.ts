@@ -167,6 +167,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         acc.letter = command.name.trim()[0]?.toUpperCase() || acc.letter;
       }
       if (command.label !== undefined) acc.email = command.label;
+      if (command.color !== undefined) acc.color = command.color;
       if (command.tokenBudget !== undefined) acc.tokenBudget = command.tokenBudget;
       activity('Account settings updated', acc.name);
       break;
@@ -178,6 +179,12 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         acc.verifiedAt = now;
         if (command.agyVersion) acc.agyVersion = command.agyVersion;
         if (acc.quotaStatus === 'unknown') acc.quotaStatus = 'ok';
+        if (!command.note && acc.quotaStatus !== 'limited') {
+          acc.quotaNote = null;
+        }
+        if (acc.email === `${acc.profileId} (unverified profile)`) {
+          acc.email = 'Signed-in profile';
+        }
       } else {
         acc.verifiedAt = undefined;
       }
