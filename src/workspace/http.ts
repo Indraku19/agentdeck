@@ -8,6 +8,7 @@ import { DeckError } from '../errors.ts';
 import { AgyPrintAdapter } from './agy-adapter.ts';
 import type { RuntimeAdapter } from './agy-adapter.ts';
 import { WorkspaceRuntime } from './runtime.ts';
+import type { QuotaFetcher } from './quota.ts';
 import { WorkspaceStore } from './store.ts';
 import {
   parseCheckRunBody,
@@ -71,6 +72,7 @@ export function createWorkspaceService(options: {
   allowedRepoRoots?: string[];
   runtimeAdapter?: RuntimeAdapter;
   agyPath?: string | null;
+  quotaFetcher?: QuotaFetcher;
   loginDeadlineMs?: number;
   checkTimeoutMs?: number;
   cmuxFactory?: (binary: string) => Cmux;
@@ -107,6 +109,7 @@ export function createWorkspaceService(options: {
     store,
     adapter,
     agyPath: options.agyPath,
+    quotaFetcher: options.quotaFetcher,
     loginDeadlineMs: options.loginDeadlineMs,
     checkTimeoutMs: options.checkTimeoutMs,
     cmuxFactory: options.cmuxFactory,
@@ -186,6 +189,19 @@ export function createWorkspaceService(options: {
         }
         if (url.pathname === '/api/runtime/status' && req.method === 'GET') {
           json(res, 200, runtime.status());
+          return;
+        }
+        if (url.pathname === '/api/accounts/quota/refresh' && req.method === 'POST') {
+          const liveQuotaByAccount = await runtime.refreshAccountQuota();
+          json(res, 200, { liveQuotaByAccount, runtime: runtime.status() });
+          return;
+        }
+        const accountQuotaMatch = /^\/api\/accounts\/([^/]+)\/quota\/refresh$/.exec(url.pathname);
+        if (accountQuotaMatch && req.method === 'POST') {
+          const accountId = decodePathSegment(accountQuotaMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
+          const liveQuotaByAccount = await runtime.refreshAccountQuota(accountId);
+          json(res, 200, { liveQuotaByAccount, runtime: runtime.status() });
           return;
         }
         const loginActionMatch = /^\/api\/accounts\/([^/]+)\/login\/(launch|start|status|complete|cancel)$/.exec(url.pathname);

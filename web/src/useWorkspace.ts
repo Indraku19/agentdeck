@@ -43,6 +43,7 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
     scheduler: { activeProjectIds: [], lastTickAt: null, lastSummary: null },
     activeLogin: null,
     usageByAccount: {},
+    liveQuotaByAccount: {},
   },
 };
 
@@ -895,6 +896,40 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const refreshAccountQuota = useCallback(
+    async (accountId?: string): Promise<boolean> => {
+      try {
+        const endpoint = accountId
+          ? `/api/accounts/${encodeURIComponent(accountId)}/quota/refresh`
+          : '/api/accounts/quota/refresh';
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          runtime?: WorkspaceEnvelope['runtime'];
+          message?: string;
+        } | null;
+        if (!response.ok) {
+          setError(payload?.message ?? 'Could not refresh account quota.');
+          updateStatusKind('error');
+          return false;
+        }
+        if (payload?.runtime) {
+          setSnapshot((prev) => ({ ...prev, runtime: payload.runtime! }));
+        }
+        return true;
+      } catch {
+        setError('Could not reach local service to refresh account quota.');
+        updateStatusKind('error');
+        return false;
+      }
+    },
+    [updateStatusKind],
+  );
+
   return {
     state: snapshot.state,
     version: snapshot.version,
@@ -929,5 +964,6 @@ export function useWorkspace() {
     createTasksFromRoomMessage,
     stopRoomTurns,
     clearRoomMessages,
+    refreshAccountQuota,
   };
 }

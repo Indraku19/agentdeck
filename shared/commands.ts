@@ -4,8 +4,8 @@ export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'prior
 export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
 
 export type WorkspaceCommand =
-  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
-  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null }
+  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; agyVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
   | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
@@ -123,6 +123,14 @@ export type AccountUsageSummary = {
   turnsCompleted: number;
   turnsFailed: number;
   rateLimitHits: number;
+  window5hTokens: number;
+  window5hTurns: number;
+  window5hRateLimitHits: number;
+  window5hResetAt: string | null;
+  windowWeeklyTokens: number;
+  windowWeeklyTurns: number;
+  windowWeeklyRateLimitHits: number;
+  windowWeeklyResetAt: string | null;
   lastModel: string | null;
   lastTurnMs: number | null;
   lastUpdatedAt: string | null;
@@ -257,6 +265,31 @@ export type ActiveRoomTurnSummary = {
   lastEvent?: string;
 };
 
+export type ProviderQuotaBucket = {
+  id: string;
+  name: string;
+  window: '5h' | 'weekly' | string;
+  remainingFraction: number;
+  remainingPercent: number;
+  resetTime: string | null;
+  description?: string;
+};
+
+export type ProviderQuotaGroup = {
+  name: string;
+  description?: string;
+  buckets: ProviderQuotaBucket[];
+};
+
+export type LiveAccountQuota = {
+  accountId: string;
+  profileId: string;
+  status: 'ok' | 'unauthenticated' | 'error';
+  fetchedAt: string;
+  groups: ProviderQuotaGroup[];
+  error?: string;
+};
+
 export type RuntimeStatus = {
   connected: boolean;
   mode: 'agy-print' | 'cmux' | 'standby';
@@ -274,6 +307,7 @@ export type RuntimeStatus = {
   scheduler: WorkflowSchedulerState;
   activeLogin: ActiveLoginSummary | null;
   usageByAccount: Record<string, AccountUsageSummary>;
+  liveQuotaByAccount: Record<string, LiveAccountQuota>;
 };
 
 export type LoginLaunchResult = {

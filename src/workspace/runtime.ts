@@ -5,12 +5,14 @@ import { executable } from '../doctor.ts';
 import { DeckError } from '../errors.ts';
 import { candidateCommand, shellQuote } from '../poc.ts';
 import { prepareProfile, profilePaths } from '../profiles.ts';
-import type { ActiveRunSummary, CheckRun, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
+import type { ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/commands.ts';
 import type { Project, Task, WorkflowMode } from '../../shared/workspace.ts';
 import { formatTurnPrompt } from './agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './agy-adapter.ts';
 import { CheckRunner } from './checks.ts';
 import { OfficialLoginManager } from './login.ts';
+import { fetchLiveAccountQuota } from './quota.ts';
+import type { QuotaFetcher } from './quota.ts';
 import { GroupRoomCoordinator } from './room.ts';
 import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from './store.ts';
@@ -24,6 +26,8 @@ type ActiveRunRecord = {
 export class WorkspaceRuntime {
   private readonly store: WorkspaceStore;
   private readonly adapter: RuntimeAdapter;
+  private readonly agyPath?: string | null;
+  private readonly quotaFetcher: QuotaFetcher;
   private readonly cmuxFactory?: (binary: string) => Cmux;
   private readonly onStateChange?: (version: number) => void;
   private readonly onRuntimeChange?: () => void;
@@ -31,6 +35,8 @@ export class WorkspaceRuntime {
   private readonly checkRunner: CheckRunner;
   private readonly room: GroupRoomCoordinator;
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
+  private readonly liveQuota = new Map<string, LiveAccountQuota>();
+  private readonly quotaInFlight = new Map<string, Promise<LiveAccountQuota>>();
   private readonly activeSchedulerProjects = new Set<string>();
   private readonly schedulerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly ticking = new Set<string>();
@@ -41,6 +47,7 @@ export class WorkspaceRuntime {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
     agyPath?: string | null;
+    quotaFetcher?: QuotaFetcher;
     loginDeadlineMs?: number;
     checkTimeoutMs?: number;
     cmuxFactory?: (binary: string) => Cmux;
@@ -49,6 +56,8 @@ export class WorkspaceRuntime {
   }) {
     this.store = options.store;
     this.adapter = options.adapter;
+    this.agyPath = options.agyPath;
+    this.quotaFetcher = options.quotaFetcher ?? fetchLiveAccountQuota;
     this.cmuxFactory = options.cmuxFactory;
     this.onStateChange = options.onStateChange;
     this.onRuntimeChange = options.onRuntimeChange;
@@ -108,7 +117,58 @@ export class WorkspaceRuntime {
       },
       activeLogin: this.loginManager.summary(),
       usageByAccount,
+      liveQuotaByAccount: Object.fromEntries(
+        snap.state.accounts
+          .map((a) => [a.id, this.liveQuota.get(a.id)] as const)
+          .filter((entry): entry is readonly [string, LiveAccountQuota] => Boolean(entry[1])),
+      ),
     };
+  }
+
+  async refreshAccountQuota(accountId?: string): Promise<Record<string, LiveAccountQuota>> {
+    const snap = this.store.snapshot();
+    const targets = accountId
+      ? [this.resolveAccount(accountId)]
+      : snap.state.accounts;
+
+    await Promise.all(
+      targets.map(async (acc) => {
+        if (acc.authState !== 'user-confirmed') {
+          const entry: LiveAccountQuota = {
+            accountId: acc.id,
+            profileId: acc.profileId,
+            status: 'unauthenticated',
+            fetchedAt: new Date().toISOString(),
+            groups: [],
+          };
+          this.liveQuota.set(acc.id, entry);
+          return entry;
+        }
+
+        const existing = this.quotaInFlight.get(acc.id);
+        if (existing) return existing;
+
+        const promise = this.quotaFetcher({
+          dataRoot: this.store.root,
+          accountId: acc.id,
+          profileId: acc.profileId,
+          agyPath: this.agyPath,
+        })
+          .then((result) => {
+            this.liveQuota.set(acc.id, result);
+            return result;
+          })
+          .finally(() => {
+            this.quotaInFlight.delete(acc.id);
+          });
+
+        this.quotaInFlight.set(acc.id, promise);
+        return promise;
+      }),
+    );
+
+    this.onRuntimeChange?.();
+    return this.status().liveQuotaByAccount;
   }
 
   private resolveAccount(accountId: string) {
