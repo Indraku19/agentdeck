@@ -55,11 +55,21 @@ import {
   AlertCircle,
 } from "lucide-react";
 import {
+  agentRoles,
   columns,
   defaultAccounts,
   workflowModes,
 } from "./model";
-import type { AccountId, AccountProfile, Page, Status, Task, WorkflowMode } from "./model";
+import type {
+  AccountId,
+  AccountProfile,
+  AgentRole,
+  Page,
+  Status,
+  Task,
+  WorkflowMode,
+  WorkspaceAgent,
+} from "./model";
 import type {
   CheckRun,
   ContextPacket,
@@ -239,6 +249,22 @@ export function App() {
   const [editAccountLabel, setEditAccountLabel] = useState("");
   const [editAccountColor, setEditAccountColor] = useState<"mint" | "blue" | "purple">("mint");
   const [editAccountBudget, setEditAccountBudget] = useState("");
+  const [newAgentHandle, setNewAgentHandle] = useState("");
+  const [newAgentName, setNewAgentName] = useState("");
+  const [newAgentRole, setNewAgentRole] = useState<AgentRole>("developer");
+  const [newAgentAccountId, setNewAgentAccountId] = useState<AccountId>("");
+  const [newAgentColor, setNewAgentColor] = useState<"mint" | "blue" | "purple">("mint");
+  const [newAgentSpecialty, setNewAgentSpecialty] = useState("");
+  const [newAgentPrompt, setNewAgentPrompt] = useState("");
+  const [editAgentId, setEditAgentId] = useState<string | null>(null);
+  const [editAgentHandle, setEditAgentHandle] = useState("");
+  const [editAgentName, setEditAgentName] = useState("");
+  const [editAgentRole, setEditAgentRole] = useState<AgentRole>("developer");
+  const [editAgentAccountId, setEditAgentAccountId] = useState<AccountId>("");
+  const [editAgentColor, setEditAgentColor] = useState<"mint" | "blue" | "purple">("mint");
+  const [editAgentSpecialty, setEditAgentSpecialty] = useState("");
+  const [editAgentPrompt, setEditAgentPrompt] = useState("");
+  const [editAgentActive, setEditAgentActive] = useState(true);
   const [loginAccountId, setLoginAccountId] = useState<string | null>(null);
   const [loginFlow, setLoginFlow] = useState<LoginSessionState | null>(null);
   const [loginCode, setLoginCode] = useState("");
@@ -289,6 +315,30 @@ export function App() {
     setEditAccountColor(acc.color);
     setEditAccountBudget(acc.tokenBudget ? String(acc.tokenBudget) : "");
     setDialog("edit-account");
+  };
+  const openAddAgent = () => {
+    clearError();
+    setNewAgentHandle("");
+    setNewAgentName("");
+    setNewAgentRole("developer");
+    setNewAgentAccountId(state.accounts.find((a) => a.authState === "user-confirmed")?.id ?? state.accounts[0]?.id ?? "");
+    setNewAgentColor("mint");
+    setNewAgentSpecialty("");
+    setNewAgentPrompt("");
+    setDialog("new-agent");
+  };
+  const openEditAgent = (ag: WorkspaceAgent) => {
+    clearError();
+    setEditAgentId(ag.id);
+    setEditAgentHandle(ag.handle);
+    setEditAgentName(ag.name);
+    setEditAgentRole(ag.role);
+    setEditAgentAccountId(ag.accountId);
+    setEditAgentColor(ag.color);
+    setEditAgentSpecialty(ag.specialty);
+    setEditAgentPrompt(ag.systemPrompt);
+    setEditAgentActive(ag.active);
+    setDialog("edit-agent");
   };
   const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
   const activeProjectId = p.id;
@@ -758,9 +808,12 @@ export function App() {
               title={item}
             >
               {navIcon[item]}
-              <span>{item}</span>
+              <span>{item === "Agent presets" ? "Agents" : item}</span>
               {item === "Accounts" && (
                 <span className="nav-count">{state.accounts.length}</span>
+              )}
+              {item === "Agent presets" && (
+                <span className="nav-count">{state.agents.length}</span>
               )}
             </button>
           ))}
@@ -1681,45 +1734,102 @@ export function App() {
           )}
           {page === "Agent presets" && (
             <div className="content-page">
-              <PageHeading
-                eyebrow="YOUR TEAM"
-                title="A clear role for every agent."
-                description="Presets define how agents approach a task. Account assignment happens on the task."
-              />
-              <div className="knowledge-grid">
-                {[
-                  {
-                    name: "Planner",
-                    icon: <Sparkles />,
-                    text: "Break a goal into small tasks, define dependencies, and propose acceptance criteria.",
-                    tags: "Plan & approve",
-                  },
-                  {
-                    name: "Builder",
-                    icon: <Code2 />,
-                    text: "Implement the scoped task in its own worktree, then report changes and test evidence.",
-                    tags: "Edit · Test",
-                  },
-                  {
-                    name: "Reviewer",
-                    icon: <ShieldCheck />,
-                    text: "Review changes against the original goal. Identify risks and verify the reported checks.",
-                    tags: "Read · Review",
-                  },
-                ].map((role) => (
-                  <section className="knowledge-card" key={role.name}>
-                    <span className="knowledge-icon">{role.icon}</span>
-                    <h3>{role.name}</h3>
-                    <p>{role.text}</p>
-                    <span className="badge neutral">{role.tags}</span>
-                  </section>
-                ))}
+              <div className="accounts-header-row">
+                <PageHeading
+                  eyebrow="MULTI-AGENT TEAM"
+                  title="Agents across your Gemini accounts."
+                  description="Host multiple specialized agents (@pm, @backend, @frontend, @reviewer) on the same or different Gemini Pro accounts."
+                />
+                <button
+                  className="button primary"
+                  disabled={saving}
+                  onClick={openAddAgent}
+                >
+                  <Plus size={14} />
+                  Add agent
+                </button>
+              </div>
+              <div className="agent-roster-summary">
+                {state.accounts.map((acc) => {
+                  const hosted = state.agents.filter((ag) => ag.accountId === acc.id);
+                  return (
+                    <div className="agent-account-pill" key={acc.id}>
+                      <Avatar account={acc.id} accountsList={state.accounts} small />
+                      <strong>{acc.name}</strong>
+                      <span className="muted">({acc.profileId})</span>
+                      <span className="badge neutral">
+                        {hosted.length} {hosted.length === 1 ? "agent" : "agents"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="account-grid">
+                {state.agents.map((ag) => {
+                  const hostAcc = state.accounts.find((a) => a.id === ag.accountId);
+                  return (
+                    <section className="account-card" key={ag.id}>
+                      <div className="account-card-top">
+                        <span className={`avatar ${ag.color}`}>
+                          {ag.name.trim()[0]?.toUpperCase() || "A"}
+                        </span>
+                        <div className="account-badges">
+                          <span className={`badge ${ag.role === "orchestrator" ? "mint" : "neutral"}`}>
+                            {ag.role === "orchestrator"
+                              ? "PM / Orchestrator"
+                              : ag.role === "developer"
+                                ? "Developer"
+                                : ag.role === "reviewer"
+                                  ? "Reviewer"
+                                  : "Custom"}
+                          </span>
+                          <span className={`badge ${ag.active ? "mint" : "amber"}`}>
+                            {ag.active ? "Active" : "Paused"}
+                          </span>
+                        </div>
+                      </div>
+                      <h2>{ag.name}</h2>
+                      <p>
+                        <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
+                        {hostAcc ? `Gemini · ${hostAcc.name} (${hostAcc.profileId})` : ag.accountId}
+                      </p>
+                      <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+                        {ag.specialty}
+                      </p>
+                      <div className="account-actions">
+                        <button
+                          className="button"
+                          disabled={saving}
+                          onClick={() => openEditAgent(ag)}
+                        >
+                          <Settings2 size={14} />
+                          Edit agent
+                        </button>
+                        {state.agents.length > 1 && (
+                          <button
+                            className="button subtle"
+                            disabled={saving}
+                            onClick={async () => {
+                              const res = await execute({
+                                type: "agent.delete",
+                                agentId: ag.id,
+                              });
+                              if (res.ok) setToast(`Removed @${ag.handle}.`);
+                            }}
+                          >
+                            <Trash2 size={14} />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
               </div>
               <div className="notice">
                 <LockKeyhole size={17} />
                 <p>
-                  Presets describe behavior; they do not grant permissions.
-                  Workflow and provider approvals remain separate.
+                  Agents on the same Gemini Pro account share its concurrency queue sequentially, while agents on distinct accounts run in parallel (up to 2 global slots).
                 </p>
               </div>
             </div>
@@ -2000,6 +2110,34 @@ export function App() {
                       {state.accounts.map((a) => (
                         <option key={a.id} value={a.id}>
                           Gemini · {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Agent
+                    <select
+                      value={current.agentId ?? ""}
+                      disabled={
+                        saving ||
+                        current.status === "In progress" ||
+                        current.status === "Done" ||
+                        current.messages.length > 0
+                      }
+                      onChange={(e) =>
+                        void execute({
+                          type: "task.update",
+                          taskId: current.id,
+                          patch: {
+                            agentId: e.target.value || null,
+                          },
+                        })
+                      }
+                    >
+                      <option value="">Any / Account default</option>
+                      {state.agents.map((ag) => (
+                        <option key={ag.id} value={ag.id}>
+                          @{ag.handle} · {ag.name}
                         </option>
                       ))}
                     </select>
@@ -4067,6 +4205,274 @@ export function App() {
             >
               <Check size={14} />
               {saving ? "Saving…" : "Save project"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        wide
+        open={dialog === "new-agent"}
+        onClose={() => setDialog(null)}
+        title="Add team agent"
+        description="Bind a specialized agent (@handle) to any Gemini Pro account. One account can host multiple agents."
+      >
+        <form
+          className="dialog-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId || saving) return;
+            const res = await execute({
+              type: "agent.create",
+              handle: newAgentHandle.trim().replace(/^@/, "").toLowerCase(),
+              name: newAgentName.trim(),
+              role: newAgentRole,
+              accountId: newAgentAccountId,
+              color: newAgentColor,
+              ...(newAgentSpecialty.trim() ? { specialty: newAgentSpecialty.trim() } : {}),
+              ...(newAgentPrompt.trim() ? { systemPrompt: newAgentPrompt.trim() } : {}),
+            });
+            if (!res.ok) return;
+            setDialog(null);
+            setToast(`Added @${newAgentHandle.trim().replace(/^@/, "").toLowerCase()}.`);
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <div className="form-grid">
+            <label>
+              Tag handle
+              <input
+                autoFocus
+                placeholder="e.g. mobile or qa"
+                value={newAgentHandle}
+                onChange={(e) => setNewAgentHandle(e.target.value)}
+                required
+                maxLength={24}
+              />
+            </label>
+            <label>
+              Display name
+              <input
+                placeholder="e.g. QA Engineer"
+                value={newAgentName}
+                onChange={(e) => setNewAgentName(e.target.value)}
+                required
+                maxLength={60}
+              />
+            </label>
+          </div>
+          <div className="form-grid">
+            <label>
+              Role
+              <select
+                value={newAgentRole}
+                onChange={(e) => setNewAgentRole(e.target.value as AgentRole)}
+              >
+                {agentRoles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Gemini Pro account
+              <select
+                value={newAgentAccountId}
+                onChange={(e) => setNewAgentAccountId(e.target.value)}
+                required
+              >
+                {state.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name} ({a.profileId})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="form-grid">
+            <label>
+              Specialty
+              <input
+                placeholder="e.g. API endpoints, migrations, tests"
+                value={newAgentSpecialty}
+                onChange={(e) => setNewAgentSpecialty(e.target.value)}
+                maxLength={240}
+              />
+            </label>
+            <label>
+              Accent color
+              <select
+                value={newAgentColor}
+                onChange={(e) => setNewAgentColor(e.target.value as "mint" | "blue" | "purple")}
+              >
+                <option value="mint">Mint</option>
+                <option value="blue">Blue</option>
+                <option value="purple">Purple</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            System prompt (optional)
+            <textarea
+              placeholder="Role instructions for group chat & task execution…"
+              value={newAgentPrompt}
+              onChange={(e) => setNewAgentPrompt(e.target.value)}
+              maxLength={2000}
+            />
+          </label>
+          <div className="dialog-footer">
+            <span>Mention with @{newAgentHandle.trim().replace(/^@/, "").toLowerCase() || "handle"} in Team room</span>
+            <button
+              className="button primary"
+              disabled={saving || !newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId}
+              type="submit"
+            >
+              <Plus size={14} />
+              {saving ? "Adding…" : "Add agent"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        wide
+        open={dialog === "edit-agent" && editAgentId !== null}
+        onClose={() => {
+          setDialog(null);
+          setEditAgentId(null);
+        }}
+        title={`Edit agent · @${editAgentHandle}`}
+        description="Update agent role, @handle, Gemini account binding, or instructions."
+      >
+        <form
+          className="dialog-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!editAgentId || !editAgentHandle.trim() || !editAgentName.trim() || saving) return;
+            const res = await execute({
+              type: "agent.update",
+              agentId: editAgentId,
+              handle: editAgentHandle.trim().replace(/^@/, "").toLowerCase(),
+              name: editAgentName.trim(),
+              role: editAgentRole,
+              accountId: editAgentAccountId,
+              color: editAgentColor,
+              specialty: editAgentSpecialty.trim(),
+              systemPrompt: editAgentPrompt.trim(),
+              active: editAgentActive,
+            });
+            if (!res.ok) return;
+            setDialog(null);
+            setEditAgentId(null);
+            setToast(`Updated @${editAgentHandle.trim().replace(/^@/, "").toLowerCase()}.`);
+          }}
+        >
+          {error && (
+            <div className="dialog-alert" role="alert">
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          <div className="form-grid">
+            <label>
+              Tag handle
+              <input
+                autoFocus
+                value={editAgentHandle}
+                onChange={(e) => setEditAgentHandle(e.target.value)}
+                required
+                maxLength={24}
+              />
+            </label>
+            <label>
+              Display name
+              <input
+                value={editAgentName}
+                onChange={(e) => setEditAgentName(e.target.value)}
+                required
+                maxLength={60}
+              />
+            </label>
+          </div>
+          <div className="form-grid">
+            <label>
+              Role
+              <select
+                value={editAgentRole}
+                onChange={(e) => setEditAgentRole(e.target.value as AgentRole)}
+              >
+                {agentRoles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Gemini Pro account
+              <select
+                value={editAgentAccountId}
+                onChange={(e) => setEditAgentAccountId(e.target.value)}
+                required
+              >
+                {state.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    Gemini · {a.name} ({a.profileId})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="form-grid">
+            <label>
+              Specialty
+              <input
+                value={editAgentSpecialty}
+                onChange={(e) => setEditAgentSpecialty(e.target.value)}
+                maxLength={240}
+              />
+            </label>
+            <label>
+              Accent color
+              <select
+                value={editAgentColor}
+                onChange={(e) => setEditAgentColor(e.target.value as "mint" | "blue" | "purple")}
+              >
+                <option value="mint">Mint</option>
+                <option value="blue">Blue</option>
+                <option value="purple">Purple</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            System prompt
+            <textarea
+              value={editAgentPrompt}
+              onChange={(e) => setEditAgentPrompt(e.target.value)}
+              maxLength={2000}
+            />
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={editAgentActive}
+              onChange={(e) => setEditAgentActive(e.target.checked)}
+            />
+            Active in Team room & delegation
+          </label>
+          <div className="dialog-footer">
+            <span>Agent ID: {editAgentId}</span>
+            <button
+              className="button primary"
+              disabled={saving || !editAgentHandle.trim() || !editAgentName.trim()}
+              type="submit"
+            >
+              <Check size={14} />
+              {saving ? "Saving…" : "Save agent"}
             </button>
           </div>
         </form>
