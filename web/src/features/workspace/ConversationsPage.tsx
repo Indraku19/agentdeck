@@ -15,11 +15,7 @@ export function ConversationsPage({
 }) {
   return (
     <div className="content-page">
-      <PageHeading
-        eyebrow="TASK THREADS"
-        title="Conversations"
-        description="Instructions, decisions, and handoffs stay attached to each task."
-      />
+      <PageHeading title="Conversations" />
       {tasks
         .filter((t) => t.messages.length)
         .map((t) => (
@@ -39,11 +35,10 @@ export function ConversationsPage({
         ))}
       {!tasks.some((t) => t.messages.length) && (
         <div className="large-empty">
-          <MessageSquare size={30} />
-          <h2>No conversations yet</h2>
-          <p>Open a task and give its agent an instruction.</p>
+          <MessageSquare size={28} />
+          <h2>No task threads</h2>
           <button className="button" onClick={onGoToBoard}>
-            Go to board
+            Open board
           </button>
         </div>
       )}

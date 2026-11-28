@@ -354,21 +354,6 @@ export function TaskDrawer({
                 ))}
               </>
             )}
-            <div className="context-attached">
-              <BookOpen size={17} />
-              <div>
-                <strong>Shared project context</strong>
-                <p>
-                  Brief, working rules, decisions, and relevant work memory.
-                </p>
-              </div>
-              <button
-                className="text-button"
-                onClick={() => onChangeTab("Context")}
-              >
-                Inspect
-              </button>
-            </div>
             <div className="task-action-group">
               {current.status === "Backlog" && (
                 <button
@@ -593,9 +578,18 @@ export function TaskDrawer({
                   <FileCode2 size={17} />
                   <p>
                     {taskChanges?.repoPath
-                      ? "No isolated worktree created yet for this task. Create a worktree in Overview to inspect real Git changes."
-                      : "This sample project has no linked local repository. File references and check results below are sample data."}
+                      ? "Create a worktree in Overview to inspect changes."
+                      : "Sample change reference"}
                   </p>
+                  {!taskChanges?.repoPath && (
+                    <button
+                      type="button"
+                      className="button sm ml-auto"
+                      onClick={onOpenEditProject}
+                    >
+                      Link repository
+                    </button>
+                  )}
                 </div>
                 <h3>Change references</h3>
                 <div className="file-row">
@@ -693,13 +687,14 @@ export function TaskDrawer({
                   ) : (
                     <div className="notice">
                       <Terminal size={17} />
-                      <p>
-                        Link a local Git repository in{" "}
-                        <button type="button" className="text-button" onClick={onOpenEditProject}>
-                          Project settings
-                        </button>{" "}
-                        to execute and record real test checks.
-                      </p>
+                      <p>Link a local repository to run real checks.</p>
+                      <button
+                        type="button"
+                        className="button sm ml-auto"
+                        onClick={onOpenEditProject}
+                      >
+                        Link repository
+                      </button>
                     </div>
                   )}
                   {checksLoading && taskChecks.length === 0 ? (
@@ -767,12 +762,12 @@ export function TaskDrawer({
               <BookOpen size={18} />
               <div>
                 <strong>
-                  Context attached · revision {current.contextRevision}
+                  Context · rev. {current.contextRevision}
                 </strong>
                 <p>
                   {projectIndex?.sourceStatus === "indexed-repository"
-                    ? `Indexed from ${currentProject.name} local repositories.`
-                    : `Sample fixture manifest for ${currentProject.name} (repository indexing not connected).`}
+                    ? `${currentProject.name} indexed repositories`
+                    : `${currentProject.name} sample fixture`}
                 </p>
               </div>
             </div>
@@ -780,16 +775,14 @@ export function TaskDrawer({
               <div className="notice amber-notice">
                 <AlertCircle size={17} />
                 <p>
-                  Revision {taskProjectRevision} is available for{" "}
-                  {currentProject.name}. It will be attached to the next
-                  queued instruction; existing packets remain immutable.
+                  Revision {taskProjectRevision} ready for the next queued instruction.
                 </p>
               </div>
             )}
             <h3>
               {projectIndex?.sourceStatus === "indexed-repository"
-                ? "Indexed repository sources"
-                : "Included sources (sample fixture)"}
+                ? "Indexed repositories"
+                : "Sample sources"}
             </h3>
             {indexLoading && (
               <div className="notice">

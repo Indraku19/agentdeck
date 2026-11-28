@@ -4,7 +4,6 @@ import {
   GitBranch,
   MessageSquare,
   Send,
-  ShieldCheck,
 } from "lucide-react";
 import type { AccountProfile, Task } from "../../model";
 import type { ActiveRunSummary } from "../../../../shared/types/commands.ts";
@@ -52,15 +51,6 @@ export function Conversation({
 
   return (
     <div className="conversation">
-      <div className="conversation-notice">
-        <ShieldCheck size={14} />
-        {activeRun
-          ? `Running on Gemini · ${taskAccount?.name ?? task.account} (${activeRun.lastEvent ?? "working"})`
-          : canDispatch
-            ? `Antigravity ready for ${taskAccount.name} — queue an instruction then click Run now or use Parallel Slots`
-            : "Local queue · Account not confirmed for live dispatch — instructions are queued, never simulated"}
-      </div>
-
       <div className="message-list">
         {task.messages.map((m) => (
           <div className={`message ${m.role}`} key={m.id}>
@@ -181,11 +171,6 @@ export function Conversation({
           <div className="large-empty">
             <MessageSquare size={26} />
             <h3>No instructions yet</h3>
-            <p>
-              Queued instructions capture an immutable project context packet
-              for this task before dispatching to the assigned Antigravity
-              account.
-            </p>
           </div>
         )}
       </div>
@@ -232,11 +217,7 @@ export function Conversation({
             }}
           />
           <div className="composer-footer">
-            <span>
-              {canDispatch
-                ? "Saved to local queue. Ready to run on confirmed Antigravity profile."
-                : "Saved to local queue. Runtime standby; instructions are never simulated."}
-            </span>
+            <span>⌘↵ to queue</span>
             <button
               className="send-button"
               aria-label="Queue instruction"

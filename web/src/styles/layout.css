@@ -359,45 +359,6 @@
   margin-top: 16px;
 }
 
-.sidebar-bottom {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.profile-button {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  text-align: left;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-}
-
-.profile-button:hover {
-  background: rgba(255, 255, 255, 0.045);
-}
-
-.profile-button strong {
-  font-size: 12px;
-  font-weight: 550;
-  display: block;
-  color: var(--text-primary);
-}
-
-.profile-button small {
-  display: block;
-  margin-top: 1px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-}
-
-.profile-button > svg {
-  margin-left: auto;
-  color: var(--text-muted);
-}
-
 .user-avatar {
   height: 26px;
   width: 26px;
@@ -436,9 +397,7 @@
 .sidebar-collapsed .nav-label,
 .sidebar-collapsed .project-switcher-info,
 .sidebar-collapsed .project-switcher-chevron,
-.sidebar-collapsed .nav-link > span,
-.sidebar-collapsed .profile-button > span:not(.user-avatar),
-.sidebar-collapsed .profile-button > svg {
+.sidebar-collapsed .nav-link > span {
   display: none;
 }
 
@@ -481,11 +440,6 @@
 .sidebar-collapsed .sidebar-rule {
   width: 28px;
   margin: 12px auto;
-}
-
-.sidebar-collapsed .profile-button {
-  justify-content: center;
-  padding: 6px;
 }
 
 /* Workspace Main Column */
@@ -570,6 +524,12 @@
   border-radius: var(--radius-pill);
   padding: 4px 10px;
   white-space: nowrap;
+}
+
+button.status-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
 }
 
 .status-pill-dot {

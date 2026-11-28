@@ -37,7 +37,6 @@ export function WorkspaceModals({
         open={dialog === "search"}
         onClose={onClose}
         title="Command palette"
-        description="Jump to any task across your local projects."
       >
         <label className="command-input">
           <Search size={18} />
@@ -83,7 +82,6 @@ export function WorkspaceModals({
         open={dialog === "shortcuts"}
         onClose={onClose}
         title="Keyboard shortcuts"
-        description="Quick navigation and task actions."
       >
         <div className="shortcut-row">
           <span>Open command palette</span>
@@ -110,7 +108,7 @@ export function WorkspaceModals({
         open={dialog === "reset"}
         onClose={onClose}
         title="Reset workspace"
-        description="This restores sample projects, tasks, conversations, queues, check runs, and context packets in workspace.db. Your registered accounts, login confirmations, CLI profiles, and repository files are preserved."
+        description="Restores sample projects and tasks. Accounts, CLI profiles, and local repositories are untouched."
       >
         {error && (
           <div className="dialog-alert" role="alert">

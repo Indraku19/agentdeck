@@ -603,9 +603,7 @@ export function App() {
       setToast(res.message);
       return;
     }
-    setToast(
-      `${task.id} moved to ${to}. Saved locally; no provider process was started.`,
-    );
+    setToast(`${task.id} moved to ${to}.`);
   }
 
   function navigate(next: Page) {
@@ -617,7 +615,13 @@ export function App() {
 
   function switchProject(next: string) {
     setProject(next);
-    setPage("Board");
+    if (
+      page === "Accounts" ||
+      page === "Agent presets" ||
+      page === "Settings"
+    ) {
+      setPage("Team room");
+    }
     setSelected(null);
     setSearch("");
     setRepoFilter("all");
@@ -655,7 +659,7 @@ export function App() {
     setNewProjectMode("Plan & approve");
     setNewProjectRepos([{ name: "app", path: "", checkCommand: "" }]);
     if (created) switchProject(created.id);
-    setToast("Project created and saved to SQLite.");
+    setToast("Project created.");
   }
 
   async function createTask(e: FormEvent) {
@@ -674,7 +678,7 @@ export function App() {
     setDialog(null);
     setNewTitle("");
     if (created) openTask(created.id);
-    setToast("Task added to backlog and saved locally.");
+    setToast("Task added to backlog.");
   }
 
   function generatePlan(e: FormEvent) {
@@ -721,9 +725,7 @@ export function App() {
     });
     if (!res.ok) return;
     setDialog(null);
-    setToast(
-      `${cleanDrafts.length} tasks added to Backlog. Nothing has been dispatched.`,
-    );
+    setToast(`Added ${cleanDrafts.length} tasks to backlog.`);
   }
 
   function openHandoff(task: Task) {
@@ -749,20 +751,18 @@ export function App() {
     if (!res.ok) return;
     setDialog(null);
     setTab("Conversation");
-    setToast(
-      "Handoff context approved and saved. Runtime not connected; no provider session created.",
-    );
+    setToast("Handoff approved.");
   }
 
   async function sendMessage(text: string): Promise<boolean> {
     if (!current || !text.trim() || saving) return false;
     if (!current.account) {
-      setToast("Assign an account in Overview before queuing an instruction.");
+      setToast("Assign an account in Overview first.");
       return false;
     }
     if (current.blocked) {
       setToast(
-        "This task is blocked. Review a handoff or resolve the blocker first.",
+        "This task is blocked. Review a handoff or clear the blocker first.",
       );
       return false;
     }
@@ -775,7 +775,7 @@ export function App() {
       setToast(res.message);
       return false;
     }
-    setToast("Instruction queued locally (runtime not connected).");
+    setToast("Instruction queued.");
     return true;
   }
 
@@ -789,7 +789,7 @@ export function App() {
       setToast(res.message);
       return;
     }
-    setToast("Queued instruction cancelled.");
+    setToast("Instruction cancelled.");
   }
 
   async function openContextPacket(contextId: string) {
@@ -831,10 +831,6 @@ export function App() {
         projectActiveRoomTurnsCount={projectActiveRoomTurns.length}
         accountsCount={state.accounts.length}
         agentsCount={state.agents.length}
-        runtimeConnected={runtime.connected}
-        runtimeMode={runtime.mode}
-        activeRunsCount={runtime.activeRuns.length}
-        maxConcurrency={runtime.maxConcurrency}
         navIcon={navIcon}
         onNavigate={navigate}
         onSwitchProject={switchProject}
@@ -854,8 +850,7 @@ export function App() {
           activeRunsCount={runtime.activeRuns.length}
           maxConcurrency={runtime.maxConcurrency}
           onReconnect={reconnect}
-          onOpenActivity={() => navigate("Activity")}
-          onOpenShortcuts={() => setDialog("shortcuts")}
+          onOpenAgentsModal={() => setDialog("agents")}
         />
         <main id="main-content" className="main-content">
           {(connection === "offline" || error) && (
@@ -912,7 +907,6 @@ export function App() {
               filtered={filtered}
               selected={selected}
               activeRuns={runtime.activeRuns}
-              maxConcurrency={runtime.maxConcurrency}
               activeChecksCount={runtime.activeChecks.length}
               currentWorkflowMode={currentWorkflowMode}
               isSchedulerActive={isSchedulerActive}
@@ -927,7 +921,6 @@ export function App() {
               priorityFilter={priorityFilter}
               onSetWorkflowBusy={setWorkflowBusy}
               onEditProject={openEditProject}
-              onOpenAgentsModal={() => setDialog("agents")}
               onOpenPlan={() => {
                 setGoal("");
                 setMode(currentWorkflowMode);
@@ -963,6 +956,7 @@ export function App() {
               indexLoading={indexLoading}
               saving={saving}
               onClearError={clearError}
+              onOpenEditProject={openEditProject}
               onExecute={execute}
               onToast={setToast}
             />
@@ -1080,8 +1074,6 @@ export function App() {
           connection={connection}
           saving={saving}
           runtimeConnected={runtime.connected}
-          activeRunsCount={runtime.activeRuns.length}
-          maxConcurrency={runtime.maxConcurrency}
           agyVersion={runtime.agyVersion}
           projectName={p.name}
           projectRevision={projectRevision}
@@ -1306,7 +1298,6 @@ export function App() {
         accounts={state.accounts}
         saving={saving}
         error={error}
-        pickingFolder={pickingFolder}
         newAgentHandle={newAgentHandle}
         newAgentName={newAgentName}
         newAgentRole={newAgentRole}
@@ -1324,7 +1315,6 @@ export function App() {
         editAgentPrompt={editAgentPrompt}
         editAgentActive={editAgentActive}
         onCloseDialog={() => setDialog(null)}
-        onBrowseRepoFolder={handleBrowseRepoFolder}
         onSetNewAgentHandle={setNewAgentHandle}
         onSetNewAgentName={setNewAgentName}
         onSetNewAgentRole={setNewAgentRole}

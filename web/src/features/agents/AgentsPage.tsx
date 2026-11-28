@@ -1,4 +1,4 @@
-import { LockKeyhole, Plus, Settings2, Trash2 } from "lucide-react";
+import { Plus, Settings2, Trash2 } from "lucide-react";
 import type { AccountProfile, WorkspaceAgent } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
@@ -23,21 +23,19 @@ export function AgentsPage({
 }) {
   return (
     <div className="content-page">
-      <div className="accounts-header-row">
-        <PageHeading
-          eyebrow="MULTI-AGENT ROSTER"
-          title="Agents"
-          description="Bind specialized agents (@pm, @backend, @frontend, @reviewer) to any Gemini Pro account."
-        />
-        <button
-          className="button primary"
-          disabled={saving}
-          onClick={onOpenAddAgent}
-        >
-          <Plus size={14} />
-          Add agent
-        </button>
-      </div>
+      <PageHeading
+        title="Agents"
+        actions={
+          <button
+            className="button primary"
+            disabled={saving}
+            onClick={onOpenAddAgent}
+          >
+            <Plus size={14} />
+            Add agent
+          </button>
+        }
+      />
       <div className="agent-roster-summary">
         {accounts.map((acc) => {
           const hosted = agents.filter((ag) => ag.accountId === acc.id);
@@ -114,12 +112,6 @@ export function AgentsPage({
             </section>
           );
         })}
-      </div>
-      <div className="notice">
-        <LockKeyhole size={17} />
-        <p>
-          Agents on the same Gemini Pro account share its concurrency queue sequentially, while agents on distinct accounts run in parallel (up to 2 global slots).
-        </p>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { AlertCircle, Check, FolderOpen, LoaderCircle, Plus } from "lucide-react";
+import { AlertCircle, Check, Plus } from "lucide-react";
 import { agentRoles } from "../../model";
 import type { AccountId, AccountProfile, AgentRole } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
@@ -10,7 +10,6 @@ export function AgentModals({
   accounts,
   saving,
   error,
-  pickingFolder,
   newAgentHandle,
   newAgentName,
   newAgentRole,
@@ -28,7 +27,6 @@ export function AgentModals({
   editAgentPrompt,
   editAgentActive,
   onCloseDialog,
-  onBrowseRepoFolder,
   onSetNewAgentHandle,
   onSetNewAgentName,
   onSetNewAgentRole,
@@ -52,7 +50,6 @@ export function AgentModals({
   accounts: AccountProfile[];
   saving: boolean;
   error: string;
-  pickingFolder: string | null;
   newAgentHandle: string;
   newAgentName: string;
   newAgentRole: AgentRole;
@@ -70,7 +67,6 @@ export function AgentModals({
   editAgentPrompt: string;
   editAgentActive: boolean;
   onCloseDialog: () => void;
-  onBrowseRepoFolder: (mode: "new" | "edit", index: number, quickPick?: boolean) => Promise<void>;
   onSetNewAgentHandle: (value: string) => void;
   onSetNewAgentName: (value: string) => void;
   onSetNewAgentRole: (value: AgentRole) => void;
@@ -97,7 +93,6 @@ export function AgentModals({
         open={dialog === "new-agent"}
         onClose={onCloseDialog}
         title="Add team agent"
-        description="Bind a specialized agent (@handle) to any Gemini Pro account. One account can host multiple agents."
       >
         <form
           className="dialog-form"
@@ -125,25 +120,6 @@ export function AgentModals({
               <span>{error}</span>
             </div>
           )}
-          <div className="finder-pick-bar">
-            <div className="finder-pick-copy">
-              <strong>Open folder from Finder</strong>
-              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
-            </div>
-            <button
-              type="button"
-              className="button"
-              disabled={saving || pickingFolder !== null}
-              onClick={() => void onBrowseRepoFolder("new", 0, true)}
-            >
-              {pickingFolder === "new-0" ? (
-                <LoaderCircle size={14} className="spin" />
-              ) : (
-                <FolderOpen size={14} />
-              )}
-              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
-            </button>
-          </div>
           <div className="form-grid">
             <label>
               Tag handle
@@ -221,22 +197,26 @@ export function AgentModals({
           <label>
             System prompt (optional)
             <textarea
-              placeholder="Role instructions for group chat & task execution…"
+              placeholder="Role instructions…"
               value={newAgentPrompt}
               onChange={(e) => onSetNewAgentPrompt(e.target.value)}
               maxLength={2000}
             />
           </label>
           <div className="dialog-footer">
-            <span>Mention with @{newAgentHandle.trim().replace(/^@/, "").toLowerCase() || "handle"} in Team room</span>
-            <button
-              className="button primary"
-              disabled={saving || !newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId}
-              type="submit"
-            >
-              <Plus size={14} />
-              {saving ? "Adding…" : "Add agent"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onCloseDialog}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId}
+                type="submit"
+              >
+                <Plus size={14} />
+                {saving ? "Adding…" : "Add agent"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -248,7 +228,6 @@ export function AgentModals({
           onSetEditAgentId(null);
         }}
         title={`Edit agent · @${editAgentHandle}`}
-        description="Update agent role, @handle, Gemini account binding, or instructions."
       >
         <form
           className="dialog-form"
@@ -279,25 +258,6 @@ export function AgentModals({
               <span>{error}</span>
             </div>
           )}
-          <div className="finder-pick-bar">
-            <div className="finder-pick-copy">
-              <strong>Open folder from Finder</strong>
-              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
-            </div>
-            <button
-              type="button"
-              className="button"
-              disabled={saving || pickingFolder !== null}
-              onClick={() => void onBrowseRepoFolder("new", 0, true)}
-            >
-              {pickingFolder === "new-0" ? (
-                <LoaderCircle size={14} className="spin" />
-              ) : (
-                <FolderOpen size={14} />
-              )}
-              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
-            </button>
-          </div>
           <div className="form-grid">
             <label>
               Tag handle
@@ -383,18 +343,29 @@ export function AgentModals({
               checked={editAgentActive}
               onChange={(e) => onSetEditAgentActive(e.target.checked)}
             />
-            Active in Team room & delegation
+            Active in Team room &amp; delegation
           </label>
           <div className="dialog-footer">
-            <span>Agent ID: {editAgentId}</span>
-            <button
-              className="button primary"
-              disabled={saving || !editAgentHandle.trim() || !editAgentName.trim()}
-              type="submit"
-            >
-              <Check size={14} />
-              {saving ? "Saving…" : "Save agent"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  onCloseDialog();
+                  onSetEditAgentId(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !editAgentHandle.trim() || !editAgentName.trim()}
+                type="submit"
+              >
+                <Check size={14} />
+                {saving ? "Saving…" : "Save agent"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

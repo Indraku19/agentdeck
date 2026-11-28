@@ -81,8 +81,7 @@ export function ProjectModals({
         wide
         open={dialog === "new-project"}
         onClose={onCloseDialog}
-        title="Add a project workspace"
-        description="Connect one or more local Git repositories for worktree isolation and context indexing."
+        title="Add project"
       >
         <form onSubmit={(e) => void onCreateProject(e)} className="dialog-form">
           {error && (
@@ -93,8 +92,8 @@ export function ProjectModals({
           )}
           <div className="finder-pick-bar">
             <div className="finder-pick-copy">
-              <strong>Open folder from Finder</strong>
-              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
+              <strong>Open from Finder</strong>
+              <span>Auto-fills project name, repository path, and tests.</span>
             </div>
             <button
               type="button"
@@ -107,7 +106,7 @@ export function ProjectModals({
               ) : (
                 <FolderOpen size={14} />
               )}
-              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
+              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose folder…"}
             </button>
           </div>
           <div className="form-grid">
@@ -240,15 +239,19 @@ export function ProjectModals({
             ))}
           </div>
           <div className="dialog-footer">
-            <span>Git paths are validated on the local service</span>
-            <button
-              className="button primary"
-              disabled={saving || !newProjectName.trim() || !newProjectDesc.trim()}
-              type="submit"
-            >
-              <Plus size={14} />
-              {saving ? "Creating…" : "Create project"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onCloseDialog}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !newProjectName.trim() || !newProjectDesc.trim()}
+                type="submit"
+              >
+                <Plus size={14} />
+                {saving ? "Creating…" : "Create project"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -257,7 +260,6 @@ export function ProjectModals({
         open={dialog === "edit-project"}
         onClose={onCloseDialog}
         title={`Project settings · ${project.name}`}
-        description="Configure local Git paths, default check commands, and workflow automation mode."
       >
         <form
           className="dialog-form"
@@ -285,7 +287,7 @@ export function ProjectModals({
               await onPauseScheduler(project.id);
             }
             onCloseDialog();
-            onToast(`Updated settings for ${editProjectName.trim()}.`);
+            onToast(`Updated ${editProjectName.trim()}.`);
           }}
         >
           {error && (
@@ -294,25 +296,6 @@ export function ProjectModals({
               <span>{error}</span>
             </div>
           )}
-          <div className="finder-pick-bar">
-            <div className="finder-pick-copy">
-              <strong>Open folder from Finder</strong>
-              <span>Pick a local Git folder to auto-fill project name, repository path, and tests.</span>
-            </div>
-            <button
-              type="button"
-              className="button"
-              disabled={saving || pickingFolder !== null}
-              onClick={() => void onBrowseRepoFolder("new", 0, true)}
-            >
-              {pickingFolder === "new-0" ? (
-                <LoaderCircle size={14} className="spin" />
-              ) : (
-                <FolderOpen size={14} />
-              )}
-              {pickingFolder === "new-0" ? "Opening Finder…" : "Choose from Finder…"}
-            </button>
-          </div>
           <div className="form-grid">
             <label>
               Project name
@@ -424,15 +407,19 @@ export function ProjectModals({
             ))}
           </div>
           <div className="dialog-footer">
-            <span>Git paths are validated on the local service</span>
-            <button
-              className="button primary"
-              disabled={saving || !editProjectName.trim() || !editProjectDesc.trim()}
-              type="submit"
-            >
-              <Check size={14} />
-              {saving ? "Saving…" : "Save project"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onCloseDialog}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !editProjectName.trim() || !editProjectDesc.trim()}
+                type="submit"
+              >
+                <Check size={14} />
+                {saving ? "Saving…" : "Save project"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

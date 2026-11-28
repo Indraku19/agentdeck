@@ -70,7 +70,7 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
   wide?: boolean;
 }) {
@@ -83,11 +83,16 @@ export function Modal({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className={`dialog ${wide ? "wide" : ""}`}>
+        <Dialog.Content
+          className={`dialog ${wide ? "wide" : ""}`}
+          aria-describedby={description ? undefined : undefined}
+        >
           <div className="dialog-heading">
             <div>
               <Dialog.Title>{title}</Dialog.Title>
-              <Dialog.Description>{description}</Dialog.Description>
+              {description && (
+                <Dialog.Description>{description}</Dialog.Description>
+              )}
             </div>
             <Dialog.Close className="icon-button" aria-label="Close dialog">
               <X size={17} />
@@ -101,19 +106,26 @@ export function Modal({
 }
 
 export function PageHeading({
-  eyebrow,
   title,
   description,
+  badge,
+  actions,
 }: {
-  eyebrow: string;
   title: string;
-  description: string;
+  description?: string;
+  badge?: ReactNode;
+  actions?: ReactNode;
 }) {
   return (
     <div className="section-heading">
-      <div className="eyebrow">{eyebrow}</div>
-      <h1>{title}</h1>
-      <p>{description}</p>
+      <div className="section-heading-row">
+        <div className="section-heading-title">
+          <h1>{title}</h1>
+          {badge}
+        </div>
+        {actions && <div className="section-heading-actions">{actions}</div>}
+      </div>
+      {description && <p>{description}</p>}
     </div>
   );
 }

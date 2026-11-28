@@ -29,6 +29,16 @@ p {
   margin: 0;
 }
 
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
 a {
   color: var(--accent);
 }
@@ -67,6 +77,7 @@ input,
 select,
 textarea {
   color: var(--text-primary);
+  caret-color: var(--accent);
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
@@ -159,7 +170,8 @@ code {
 .nav-count,
 .column-count,
 .tiny-count,
-.agent-capacity strong,
+.board-inline-meta,
+.board-task-count,
 .statusbar,
 .card-meta,
 .check-label,
@@ -167,8 +179,7 @@ code {
 .token-budget-meta,
 .room-msg-time,
 .activity-event time,
-.account-card dd,
-.board-tab > span {
+.account-card dd {
   font-variant-numeric: tabular-nums;
 }
 

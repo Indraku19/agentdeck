@@ -1,6 +1,4 @@
 import {
-  ChevronRight,
-  LayoutGrid,
   ListFilter,
   Pause,
   Play,
@@ -8,7 +6,6 @@ import {
   Search,
   Settings2,
   Sparkles,
-  Workflow,
   X,
 } from "lucide-react";
 import { workflowModes } from "../../model";
@@ -17,7 +14,6 @@ import type {
   Project,
   WorkflowMode,
 } from "../../model";
-import { Avatar } from "../../components/common/ui";
 
 export function BoardHeader({
   project,
@@ -25,8 +21,6 @@ export function BoardHeader({
   totalTaskCount,
   readyCount,
   waitingDeps,
-  activeRunsCount,
-  maxConcurrency,
   activeChecksCount,
   currentWorkflowMode,
   isSchedulerActive,
@@ -40,7 +34,6 @@ export function BoardHeader({
   accountFilter,
   priorityFilter,
   onEditProject,
-  onOpenAgentsModal,
   onChangeWorkflowMode,
   onRunWorkflowStep,
   onToggleScheduler,
@@ -59,8 +52,6 @@ export function BoardHeader({
   totalTaskCount: number;
   readyCount: number;
   waitingDeps: number;
-  activeRunsCount: number;
-  maxConcurrency: number;
   activeChecksCount: number;
   currentWorkflowMode: WorkflowMode;
   isSchedulerActive: boolean;
@@ -74,7 +65,6 @@ export function BoardHeader({
   accountFilter: string;
   priorityFilter: string;
   onEditProject: () => void;
-  onOpenAgentsModal: () => void;
   onChangeWorkflowMode: (mode: WorkflowMode) => void;
   onRunWorkflowStep: () => void;
   onToggleScheduler: () => void;
@@ -88,6 +78,12 @@ export function BoardHeader({
   onPriorityFilterChange: (value: string) => void;
   onClearFilters: () => void;
 }) {
+  const inlineParts = [`${readyCount} ready`];
+  if (waitingDeps > 0) inlineParts.push(`${waitingDeps} waiting`);
+  if (activeChecksCount > 0) {
+    inlineParts.push(`${activeChecksCount} checking`);
+  }
+
   return (
     <section className="board-header">
       <div className="board-header-top">
@@ -95,58 +91,23 @@ export function BoardHeader({
           <span className={`project-symbol ${project.color}`}>
             {project.short}
           </span>
-          <div>
+          <div className="board-title-inline">
             <h1>{project.name}</h1>
-            <p className="board-title-desc" title={project.description}>
-              {project.description}
-            </p>
+            <span className="board-inline-meta">
+              {inlineParts.join(" · ")}
+            </span>
+            {isSchedulerActive && (
+              <span className="badge mint">Auto</span>
+            )}
           </div>
-        </div>
-        <div className="title-actions">
           <button
-            className="button sm"
+            className="button sm subtle"
             onClick={onEditProject}
-            title="Configure project repositories, check commands, and workflow mode"
+            title="Project settings"
           >
             <Settings2 size={13} />
-            Project settings
+            Settings
           </button>
-          <button
-            className="agent-capacity"
-            onClick={onOpenAgentsModal}
-            title="Inspect parallel runtime slots and token usage"
-          >
-            <span className="avatar-stack">
-              {accounts.slice(0, 2).map((acc) => (
-                <Avatar key={acc.id} account={acc.id} accountsList={accounts} />
-              ))}
-            </span>
-            <span>
-              <strong>
-                {activeRunsCount}
-                <span>/{maxConcurrency}</span>
-              </strong>{" "}
-              slots
-            </span>
-            <ChevronRight size={13} />
-          </button>
-        </div>
-      </div>
-
-      <div className="orchestrator-bar">
-        <span className="orchestrator-icon">
-          <Workflow size={15} />
-        </span>
-        <div className="orchestrator-meta">
-          <strong>
-            {currentWorkflowMode}
-            {isSchedulerActive && <span className="badge mint">Auto active</span>}
-          </strong>
-          <span>
-            {readyCount} DAG-ready · {waitingDeps} waiting on dependencies ·{" "}
-            {activeChecksCount} {activeChecksCount === 1 ? "check" : "checks"}{" "}
-            running
-          </span>
         </div>
         <div className="workflow-controls">
           <select
@@ -186,16 +147,15 @@ export function BoardHeader({
             <Sparkles size={13} />
             Plan work
           </button>
+          <button className="button primary sm" onClick={onNewTask}>
+            <Plus size={14} />
+            New task
+            <kbd>N</kbd>
+          </button>
         </div>
       </div>
 
       <div className="board-toolbar">
-        <div className="board-tab">
-          <LayoutGrid size={14} />
-          Board
-          <span>{totalTaskCount}</span>
-        </div>
-        <div className="toolbar-spacer" />
         <label className="board-search">
           <Search size={13} />
           <input
@@ -231,12 +191,10 @@ export function BoardHeader({
         >
           {compact ? "Compact" : "Comfortable"}
         </button>
-        <span className="toolbar-divider" />
-        <button className="button primary sm" onClick={onNewTask}>
-          <Plus size={14} />
-          New task
-          <kbd>N</kbd>
-        </button>
+        <div className="toolbar-spacer" />
+        <span className="board-task-count">
+          {totalTaskCount} {totalTaskCount === 1 ? "task" : "tasks"}
+        </span>
       </div>
 
       {filterOpen && (

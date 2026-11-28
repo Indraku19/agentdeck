@@ -1,5 +1,5 @@
 import {
-  Box,
+  AlertCircle,
   Calendar,
   Check,
   ExternalLink,
@@ -7,7 +7,6 @@ import {
   Plus,
   RefreshCw,
   Settings2,
-  ShieldCheck,
 } from "lucide-react";
 import type { AccountProfile } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
@@ -45,39 +44,37 @@ export function AccountsPage({
 }) {
   return (
     <div className="content-page">
-      <div className="accounts-header-row">
-        <PageHeading
-          eyebrow="ANTIGRAVITY PROFILES"
-          title="Accounts"
-          description="Manage isolated profiles, confirm Google login before dispatch, and monitor live Antigravity quota without auto-rotation."
-        />
-        <div className="accounts-header-actions">
-          <button
-            className="button"
-            disabled={saving || quotaRefreshing}
-            onClick={() => void onTriggerQuotaRefresh()}
-          >
-            <RefreshCw size={14} className={quotaRefreshing ? "spin" : ""} />
-            {quotaRefreshing ? "Syncing…" : "Refresh quota"}
-          </button>
-          <button
-            className="button primary"
-            disabled={saving}
-            onClick={onOpenNewAccount}
-          >
-            <Plus size={14} />
-            Add account
-          </button>
+      <PageHeading
+        title="Accounts"
+        actions={
+          <>
+            <button
+              className="button"
+              disabled={saving || quotaRefreshing}
+              onClick={() => void onTriggerQuotaRefresh()}
+            >
+              <RefreshCw size={14} className={quotaRefreshing ? "spin" : ""} />
+              {quotaRefreshing ? "Syncing…" : "Refresh quota"}
+            </button>
+            <button
+              className="button primary"
+              disabled={saving}
+              onClick={onOpenNewAccount}
+            >
+              <Plus size={14} />
+              Add account
+            </button>
+          </>
+        }
+      />
+
+      {!runtime.agyAvailable && (
+        <div className="notice amber-notice">
+          <AlertCircle size={17} />
+          <p>{runtime.reason}</p>
         </div>
-      </div>
-      <div className="notice">
-        <ShieldCheck size={17} />
-        <p>
-          {runtime.agyAvailable
-            ? `Official agy ${runtime.agyVersion ?? "CLI"} detected. Profiles isolate HOME/GEMINI_HOME/XDG directories (0700); macOS Keychain isolation still requires user confirmation after login.`
-            : runtime.reason}
-        </p>
-      </div>
+      )}
+
       <div className="account-grid">
         {accounts.map((a) => {
           const runningSlot = runtime.activeRuns.find((r) => r.accountId === a.id);
@@ -149,7 +146,7 @@ export function AccountsPage({
 
               {a.authState !== "user-confirmed" ? (
                 <div className="account-quota-empty">
-                  <span>Sign in &amp; confirm account to sync live 5h and weekly quota.</span>
+                  <span>Confirm login to sync live quota.</span>
                 </div>
               ) : live?.status === "ok" && primaryGroup ? (
                 <div className="account-limits">
@@ -241,7 +238,7 @@ export function AccountsPage({
               ) : !live ? (
                 <div className="account-quota-empty">
                   <LoaderCircle size={13} className="spin" />
-                  <span>Syncing live quota from Antigravity…</span>
+                  <span>Syncing quota…</span>
                 </div>
               ) : (
                 <div className="account-quota-empty is-error">
@@ -285,7 +282,7 @@ export function AccountsPage({
                           agyVersion: runtime.agyVersion ?? undefined,
                         });
                         if (res.ok) {
-                          onToast(`${a.name} marked user-confirmed for runtime dispatch.`);
+                          onToast(`${a.name} confirmed.`);
                           void onTriggerQuotaRefresh(a.id);
                         }
                       }}
@@ -346,17 +343,6 @@ export function AccountsPage({
             </section>
           );
         })}
-      </div>
-      <div className="future-provider">
-        <Box size={19} />
-        <div>
-          <strong>Additional providers</strong>
-          <p>
-            Codex CLI and Claude Code adapters are planned for a future
-            release.
-          </p>
-        </div>
-        <span className="badge neutral">Planned</span>
       </div>
     </div>
   );

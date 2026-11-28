@@ -90,79 +90,77 @@ export function TeamRoomPage({
     <div className="team-room-shell">
       <div className="room-main">
         <header className="room-header">
-          <div>
-            <div className="eyebrow">GROUP CHAT ROOM</div>
-            <h1 className="room-title">
-              Team room — {currentProject?.name ?? "Workspace"}
-            </h1>
-            <p className="room-subtitle">
-              {activeAgents.length} active {activeAgents.length === 1 ? "agent" : "agents"} across{" "}
-              {accounts.length} Gemini {accounts.length === 1 ? "account" : "accounts"}.
-              Mention @all or target specific @handles.
-            </p>
+          <div className="room-title-inline">
+            <h1 className="room-title">Team room</h1>
+            <span className="room-subtitle">
+              {currentProject ? `${currentProject.name} · ` : ""}
+              {activeAgents.length} active · {accounts.length}{" "}
+              {accounts.length === 1 ? "account" : "accounts"}
+            </span>
           </div>
           <div className="room-header-actions">
-            <label className="checkbox-label room-auto-toggle" title="When enabled, @pm tagging developer handles automatically triggers their replies (max depth 1)">
+            <label
+              className="checkbox-label room-auto-toggle"
+              title="When enabled, @pm tagging developer handles automatically triggers their replies (max depth 1)"
+            >
               <input
                 type="checkbox"
                 checked={roomAutoDelegate}
                 onChange={(e) => onSetRoomAutoDelegate(e.target.checked)}
               />
-              Auto-trigger @mentioned devs
+              Auto-trigger @devs
             </label>
             <button
-              className="button primary"
+              className="button primary sm"
               disabled={saving || roomSending}
               onClick={onOpenDelegateModal}
             >
-              <Sparkles size={14} />
-              Ask PM to delegate
+              <Sparkles size={13} />
+              Delegate
             </button>
             {projectActiveRoomTurns.length > 0 && (
               <button
-                className="button danger"
+                className="button danger sm"
                 disabled={saving}
                 onClick={async () => {
                   await onStopRoomTurns(projectId);
                   await onRefreshRoom(projectId);
                 }}
               >
-                <Square size={13} />
+                <Square size={12} />
                 Stop
               </button>
             )}
-            <button
-              className="button"
-              disabled={saving || roomMessages.length === 0}
-              onClick={async () => {
-                const ok = await onClearRoomMessages(projectId);
-                if (ok) {
-                  onToast("Team room messages cleared.");
-                }
-              }}
-            >
-              <Trash2 size={13} />
-              Clear
-            </button>
+            {roomMessages.length > 0 && (
+              <button
+                className="button subtle sm"
+                disabled={saving}
+                onClick={async () => {
+                  const ok = await onClearRoomMessages(projectId);
+                  if (ok) {
+                    onToast("Messages cleared.");
+                  }
+                }}
+              >
+                <Trash2 size={13} />
+                Clear
+              </button>
+            )}
           </div>
         </header>
 
         <div className="room-feed" ref={roomFeedRef}>
           {roomLoading && roomMessages.length === 0 && (
             <div className="large-empty">
-              <LoaderCircle size={24} className="spin" />
-              <p>Loading Team room history…</p>
+              <LoaderCircle size={22} className="spin" />
+              <p>Loading messages…</p>
             </div>
           )}
           {!roomLoading && roomMessages.length === 0 && (
             <div className="large-empty room-empty">
-              <Users size={30} />
-              <h2>Start a conversation with your team</h2>
-              <p>
-                Send a greeting without tags (or use <code>@all</code>) so every active
-                agent across your Gemini accounts introduces themselves, or ask{" "}
-                <code>@pm</code> to break down a goal and tag developers.
-              </p>
+              <Users size={28} />
+              <h2>Start a thread</h2>
+              <p>Tag @pm to delegate or greet the team.</p>
               <div className="room-empty-actions">
                 <button
                   className="button primary"
@@ -175,14 +173,11 @@ export function TeamRoomPage({
                   }
                 >
                   <Send size={14} />
-                  Greet all agents
+                  Greet team
                 </button>
-                <button
-                  className="button"
-                  onClick={onOpenDelegateModal}
-                >
+                <button className="button" onClick={onOpenDelegateModal}>
                   <Sparkles size={14} />
-                  Ask PM to delegate
+                  Delegate to @pm
                 </button>
               </div>
             </div>
@@ -246,9 +241,7 @@ export function TeamRoomPage({
                     )}
                     {m.senderRole && (
                       <span className={`badge ${m.senderRole === "orchestrator" ? "mint" : "neutral"}`}>
-                        {m.senderRole === "orchestrator"
-                          ? "PM"
-                          : m.senderRole}
+                        {m.senderRole === "orchestrator" ? "PM" : m.senderRole}
                       </span>
                     )}
                     {senderAcc && (
@@ -278,14 +271,14 @@ export function TeamRoomPage({
                     {canCreateTasks && (
                       <button
                         type="button"
-                        className="button"
+                        className="button sm"
                         disabled={roomCreatingTaskMsgId === m.id}
                         onClick={() => void onCreateTasksFromRoomMessage(m.id)}
                       >
                         <Plus size={13} />
                         {roomCreatingTaskMsgId === m.id
                           ? "Creating…"
-                          : "Create Kanban tasks"}
+                          : "Create tasks"}
                       </button>
                     )}
                   </div>
@@ -308,7 +301,7 @@ export function TeamRoomPage({
             <div className="room-live-strip" role="status">
               <LoaderCircle size={14} className="spin" />
               <span>
-                Active turns:{" "}
+                Active:{" "}
                 {projectActiveRoomTurns
                   .map((t) => `@${t.agentHandle} (${t.state})`)
                   .join(" · ")}
@@ -356,7 +349,7 @@ export function TeamRoomPage({
           <textarea
             ref={roomComposerRef}
             aria-label="Message Team room"
-            placeholder="Say hello to the team, @pm ask to split tasks, or @backend check API..."
+            placeholder="Message @pm or @backend…"
             value={roomInput}
             onChange={(e) => onSetRoomInput(e.target.value)}
             onKeyDown={(e) => {
@@ -371,7 +364,9 @@ export function TeamRoomPage({
           />
           <div className="composer-footer">
             <span>
-              No @tag or @all greets every active agent. Same-account agents run sequentially; different accounts run in parallel.
+              {mentionSuggestions.length > 0
+                ? "Tab to complete · ⌘↵ send"
+                : "⌘↵ send · @ to mention"}
             </span>
             <button
               type="button"
@@ -388,13 +383,13 @@ export function TeamRoomPage({
 
       <aside className="room-roster" aria-label="Multi-agent roster">
         <div className="room-roster-head">
-          <strong>Active roster</strong>
+          <strong>Roster</strong>
           <button
             type="button"
             className="link-button"
             onClick={onManageAgents}
           >
-            Manage agents
+            Manage
           </button>
         </div>
         {accounts.map((acc) => {
@@ -434,7 +429,7 @@ export function TeamRoomPage({
                       type="button"
                       className={`room-agent-item ${ag.active ? "" : "is-paused"}`}
                       onClick={() => onInsertMention(ag.handle)}
-                      title={`Click to tag @${ag.handle}`}
+                      title={`Tag @${ag.handle}`}
                     >
                       <div className="room-agent-top">
                         <span className="agent-handle-tag">@{ag.handle}</span>
@@ -449,7 +444,7 @@ export function TeamRoomPage({
                   );
                 })}
                 {accountAgents.length === 0 && (
-                  <p className="muted room-empty-acct">No agents assigned.</p>
+                  <p className="muted room-empty-acct">No agents</p>
                 )}
               </div>
             </section>

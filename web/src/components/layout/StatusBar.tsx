@@ -5,8 +5,6 @@ export function StatusBar({
   connection,
   saving,
   runtimeConnected,
-  activeRunsCount,
-  maxConcurrency,
   agyVersion,
   projectName,
   projectRevision,
@@ -16,8 +14,6 @@ export function StatusBar({
   connection: ConnectionState;
   saving: boolean;
   runtimeConnected: boolean;
-  activeRunsCount: number;
-  maxConcurrency: number;
   agyVersion: string | null;
   projectName: string;
   projectRevision: number;
@@ -39,14 +35,14 @@ export function StatusBar({
           }`}
         />
         {saving
-          ? "Saving to SQLite…"
+          ? "Saving…"
           : connection === "connected"
             ? runtimeConnected
-              ? `Service connected · ${activeRunsCount}/${maxConcurrency} running (${agyVersion ?? "agy"})`
-              : "Service connected · runtime standby"
+              ? `Connected · ${agyVersion ?? "agy"}`
+              : "Connected · standby"
             : connection === "connecting"
-              ? "Connecting to local service…"
-              : "Offline · edits paused"}
+              ? "Connecting…"
+              : "Offline"}
       </span>
       <span className="footer-context">
         <GitBranch size={11} />
@@ -54,8 +50,6 @@ export function StatusBar({
         <span className="footer-divider" />
         <BookOpen size={11} />
         {projectName} rev. {projectRevision}
-        <span className="footer-divider" />
-        workspace.db
       </span>
       <button onClick={onOpenShortcuts} title="Keyboard shortcuts">
         <Command size={11} />

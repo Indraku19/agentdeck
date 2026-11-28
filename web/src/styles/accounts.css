@@ -222,33 +222,6 @@
   color: var(--text-faint);
 }
 
-.future-provider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 16px 18px;
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-}
-
-.future-provider strong {
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.future-provider p {
-  font-size: 12px;
-  line-height: 1.55;
-  margin-top: 3px;
-  color: var(--text-muted);
-}
-
-.future-provider > .badge {
-  margin-left: auto;
-}
-
 .agent-roster-summary {
   display: flex;
   flex-wrap: wrap;
