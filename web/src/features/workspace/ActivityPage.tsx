@@ -6,11 +6,7 @@ import { formatTime } from "../../lib/format";
 export function ActivityPage({ activity }: { activity: Activity[] }) {
   return (
     <div className="content-page">
-      <PageHeading
-        eyebrow="AUDIT LOG"
-        title="Activity"
-        description="Local record of assignments, approvals, runs, checks, and workspace updates."
-      />
+      <PageHeading title="Activity" />
       <div className="activity-list">
         {activity.map((event) => (
           <div className="activity-event" key={event.id}>

@@ -4,15 +4,14 @@ import {
   Check,
   ChevronsUpDown,
   Layers,
-  MoreHorizontal,
   Plus,
   Search,
 } from "lucide-react";
 import type { Page, Project, Task } from "../../model";
 
 const projectPages: Page[] = [
-  "Board",
   "Team room",
+  "Board",
   "Conversations",
   "Context",
   "Activity",
@@ -27,10 +26,6 @@ export function Sidebar({
   projectActiveRoomTurnsCount,
   accountsCount,
   agentsCount,
-  runtimeConnected,
-  runtimeMode,
-  activeRunsCount,
-  maxConcurrency,
   navIcon,
   onNavigate,
   onSwitchProject,
@@ -44,10 +39,6 @@ export function Sidebar({
   projectActiveRoomTurnsCount: number;
   accountsCount: number;
   agentsCount: number;
-  runtimeConnected: boolean;
-  runtimeMode: string;
-  activeRunsCount: number;
-  maxConcurrency: number;
   navIcon: Record<Page, ReactNode>;
   onNavigate: (page: Page) => void;
   onSwitchProject: (projectId: string) => void;
@@ -86,7 +77,7 @@ export function Sidebar({
     <aside className="sidebar" aria-label="Workspace sidebar">
       <button
         className="brand"
-        onClick={() => onNavigate("Board")}
+        onClick={() => onNavigate("Team room")}
         title="AgentDeck workspace"
       >
         <span className="brand-mark">
@@ -99,7 +90,7 @@ export function Sidebar({
       <button
         className="workspace-search"
         onClick={onOpenSearch}
-        title="Open command palette (⌘K)"
+        title="Command palette (⌘K)"
       >
         <Search size={14} />
         <span>Search…</span>
@@ -230,25 +221,6 @@ export function Sidebar({
           </button>
         ))}
       </nav>
-
-      <div className="sidebar-bottom">
-        <button
-          className="profile-button"
-          onClick={() => onNavigate("Settings")}
-          title="Workspace settings"
-        >
-          <span className="user-avatar">AD</span>
-          <span>
-            <strong>Local Workspace</strong>
-            <small>
-              {runtimeConnected
-                ? `${runtimeMode} · ${activeRunsCount}/${maxConcurrency} active`
-                : "SQLite · standby"}
-            </small>
-          </span>
-          <MoreHorizontal size={15} />
-        </button>
-      </div>
     </aside>
   );
 }

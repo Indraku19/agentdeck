@@ -21,17 +21,13 @@ export function SettingsPage({
 }) {
   return (
     <div className="content-page settings-page">
-      <PageHeading
-        eyebrow="PREFERENCES"
-        title="Settings"
-        description="Local workspace preferences persisted in workspace.db."
-      />
+      <PageHeading title="Settings" />
       <section className="settings-section">
         <h2>Appearance</h2>
         <div className="settings-row">
           <div>
             <strong>Compact board</strong>
-            <p>Use a little less space between task cards.</p>
+            <p>Tighter task card spacing.</p>
           </div>
           <button
             className={`switch ${compact ? "on" : ""}`}
@@ -52,7 +48,7 @@ export function SettingsPage({
         <div className="settings-row">
           <div>
             <strong>In-app feedback</strong>
-            <p>Show action confirmations in this window.</p>
+            <p>Action toast notifications.</p>
           </div>
           <button
             className={`switch ${notifications ? "on" : ""}`}
@@ -76,13 +72,13 @@ export function SettingsPage({
         <div className="settings-row">
           <div>
             <strong>Workspace service</strong>
-            <p>Local HTTP + SQLite service (workspace.db).</p>
+            <p>Local application state</p>
           </div>
           <span
             className={`badge ${connection === "connected" ? "mint" : connection === "offline" ? "amber" : "neutral"}`}
           >
             {connection === "connected"
-              ? "Connected · SQLite"
+              ? "Connected"
               : connection === "connecting"
                 ? "Connecting…"
                 : "Offline"}
@@ -91,7 +87,7 @@ export function SettingsPage({
         <div className="settings-row">
           <div>
             <strong>Concurrent agent limit</strong>
-            <p>Planner and worker sessions share the same two slots.</p>
+            <p>Shared across planner and workers</p>
           </div>
           <span className="badge neutral">2 agents</span>
         </div>
@@ -115,8 +111,7 @@ export function SettingsPage({
           <div>
             <strong>Reset workspace</strong>
             <p>
-              Restore the sample board in workspace.db only. CLI
-              profiles and metadata.db are untouched.
+              Restores sample projects and tasks. Accounts and local repo files stay intact.
             </p>
           </div>
           <button

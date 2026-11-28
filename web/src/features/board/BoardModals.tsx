@@ -3,8 +3,6 @@ import {
   AlertCircle,
   BookOpen,
   Check,
-  CircleDashed,
-  LockKeyhole,
   Play,
   Plus,
   ShieldCheck,
@@ -124,7 +122,6 @@ export function BoardModals({
         open={dialog === "edit-task"}
         onClose={onClose}
         title="Edit task brief"
-        description="Update the goal, acceptance criteria, and dependencies for this task."
       >
         <form
           className="dialog-form"
@@ -145,7 +142,7 @@ export function BoardModals({
             });
             if (!res.ok) return;
             onClose();
-            onToast("Task brief saved to SQLite.");
+            onToast("Task brief saved.");
           }}
         >
           {error && (
@@ -204,14 +201,18 @@ export function BoardModals({
             </div>
           )}
           <div className="dialog-footer">
-            <span>Saved to workspace.db</span>
-            <button
-              className="button primary"
-              disabled={saving || !editDescription.trim() || !editCriteria.trim()}
-              type="submit"
-            >
-              {saving ? "Saving…" : "Save brief"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onClose}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !editDescription.trim() || !editCriteria.trim()}
+                type="submit"
+              >
+                {saving ? "Saving…" : "Save brief"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -219,7 +220,6 @@ export function BoardModals({
         open={dialog === "new"}
         onClose={onClose}
         title="New task"
-        description="Add a task to the project backlog. Execution starts only when dispatched."
       >
         <form onSubmit={(e) => void onCreateTask(e)} className="dialog-form">
           {error && (
@@ -269,18 +269,19 @@ export function BoardModals({
             </label>
           </div>
           <div className="dialog-footer">
-            <span>
-              <CircleDashed size={13} />
-              Starts in Backlog
-            </span>
-            <button
-              className="button primary"
-              disabled={saving || !newTitle.trim()}
-              type="submit"
-            >
-              <Plus size={14} />
-              {saving ? "Creating…" : "Create task"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onClose}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !newTitle.trim()}
+                type="submit"
+              >
+                <Plus size={14} />
+                {saving ? "Creating…" : "Create task"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -288,7 +289,6 @@ export function BoardModals({
         open={dialog === "plan"}
         onClose={onClose}
         title="Plan work"
-        description="Generate an editable backlog proposal from a goal. No model request is sent."
       >
         <form onSubmit={onGeneratePlan} className="dialog-form">
           <label>
@@ -343,17 +343,18 @@ export function BoardModals({
             </span>
           </div>
           <div className="dialog-footer">
-            <span>
-              <Sparkles size={13} />
-              Draft planner · no model call
-            </span>
-            <button
-              className="button primary"
-              disabled={!goal.trim()}
-              type="submit"
-            >
-              Generate draft
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onClose}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={!goal.trim()}
+                type="submit"
+              >
+                Generate draft
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -362,7 +363,6 @@ export function BoardModals({
         open={dialog === "review-plan"}
         onClose={onClose}
         title="Review execution plan"
-        description="Edit tasks, repositories, accounts, and dependencies before saving to SQLite."
       >
         {error && (
           <div className="dialog-alert" role="alert">
@@ -478,18 +478,19 @@ export function BoardModals({
           Add another task
         </button>
         <div className="dialog-footer">
-          <span>
-            <LockKeyhole size={14} />
-            No tasks dispatched
-          </span>
-          <button
-            className="button primary"
-            disabled={saving || !drafts.length || drafts.some((d) => !d.title.trim())}
-            onClick={() => void onApprovePlan()}
-          >
-            <Check size={15} />
-            {saving ? "Saving…" : `Approve ${drafts.length} tasks`}
-          </button>
+          <div className="dialog-footer-actions ml-auto">
+            <button type="button" className="button" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="button primary"
+              disabled={saving || !drafts.length || drafts.some((d) => !d.title.trim())}
+              onClick={() => void onApprovePlan()}
+            >
+              <Check size={15} />
+              {saving ? "Saving…" : `Approve ${drafts.length} tasks`}
+            </button>
+          </div>
         </div>
       </Modal>
       <Modal
@@ -497,7 +498,7 @@ export function BoardModals({
         open={dialog === "handoff"}
         onClose={onClose}
         title="Hand off task"
-        description="Review the context packet for an explicit account handoff. Native history and credentials are never transferred."
+        description="Native history and credentials are never transferred."
       >
         <div className="dialog-form">
           {error && (
@@ -557,8 +558,7 @@ export function BoardModals({
         wide
         open={dialog === "agents"}
         onClose={onClose}
-        title="Parallel agent slots & token monitor"
-        description="Run up to 2 Antigravity accounts simultaneously (e.g. backend + frontend in isolated worktrees)."
+        title="Parallel slots & token monitor"
       >
         <div className="agent-list">
           {accounts.map((a) => {

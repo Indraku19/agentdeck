@@ -130,7 +130,7 @@ export function AccountModals({
           onSetLoginBusy(false);
         }}
         title={`Sign in to Antigravity · ${accounts.find((item) => item.id === loginAccountId)?.name ?? loginAccountId ?? ""}`}
-        description="Sign in directly with Google using the official Antigravity CLI profile, without touching raw tokens."
+        description="Uses your isolated Antigravity CLI profile."
       >
         {(() => {
           const targetAccount = accounts.find((item) => item.id === loginAccountId);
@@ -385,7 +385,6 @@ export function AccountModals({
           onSetEditAccountId(null);
         }}
         title={`Edit account · ${accounts.find((item) => item.id === editAccountId)?.profileId ?? editAccountId ?? ""}`}
-        description="Update account display details, Pro subscription expiry date, or authentication session."
       >
         {(() => {
           const editingAccount = accounts.find((item) => item.id === editAccountId);
@@ -538,8 +537,7 @@ export function AccountModals({
       <Modal
         open={dialog === "new-account"}
         onClose={onCloseDialog}
-        title="Add Antigravity account profile"
-        description="Registers an isolated profile directory (0700). Login still happens via official agy CLI."
+        title="Add account"
       >
         <form
           className="dialog-form"
@@ -597,15 +595,19 @@ export function AccountModals({
             </label>
           </div>
           <div className="dialog-footer">
-            <span>Auth starts unverified</span>
-            <button
-              className="button primary"
-              disabled={saving || !newAccountName.trim()}
-              type="submit"
-            >
-              <Plus size={14} />
-              {saving ? "Creating…" : "Add account"}
-            </button>
+            <div className="dialog-footer-actions ml-auto">
+              <button type="button" className="button" onClick={onCloseDialog}>
+                Cancel
+              </button>
+              <button
+                className="button primary"
+                disabled={saving || !newAccountName.trim()}
+                type="submit"
+              >
+                <Plus size={14} />
+                {saving ? "Creating…" : "Add account"}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

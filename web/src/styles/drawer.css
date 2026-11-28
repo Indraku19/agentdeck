@@ -318,18 +318,6 @@
   gap: 12px;
 }
 
-.conversation-notice {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 8px 11px;
-}
-
 .message-list {
   flex: 1;
 }

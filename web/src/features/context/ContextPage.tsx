@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  BookOpen,
   FileText,
   FolderGit2,
   GitBranch,
@@ -24,6 +23,7 @@ export function ContextPage({
   indexLoading,
   saving,
   onClearError,
+  onOpenEditProject,
   onExecute,
   onToast,
 }: {
@@ -34,6 +34,7 @@ export function ContextPage({
   indexLoading: boolean;
   saving: boolean;
   onClearError: () => void;
+  onOpenEditProject: () => void;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
@@ -82,8 +83,8 @@ export function ContextPage({
     const nextRev = res.envelope.state.contextRevisions[project.id];
     onToast(
       publishRevision
-        ? `Saved ${project.name} context and published revision ${nextRev}.`
-        : `Saved ${project.name} context. Click Publish revision when ready to bump revision.`,
+        ? `Published revision ${nextRev}.`
+        : "Context saved.",
     );
   };
 
@@ -94,7 +95,7 @@ export function ContextPage({
     {
       icon: <FileText />,
       title: "Project brief",
-      tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Project config" : "Sample fixture",
+      tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Project config" : "Sample",
       custom: hasCustomContext,
       editable: true,
       body: <p>{resolvedContext.brief}</p>,
@@ -112,7 +113,7 @@ export function ContextPage({
     {
       icon: <ShieldCheck />,
       title: "Working rules",
-      tag: hasCustomContext ? "Custom" : "Default rules",
+      tag: hasCustomContext ? "Custom" : "Default",
       custom: hasCustomContext,
       editable: true,
       body:
@@ -123,33 +124,31 @@ export function ContextPage({
             ))}
           </ul>
         ) : (
-          <p className="muted">No working rules configured.</p>
+          <p className="muted">No working rules</p>
         ),
     },
     {
       icon: <GitBranch />,
       title: "Architecture decisions",
-      tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Editable" : "Sample fixture",
+      tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Editable" : "Sample",
       custom: hasCustomContext,
       editable: true,
       body: resolvedContext.architectureDecisions ? (
         <p>{resolvedContext.architectureDecisions}</p>
       ) : (
-        <p className="muted">
-          No architecture notes yet. Click Edit context to document API contracts, modules, or invariants.
-        </p>
+        <p className="muted">No architecture decisions</p>
       ),
     },
     {
       icon: <Workflow />,
       title: "Work memory",
-      tag: "Derived from board",
+      tag: "Board state",
       custom: false,
       editable: false,
       body: (
         <p>
-          {tasks.filter((t) => t.status === "Done").length} completed tasks,{" "}
-          {tasks.filter((t) => t.status === "In progress").length} in progress. Unmerged work remains a reference, not an integrated change.
+          {tasks.filter((t) => t.status === "Done").length} completed ·{" "}
+          {tasks.filter((t) => t.status === "In progress").length} in progress
         </p>
       ),
     },
@@ -163,7 +162,7 @@ export function ContextPage({
         resolvedContext.exclusions.length > 0 ? (
           <p>{resolvedContext.exclusions.join(" · ")}</p>
         ) : (
-          <p className="muted">No exclusions configured.</p>
+          <p className="muted">No exclusions</p>
         ),
     },
   ];
@@ -171,57 +170,43 @@ export function ContextPage({
   return (
     <div className="content-page">
       <PageHeading
-        eyebrow="KNOWLEDGE"
-        title="Project Context"
-        description="Context revisions are tracked per project and attached as immutable packets to queued instructions."
-      />
-      <div className="context-summary">
-        <span className="context-orb">
-          <BookOpen size={23} />
-        </span>
-        <div>
-          <h2>
-            Project context{" "}
-            <span className="badge mint">
-              Revision {projectRevision}
-            </span>
-          </h2>
-          <p>
-            Edit the brief, working rules, architecture decisions, and exclusions used by agents across tasks and Team room.
-          </p>
-        </div>
-        <div className="context-summary-actions">
-          <button
-            type="button"
-            className="button"
-            disabled={saving}
-            onClick={() =>
-              editingContext ? setEditingContext(false) : openContextEditor()
-            }
-          >
-            <Pencil size={13} />
-            {editingContext ? "Close editor" : "Edit context"}
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={saving}
-            onClick={async () => {
-              const res = await onExecute({
-                type: "context.publish",
-                project: project.id,
-              });
-              if (res.ok) {
-                onToast(
-                  `Published ${project.name} context revision ${res.envelope.state.contextRevisions[project.id]}. Existing packets stay unchanged.`,
-                );
+        title="Context"
+        badge={<span className="badge mint">Rev. {projectRevision}</span>}
+        actions={
+          <>
+            <button
+              type="button"
+              className="button"
+              disabled={saving}
+              onClick={() =>
+                editingContext ? setEditingContext(false) : openContextEditor()
               }
-            }}
-          >
-            Publish revision
-          </button>
-        </div>
-      </div>
+            >
+              <Pencil size={13} />
+              {editingContext ? "Close editor" : "Edit context"}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={saving}
+              onClick={async () => {
+                const res = await onExecute({
+                  type: "context.publish",
+                  project: project.id,
+                });
+                if (res.ok) {
+                  onToast(
+                    `Published revision ${res.envelope.state.contextRevisions[project.id]}.`,
+                  );
+                }
+              }}
+            >
+              Publish revision
+            </button>
+          </>
+        }
+      />
+
       {editingContext ? (
         <form
           className="context-editor"
@@ -231,12 +216,7 @@ export function ContextPage({
           }}
         >
           <div className="context-editor-head">
-            <div>
-              <h3>Edit project context · {project.name}</h3>
-              <p>
-                Changes apply to new ContextPackets and Team room prompts; already queued packets keep their captured snapshot.
-              </p>
-            </div>
+            <h3>Edit context · {project.name}</h3>
           </div>
           <div className="context-editor-grid">
             <label>
@@ -245,7 +225,7 @@ export function ContextPage({
                 rows={4}
                 value={ctxBrief}
                 onChange={(e) => setCtxBrief(e.target.value)}
-                placeholder="Goal, product scope, and quality bar for agents working on this project…"
+                placeholder="Goal, product scope, and quality bar…"
                 required
                 maxLength={4000}
               />
@@ -256,7 +236,7 @@ export function ContextPage({
                 rows={4}
                 value={ctxArch}
                 onChange={(e) => setCtxArch(e.target.value)}
-                placeholder="Key boundaries, API contracts, shared modules, or technical invariants…"
+                placeholder="API contracts, shared modules, invariants…"
                 maxLength={4000}
               />
             </label>
@@ -280,8 +260,7 @@ export function ContextPage({
             </label>
           </div>
           <div className="context-editor-footer">
-            <span className="muted">Current revision: {projectRevision}</span>
-            <div className="dialog-footer-actions">
+            <div className="dialog-footer-actions ml-auto">
               <button
                 type="button"
                 className="button"
@@ -310,27 +289,34 @@ export function ContextPage({
         </form>
       ) : (
         <>
-          {indexLoading ? (
-            <div className="notice">
-              <LoaderCircle size={17} />
-              <p>Indexing linked repositories…</p>
-            </div>
-          ) : projectIndex?.sourceStatus === "indexed-repository" ? (
-            <div className="notice">
-              <FolderGit2 size={17} />
-              <p>
-                Indexed from local repositories ({projectIndex.repositories.length} linked).
-                Sensitive files and symlinks are excluded automatically.
-              </p>
-            </div>
-          ) : (
-            <div className="notice">
-              <BookOpen size={17} />
-              <p>
-                Sample fixture — repository indexing not connected. You can still edit the brief, rules, and architecture notes manually, or link a local Git repo in Project settings.
-              </p>
-            </div>
-          )}
+          <div className="context-index-strip">
+            {indexLoading ? (
+              <>
+                <LoaderCircle size={15} className="spin" />
+                <span>Indexing repositories…</span>
+              </>
+            ) : projectIndex?.sourceStatus === "indexed-repository" ? (
+              <>
+                <FolderGit2 size={15} />
+                <span>
+                  {projectIndex.repositories.length} linked{" "}
+                  {projectIndex.repositories.length === 1 ? "repository" : "repositories"} indexed · sensitive files excluded
+                </span>
+              </>
+            ) : (
+              <>
+                <FolderGit2 size={15} />
+                <span>Using sample fixture</span>
+                <button
+                  type="button"
+                  className="button sm ml-auto"
+                  onClick={onOpenEditProject}
+                >
+                  Link local repository
+                </button>
+              </>
+            )}
+          </div>
           {projectIndex?.sourceStatus === "indexed-repository" && (
             <div className="indexed-repo-list">
               {projectIndex.repositories.map((repo) => (
@@ -343,14 +329,12 @@ export function ContextPage({
                   </span>
                   <h3>{repo.repo}</h3>
                   <p>
-                    {repo.files.length} indexed files
+                    {repo.files.length} files
                     {repo.skippedSensitiveCount > 0
-                      ? ` · ${repo.skippedSensitiveCount} sensitive/symlink skipped`
+                      ? ` · ${repo.skippedSensitiveCount} skipped`
                       : ""}
                   </p>
-                  <p className="muted-sm">
-                    {repo.repoPath}
-                  </p>
+                  <p className="muted-sm">{repo.repoPath}</p>
                 </section>
               ))}
             </div>

@@ -37,7 +37,6 @@ export function BoardPage({
   filtered,
   selected,
   activeRuns,
-  maxConcurrency,
   activeChecksCount,
   currentWorkflowMode,
   isSchedulerActive,
@@ -52,7 +51,6 @@ export function BoardPage({
   priorityFilter,
   onSetWorkflowBusy,
   onEditProject,
-  onOpenAgentsModal,
   onOpenPlan,
   onNewTask,
   onOpenTask,
@@ -77,7 +75,6 @@ export function BoardPage({
   filtered: Task[];
   selected: string | null;
   activeRuns: ActiveRunSummary[];
-  maxConcurrency: number;
   activeChecksCount: number;
   currentWorkflowMode: WorkflowMode;
   isSchedulerActive: boolean;
@@ -92,7 +89,6 @@ export function BoardPage({
   priorityFilter: string;
   onSetWorkflowBusy: (busy: boolean) => void;
   onEditProject: () => void;
-  onOpenAgentsModal: () => void;
   onOpenPlan: () => void;
   onNewTask: () => void;
   onOpenTask: (taskId: string) => void;
@@ -137,8 +133,6 @@ export function BoardPage({
         totalTaskCount={tasks.length}
         readyCount={readyCount}
         waitingDeps={waitingDeps}
-        activeRunsCount={activeRuns.length}
-        maxConcurrency={maxConcurrency}
         activeChecksCount={activeChecksCount}
         currentWorkflowMode={currentWorkflowMode}
         isSchedulerActive={isSchedulerActive}
@@ -152,7 +146,6 @@ export function BoardPage({
         accountFilter={accountFilter}
         priorityFilter={priorityFilter}
         onEditProject={onEditProject}
-        onOpenAgentsModal={onOpenAgentsModal}
         onChangeWorkflowMode={async (nextMode) => {
           if (nextMode !== "Automatic" && isSchedulerActive) {
             await onPauseScheduler(project.id);
@@ -170,7 +163,7 @@ export function BoardPage({
           onSetWorkflowBusy(false);
           if (result) {
             onToast(
-              `Workflow step: ${result.dispatchedRuns.length} dispatched, ${result.promotedTaskIds.length} promoted, ${result.skipped.length} skipped.`,
+              `Dispatched ${result.dispatchedRuns.length}, promoted ${result.promotedTaskIds.length}.`,
             );
           }
         }}
@@ -179,13 +172,13 @@ export function BoardPage({
           if (isSchedulerActive) {
             const ok = await onPauseScheduler(project.id);
             onSetWorkflowBusy(false);
-            if (ok) onToast(`Automatic scheduler paused for ${project.name}.`);
+            if (ok) onToast(`Scheduler paused for ${project.name}.`);
           } else {
             const result = await onStartScheduler(project.id);
             onSetWorkflowBusy(false);
             if (result) {
               onToast(
-                `Automatic scheduler started: ${result.dispatchedRuns.length} dispatched, ${result.skipped.length} waiting.`,
+                `Scheduler started (${result.dispatchedRuns.length} dispatched).`,
               );
             }
           }
@@ -241,7 +234,7 @@ export function BoardPage({
                 <button
                   className="icon-button column-add"
                   aria-label={`Add backlog task from ${column}`}
-                  title="New tasks start in Backlog"
+                  title="Add task"
                   onClick={onNewTask}
                 >
                   <Plus size={14} />

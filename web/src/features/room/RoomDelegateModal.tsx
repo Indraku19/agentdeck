@@ -28,8 +28,8 @@ export function RoomDelegateModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Ask PM to delegate in Team room"
-      description="Your orchestrator (@pm) breaks down this goal in the group chat and tags developer handles (@backend, @frontend) with an anti-loop depth-1 limit."
+      title="Ask PM to delegate"
+      description="@pm splits this goal and tags developers in Team room."
     >
       <form
         onSubmit={(e) => {

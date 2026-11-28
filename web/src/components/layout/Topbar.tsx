@@ -1,7 +1,5 @@
 import {
-  Bell,
   ChevronRight,
-  Command,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -19,8 +17,7 @@ export function Topbar({
   activeRunsCount,
   maxConcurrency,
   onReconnect,
-  onOpenActivity,
-  onOpenShortcuts,
+  onOpenAgentsModal,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -32,8 +29,7 @@ export function Topbar({
   activeRunsCount: number;
   maxConcurrency: number;
   onReconnect: () => void;
-  onOpenActivity: () => void;
-  onOpenShortcuts: () => void;
+  onOpenAgentsModal: () => void;
 }) {
   const pageTitle = page === "Agent presets" ? "Agents" : page;
   return (
@@ -60,7 +56,8 @@ export function Topbar({
       </div>
 
       <div className="topbar-actions">
-        <span
+        <button
+          type="button"
           className={`status-pill ${
             connection === "connected"
               ? `connected ${activeRunsCount > 0 ? "is-active" : ""}`
@@ -68,39 +65,25 @@ export function Topbar({
                 ? "offline"
                 : "connecting"
           }`}
+          onClick={onOpenAgentsModal}
+          title="Parallel agent slots"
         >
           <span className="status-pill-dot" />
           {saving
             ? "Saving…"
             : connection === "connected"
               ? runtimeConnected
-                ? `Runtime ready · ${activeRunsCount}/${maxConcurrency} slots`
-                : "SQLite connected"
+                ? `${activeRunsCount}/${maxConcurrency} slots`
+                : "Standby"
               : connection === "connecting"
                 ? "Connecting…"
                 : "Offline"}
-        </span>
+        </button>
         {connection === "offline" && (
           <button className="button sm" onClick={onReconnect}>
             Reconnect
           </button>
         )}
-        <button
-          className="icon-button"
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts"
-          onClick={onOpenShortcuts}
-        >
-          <Command size={15} />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="Open activity log"
-          title="Activity"
-          onClick={onOpenActivity}
-        >
-          <Bell size={15} />
-        </button>
       </div>
     </header>
   );
