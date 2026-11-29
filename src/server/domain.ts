@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, resolveProjectContext, transitionError } from '../../shared/index.ts';
+import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/types/commands.ts';
 import { DeckError } from '../core/errors.ts';
@@ -165,7 +165,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         email: command.label ?? `${profileId} (unverified profile)`,
         letter,
         color: command.color ?? colors[state.accounts.length % colors.length],
-        provider: 'antigravity',
+        provider: command.provider ?? 'antigravity',
         authState: 'unverified',
         tokenBudget: command.tokenBudget ?? null,
         limit5hTokens: command.limit5hTokens ?? null,
@@ -177,7 +177,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       };
       state.accounts.push(newAccount);
       effects.createdProfileId = profileId;
-      activity('Account profile registered', `${newAccount.name} (${profileId}) · auth unverified`);
+      activity('Account profile registered', `${newAccount.name} (${profileId}) · ${providerDisplayName(newAccount.provider)} · auth unverified`);
       break;
     }
     case 'account.update': {
@@ -188,6 +188,15 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       }
       if (command.label !== undefined) acc.email = command.label;
       if (command.color !== undefined) acc.color = command.color;
+      if (command.provider !== undefined && command.provider !== acc.provider) {
+        acc.provider = command.provider;
+        acc.authState = 'unverified';
+        acc.verifiedAt = undefined;
+        acc.cliVersion = undefined;
+        acc.quotaStatus = 'unknown';
+        acc.quotaResetAt = null;
+        acc.quotaNote = null;
+      }
       if (command.tokenBudget !== undefined) acc.tokenBudget = command.tokenBudget;
       if (command.limit5hTokens !== undefined) acc.limit5hTokens = command.limit5hTokens;
       if (command.limitWeeklyTokens !== undefined) acc.limitWeeklyTokens = command.limitWeeklyTokens;
@@ -197,10 +206,22 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'account.auth.set': {
       const acc = requireAccount(command.accountId);
+      if (command.provider !== undefined) {
+        acc.provider = command.provider;
+      }
       acc.authState = command.authState;
       if (command.authState === 'user-confirmed') {
         acc.verifiedAt = now;
-        if (command.agyVersion) acc.agyVersion = command.agyVersion;
+        if (command.agyVersion) {
+          acc.agyVersion = command.agyVersion;
+          acc.cliVersion = command.agyVersion;
+        }
+        if (command.cliVersion) {
+          acc.cliVersion = command.cliVersion;
+          if (acc.provider === 'antigravity' && !command.agyVersion) {
+            acc.agyVersion = command.cliVersion;
+          }
+        }
         if (acc.quotaStatus === 'unknown') acc.quotaStatus = 'ok';
         if (!command.note && acc.quotaStatus !== 'limited') {
           acc.quotaNote = null;
@@ -218,7 +239,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
           : command.authState === 'collision-detected'
             ? 'Account identity collision reported'
             : 'Account auth reset to unverified',
-        `${acc.name} (${acc.profileId})`,
+        `${acc.name} (${acc.profileId}) · ${providerDisplayName(acc.provider)}`,
       );
       break;
     }
@@ -248,10 +269,11 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         name: command.name,
         role: command.role,
         accountId: acc.id,
+        ...(command.model ? { model: command.model } : {}),
         specialty: command.specialty ?? `${command.role} agent on ${acc.name}`,
         systemPrompt:
           command.systemPrompt ??
-          `You are ${command.name} (@${command.handle}), a ${command.role} agent running on Gemini account ${acc.name}.`,
+          `You are ${command.name} (@${command.handle}), a ${command.role} agent running on ${providerDisplayName(acc.provider)} account ${acc.name}.`,
         color: command.color ?? colors[state.agents.length % colors.length],
         active: command.active ?? true,
       };
@@ -273,6 +295,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       }
       if (command.name !== undefined) ag.name = command.name;
       if (command.role !== undefined) ag.role = command.role;
+      if ('model' in command) ag.model = command.model ?? null;
       if (command.specialty !== undefined) ag.specialty = command.specialty;
       if (command.systemPrompt !== undefined) ag.systemPrompt = command.systemPrompt;
       if (command.color !== undefined) ag.color = command.color;
@@ -476,7 +499,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       }
       const context = buildContext(state, task, runtimeContext?.indexedSources);
       effects.contexts.push(context);
-      task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for Gemini · ${destAcc.name}. A fresh conversation will start on this account without copying native history.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
+      task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for ${providerDisplayName(destAcc.provider)} · ${destAcc.name}. A fresh conversation will start on this account without copying native history.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
       task.account = command.account;
       task.agentId = null;
       task.blocked = undefined;

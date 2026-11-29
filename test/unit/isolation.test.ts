@@ -12,17 +12,21 @@ test('two profile directories are private, distinct and idempotent', () => {
   try {
     const profiles = prepare(root);
     assert.notEqual(profiles[0].home, profiles[1].home);
-    for (const p of profiles) for (const path of [p.home, p.gemini, p.workspace]) assert.equal(statSync(path).mode & 0o777, 0o700);
+    for (const p of profiles) for (const path of [p.home, p.gemini, p.claude, p.codex, p.workspace]) assert.equal(statSync(path).mode & 0o777, 0o700);
     assert.deepEqual(prepare(root), profiles);
   } finally { rmSync(root, { recursive: true }); }
 });
 
 test('host secrets and daemon identity cannot enter candidate environment', () => {
-  const env = candidateEnvironment('/tmp/poc', 'account-a', { ANTIGRAVITY_LS_ADDRESS: 'host', GEMINI_API_KEY: 'secret', NODE_OPTIONS: '--require evil', PATH: '/untrusted' });
+  const env = candidateEnvironment('/tmp/poc', 'account-a', { ANTIGRAVITY_LS_ADDRESS: 'host', GEMINI_API_KEY: 'secret', ANTHROPIC_API_KEY: 'sk-ant-secret', OPENAI_API_KEY: 'sk-openai-secret', NODE_OPTIONS: '--require evil', PATH: '/untrusted' });
   assert.equal('ANTIGRAVITY_LS_ADDRESS' in env, false);
   assert.equal('GEMINI_API_KEY' in env, false);
+  assert.equal('ANTHROPIC_API_KEY' in env, false);
+  assert.equal('OPENAI_API_KEY' in env, false);
   assert.equal('NODE_OPTIONS' in env, false);
   assert.equal(env.PATH.includes('untrusted'), false);
+  assert.ok(env.CLAUDE_CONFIG_DIR.endsWith('/profiles/account-a/.claude'));
+  assert.ok(env.CODEX_HOME.endsWith('/profiles/account-a/.codex'));
 });
 
 test('shell values cannot inject commands', () => {

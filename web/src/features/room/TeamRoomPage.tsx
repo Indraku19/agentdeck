@@ -439,7 +439,10 @@ export function TeamRoomPage({
                         )}
                         {!ag.active && <span className="badge neutral">Paused</span>}
                       </div>
-                      <span className="room-agent-name">{ag.name}</span>
+                      <span className="room-agent-name">
+                        {ag.name}
+                        {ag.model && <span className="room-agent-model"> · {ag.model}</span>}
+                      </span>
                     </button>
                   );
                 })}

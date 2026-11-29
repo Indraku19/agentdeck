@@ -1,21 +1,49 @@
+import { useState } from "react";
 import {
   AlertCircle,
   Check,
   CircleCheck,
+  Copy,
   ExternalLink,
   LoaderCircle,
   Plus,
   Terminal,
 } from "lucide-react";
-import type { AccountProfile } from "../../model";
+import { accountProviders, providerDisplayName } from "../../model";
+import type { AccountProfile, AccountProvider } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type {
   LoginLaunchResult,
+  LoginMethod,
   LoginSessionState,
   RuntimeStatus,
   WorkspaceCommand,
 } from "../../../../shared/types/commands.ts";
 import { Modal } from "../../components/common/ui";
+
+const PROVIDER_META: Record<
+  AccountProvider,
+  { label: string; subtitle: string; cta: string; browserHint: string }
+> = {
+  antigravity: {
+    label: "Gemini",
+    subtitle: "Antigravity · agy CLI",
+    cta: "Continue with Gemini",
+    browserHint: "Continue with Google",
+  },
+  claude: {
+    label: "Claude",
+    subtitle: "Claude Code · claude CLI",
+    cta: "Continue with Claude",
+    browserHint: "Continue with Claude",
+  },
+  codex: {
+    label: "Codex",
+    subtitle: "OpenAI Codex · codex CLI",
+    cta: "Continue with Codex",
+    browserHint: "Continue with OpenAI",
+  },
+};
 
 export function AccountModals({
   dialog,
@@ -24,6 +52,8 @@ export function AccountModals({
   saving,
   error,
   loginAccountId,
+  loginProvider,
+  loginMethod,
   loginFlow,
   loginCode,
   loginBusy,
@@ -36,9 +66,12 @@ export function AccountModals({
   editAccountProExpires,
   newAccountName,
   newAccountLabel,
+  newAccountProvider,
   newAccountProExpires,
   onCloseDialog,
   onSetLoginAccountId,
+  onSetLoginProvider,
+  onSetLoginMethod,
   onSetLoginFlow,
   onSetLoginCode,
   onSetLoginBusy,
@@ -51,12 +84,14 @@ export function AccountModals({
   onSetEditAccountProExpires,
   onSetNewAccountName,
   onSetNewAccountLabel,
+  onSetNewAccountProvider,
   onSetNewAccountProExpires,
-  onOpenGoogleLogin,
+  onOpenAccountLogin,
   onStartAccountLogin,
   onCompleteAccountLogin,
   onCancelAccountLogin,
   onLaunchAccountLogin,
+  onTriggerQuotaRefresh,
   onExecute,
   onToast,
 }: {
@@ -66,6 +101,8 @@ export function AccountModals({
   saving: boolean;
   error: string;
   loginAccountId: string | null;
+  loginProvider: AccountProvider;
+  loginMethod: LoginMethod;
   loginFlow: LoginSessionState | null;
   loginCode: string;
   loginBusy: boolean;
@@ -78,9 +115,12 @@ export function AccountModals({
   editAccountProExpires: string;
   newAccountName: string;
   newAccountLabel: string;
+  newAccountProvider: AccountProvider;
   newAccountProExpires: string;
   onCloseDialog: () => void;
   onSetLoginAccountId: (id: string | null) => void;
+  onSetLoginProvider: (provider: AccountProvider) => void;
+  onSetLoginMethod: (method: LoginMethod) => void;
   onSetLoginFlow: (flow: LoginSessionState | null) => void;
   onSetLoginCode: (code: string) => void;
   onSetLoginBusy: (busy: boolean) => void;
@@ -93,23 +133,64 @@ export function AccountModals({
   onSetEditAccountProExpires: (date: string) => void;
   onSetNewAccountName: (name: string) => void;
   onSetNewAccountLabel: (label: string) => void;
+  onSetNewAccountProvider: (provider: AccountProvider) => void;
   onSetNewAccountProExpires: (date: string) => void;
-  onOpenGoogleLogin: (accountId: string) => void;
-  onStartAccountLogin: (accountId: string) => Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }>;
+  onOpenAccountLogin: (accountId: string) => void;
+  onStartAccountLogin: (
+    accountId: string,
+    options?: { provider?: AccountProvider; method?: LoginMethod },
+  ) => Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }>;
   onCompleteAccountLogin: (
     accountId: string,
     flowId: string,
     codeOrCallbackUrl: string,
   ) => Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }>;
   onCancelAccountLogin: (accountId: string, flowId: string) => Promise<boolean>;
-  onLaunchAccountLogin: (accountId: string) => Promise<LoginLaunchResult | null>;
+  onLaunchAccountLogin: (
+    accountId: string,
+    options?: { provider?: AccountProvider; method?: LoginMethod },
+  ) => Promise<LoginLaunchResult | null>;
+  onTriggerQuotaRefresh: (accountId?: string) => Promise<void>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
+  const [copiedDeviceCode, setCopiedDeviceCode] = useState(false);
+
+  const resetLoginModalState = () => {
+    onCloseDialog();
+    onSetLoginAccountId(null);
+    onSetLoginFlow(null);
+    onSetLoginCode("");
+    onSetLoginModalError("");
+    onSetLoginBusy(false);
+    onSetLoginLaunch(null);
+    setCopiedDeviceCode(false);
+  };
+
+  const startSelectedLogin = async (
+    accountId: string,
+    provider: AccountProvider,
+    method: LoginMethod,
+  ) => {
+    onSetLoginBusy(true);
+    onSetLoginModalError("");
+    onSetLoginFlow(null);
+    onSetLoginCode("");
+    onSetLoginLaunch(null);
+    setCopiedDeviceCode(false);
+    const res = await onStartAccountLogin(accountId, { provider, method });
+    onSetLoginBusy(false);
+    if (res.ok) {
+      onSetLoginFlow(res.flow);
+    } else {
+      onSetLoginModalError(res.message);
+    }
+  };
+
   return (
     <>
       <Modal
-        open={dialog === "google-login" && loginAccountId !== null}
+        open={dialog === "account-login" && loginAccountId !== null}
         onClose={() => {
           const closingAccountId = loginAccountId;
           const closingFlow = loginFlow;
@@ -118,27 +199,28 @@ export function AccountModals({
             closingFlow &&
             (closingFlow.phase === "starting" ||
               closingFlow.phase === "waiting-code" ||
+              closingFlow.phase === "waiting-browser" ||
               closingFlow.phase === "verifying")
           ) {
             void onCancelAccountLogin(closingAccountId, closingFlow.flowId);
           }
-          onCloseDialog();
-          onSetLoginAccountId(null);
-          onSetLoginFlow(null);
-          onSetLoginCode("");
-          onSetLoginModalError("");
-          onSetLoginBusy(false);
+          resetLoginModalState();
         }}
-        title={`Sign in to Antigravity · ${accounts.find((item) => item.id === loginAccountId)?.name ?? loginAccountId ?? ""}`}
-        description="Uses your isolated Antigravity CLI profile."
+        title={`Sign in · ${accounts.find((item) => item.id === loginAccountId)?.name ?? loginAccountId ?? ""}`}
+        description="Choose Gemini, Claude, or Codex and sign in using your isolated CLI profile."
       >
         {(() => {
           const targetAccount = accounts.find((item) => item.id === loginAccountId);
+          const activeProvider = loginFlow?.provider ?? loginProvider;
+          const providerMeta = PROVIDER_META[activeProvider];
           const activePhase = loginFlow?.phase;
           const isCancellable =
             activePhase === "starting" ||
             activePhase === "waiting-code" ||
+            activePhase === "waiting-browser" ||
             activePhase === "verifying";
+          const showProviderPicker = !loginFlow && !loginBusy;
+          const selectedCap = runtime.providers[loginProvider];
 
           return (
             <div className="dialog-form">
@@ -152,12 +234,89 @@ export function AccountModals({
                 </div>
               )}
 
-              {(!loginFlow && loginBusy) || activePhase === "starting" ? (
+              {showProviderPicker && loginAccountId && (
+                <>
+                  <div className="provider-picker-grid" role="radiogroup" aria-label="Sign-in provider">
+                    {accountProviders.map((prov) => {
+                      const meta = PROVIDER_META[prov];
+                      const cap = runtime.providers[prov];
+                      const selected = loginProvider === prov;
+                      return (
+                        <button
+                          key={prov}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={`provider-option ${selected ? "selected" : ""}`}
+                          onClick={() => {
+                            onSetLoginProvider(prov);
+                            onSetLoginModalError("");
+                            onSetLoginLaunch(null);
+                            if (prov !== "codex") {
+                              onSetLoginMethod("browser");
+                            }
+                          }}
+                        >
+                          <div className="provider-option-head">
+                            <strong>{meta.label}</strong>
+                            <span className={`badge ${cap?.available ? "mint" : "neutral"}`}>
+                              {cap?.available ? (cap.version ?? cap.cli) : `${cap?.cli ?? prov} missing`}
+                            </span>
+                          </div>
+                          <span>{meta.subtitle}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {loginProvider === "codex" && (
+                    <div className="provider-method-row">
+                      <span>Codex auth mode</span>
+                      <div className="provider-method-buttons">
+                        <button
+                          type="button"
+                          className={`button sm ${loginMethod === "browser" ? "primary" : ""}`}
+                          onClick={() => onSetLoginMethod("browser")}
+                        >
+                          Browser OAuth
+                        </button>
+                        <button
+                          type="button"
+                          className={`button sm ${loginMethod === "device-code" ? "primary" : ""}`}
+                          onClick={() => onSetLoginMethod("device-code")}
+                        >
+                          Device code
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!selectedCap?.available && (
+                    <p className="muted-sm">
+                      <code>{selectedCap?.cli ?? loginProvider}</code> was not detected by this server. You can still inspect the isolated command below or install the CLI first.
+                    </p>
+                  )}
+
+                  <div>
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={loginBusy || !selectedCap?.available}
+                      onClick={() => void startSelectedLogin(loginAccountId, loginProvider, loginMethod)}
+                    >
+                      <ExternalLink size={14} />
+                      {PROVIDER_META[loginProvider].cta}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {(loginBusy && !loginFlow) || activePhase === "starting" ? (
                 <div className="login-status-box">
                   <LoaderCircle size={17} className="spin" />
                   <div>
-                    <strong>Preparing official Google sign-in…</strong>
-                    <p>Starting isolated Antigravity sign-in session.</p>
+                    <strong>Preparing official {providerMeta.label} sign-in…</strong>
+                    <p>Starting isolated {providerMeta.subtitle} session.</p>
                   </div>
                 </div>
               ) : null}
@@ -167,10 +326,10 @@ export function AccountModals({
                   <div className="login-step">
                     <div className="login-step-head">
                       <span className="login-step-badge">1</span>
-                      <strong>Open Google sign-in in your browser</strong>
+                      <strong>Open {providerMeta.label} sign-in in your browser</strong>
                     </div>
                     <p className="muted">
-                      Sign in with your Google account, then copy the verification code or the full callback page URL.
+                      Sign in with your account, then copy the verification code or full callback URL shown at the end.
                     </p>
                     {loginFlow.authUrl && (
                       <div>
@@ -181,7 +340,7 @@ export function AccountModals({
                           rel="noopener noreferrer"
                         >
                           <ExternalLink size={14} />
-                          Continue with Google
+                          {providerMeta.browserHint}
                         </a>
                       </div>
                     )}
@@ -218,8 +377,12 @@ export function AccountModals({
                         type="text"
                         autoComplete="off"
                         spellCheck={false}
-                        aria-label="Google verification code or callback URL"
-                        placeholder="Paste code or https://antigravity.google/oauth-callback?code=…"
+                        aria-label="Verification code or callback URL"
+                        placeholder={
+                          activeProvider === "claude"
+                            ? "Paste code or https://platform.claude.com/oauth/code/callback?code=…"
+                            : "Paste code or https://antigravity.google/oauth-callback?code=…"
+                        }
                         value={loginCode}
                         onChange={(e) => onSetLoginCode(e.target.value)}
                       />
@@ -236,11 +399,85 @@ export function AccountModals({
                 </div>
               )}
 
+              {activePhase === "waiting-browser" && loginFlow && (
+                <div className="login-steps">
+                  <div className="login-step">
+                    <div className="login-step-head">
+                      <span className="login-step-badge">1</span>
+                      <strong>
+                        {loginFlow.deviceCode
+                          ? "Open OpenAI device login and enter this code"
+                          : `Open ${providerMeta.label} sign-in in your browser`}
+                      </strong>
+                    </div>
+                    <p className="muted">{loginFlow.message}</p>
+                    {loginFlow.deviceCode && (
+                      <div className="login-device-code-row">
+                        <code className="login-device-code">{loginFlow.deviceCode}</code>
+                        <button
+                          type="button"
+                          className="button sm"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(loginFlow.deviceCode!);
+                              setCopiedDeviceCode(true);
+                            } catch {
+                              onToast(`Code: ${loginFlow.deviceCode}`);
+                            }
+                          }}
+                        >
+                          <Copy size={13} />
+                          {copiedDeviceCode ? "Copied" : "Copy code"}
+                        </button>
+                      </div>
+                    )}
+                    <div className="dialog-footer-actions">
+                      {loginFlow.authUrl && (
+                        <a
+                          className="button primary"
+                          href={loginFlow.authUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={14} />
+                          {loginFlow.deviceCode ? "Open OpenAI device login" : providerMeta.browserHint}
+                        </a>
+                      )}
+                      {activeProvider === "codex" &&
+                        loginFlow.method !== "device-code" &&
+                        loginAccountId && (
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={loginBusy}
+                            onClick={async () => {
+                              onSetLoginBusy(true);
+                              await onCancelAccountLogin(loginAccountId, loginFlow.flowId);
+                              onSetLoginMethod("device-code");
+                              await startSelectedLogin(loginAccountId, "codex", "device-code");
+                            }}
+                          >
+                            Use device code instead
+                          </button>
+                        )}
+                    </div>
+                  </div>
+
+                  <div className="login-status-box">
+                    <LoaderCircle size={17} className="spin" />
+                    <div>
+                      <strong>Waiting for {providerMeta.label} sign-in to complete…</strong>
+                      <p>This dialog updates automatically once the CLI receives the callback.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {activePhase === "verifying" && (
                 <div className="login-status-box">
                   <LoaderCircle size={17} className="spin" />
                   <div>
-                    <strong>Verifying sign-in with Antigravity…</strong>
+                    <strong>Verifying sign-in with {providerMeta.label}…</strong>
                     <p>Completing token exchange inside the official CLI.</p>
                   </div>
                 </div>
@@ -250,14 +487,18 @@ export function AccountModals({
                 <div className="login-success-box">
                   <CircleCheck size={18} />
                   <div>
-                    <strong>Google sign-in completed for {targetAccount.name}.</strong>
+                    <strong>
+                      {providerMeta.label} sign-in completed for {targetAccount.name}.
+                    </strong>
                     <p>{loginFlow?.warning}</p>
                   </div>
                 </div>
               )}
 
               <div className="dialog-footer">
-                <span>Profile: {targetAccount?.profileId ?? loginAccountId}</span>
+                <span>
+                  Profile: {targetAccount?.profileId ?? loginAccountId} · {providerMeta.label}
+                </span>
                 <div className="dialog-footer-actions">
                   {isCancellable && loginAccountId && loginFlow && (
                     <button
@@ -267,12 +508,7 @@ export function AccountModals({
                       onClick={async () => {
                         onSetLoginBusy(true);
                         await onCancelAccountLogin(loginAccountId, loginFlow.flowId);
-                        onSetLoginBusy(false);
-                        onCloseDialog();
-                        onSetLoginAccountId(null);
-                        onSetLoginFlow(null);
-                        onSetLoginCode("");
-                        onSetLoginModalError("");
+                        resetLoginModalState();
                       }}
                     >
                       Cancel sign-in
@@ -284,23 +520,30 @@ export function AccountModals({
                     activePhase === "cancelled" ||
                     (!loginFlow && !loginBusy && Boolean(loginModalError))) &&
                     loginAccountId && (
-                      <button
-                        type="button"
-                        className="button primary"
-                        disabled={loginBusy}
-                        onClick={async () => {
-                          onSetLoginBusy(true);
-                          onSetLoginModalError("");
-                          onSetLoginFlow(null);
-                          onSetLoginCode("");
-                          const res = await onStartAccountLogin(loginAccountId);
-                          onSetLoginBusy(false);
-                          if (res.ok) onSetLoginFlow(res.flow);
-                          else onSetLoginModalError(res.message);
-                        }}
-                      >
-                        Try again
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={loginBusy}
+                          onClick={() => {
+                            onSetLoginFlow(null);
+                            onSetLoginModalError("");
+                            onSetLoginCode("");
+                          }}
+                        >
+                          Change provider
+                        </button>
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={loginBusy}
+                          onClick={() =>
+                            void startSelectedLogin(loginAccountId, activeProvider, loginMethod)
+                          }
+                        >
+                          Try again
+                        </button>
+                      </>
                     )}
 
                   {activePhase === "signed-in" && targetAccount && (
@@ -309,19 +552,24 @@ export function AccountModals({
                       className="button primary"
                       disabled={saving}
                       onClick={async () => {
+                        const signedProvider = loginFlow?.provider ?? loginProvider;
+                        const capVersion = runtime.providers[signedProvider]?.version ?? undefined;
                         const res = await onExecute({
                           type: "account.auth.set",
                           accountId: targetAccount.id,
                           authState: "user-confirmed",
-                          agyVersion: runtime.agyVersion ?? undefined,
+                          provider: signedProvider,
+                          cliVersion: capVersion,
+                          ...(signedProvider === "antigravity" && runtime.agyVersion
+                            ? { agyVersion: runtime.agyVersion }
+                            : {}),
                         });
                         if (!res.ok) return;
-                        onCloseDialog();
-                        onSetLoginAccountId(null);
-                        onSetLoginFlow(null);
-                        onSetLoginCode("");
-                        onSetLoginModalError("");
-                        onToast(`${targetAccount.name} signed in and activated for runtime dispatch.`);
+                        resetLoginModalState();
+                        onToast(
+                          `${targetAccount.name} (${providerDisplayName(signedProvider)}) signed in and activated.`,
+                        );
+                        void onTriggerQuotaRefresh(targetAccount.id);
                       }}
                     >
                       <Check size={14} />
@@ -345,11 +593,16 @@ export function AccountModals({
                         className="button subtle"
                         onClick={async () => {
                           if (!loginAccountId) return;
-                          const launch = await onLaunchAccountLogin(loginAccountId);
+                          const launch = await onLaunchAccountLogin(loginAccountId, {
+                            provider: activeProvider,
+                            method: loginMethod,
+                          });
                           if (!launch) return;
                           onSetLoginLaunch(launch);
                           if (launch.launched) {
-                            onToast(`Opened isolated login terminal in cmux for ${targetAccount?.name ?? loginAccountId}.`);
+                            onToast(
+                              `Opened isolated ${providerDisplayName(launch.provider)} login terminal in cmux for ${targetAccount?.name ?? loginAccountId}.`,
+                            );
                           }
                         }}
                       >
@@ -359,11 +612,9 @@ export function AccountModals({
                     </div>
                   ) : (
                     <>
-                      <p className="muted-sm">
-                        {loginLaunch.reason}
-                      </p>
+                      <p className="muted-sm">{loginLaunch.reason}</p>
                       <label>
-                        Isolated profile command
+                        Isolated profile command ({providerDisplayName(loginLaunch.provider)})
                         <textarea readOnly className="handoff-text" value={loginLaunch.command} />
                       </label>
                       <label>
@@ -389,6 +640,7 @@ export function AccountModals({
         {(() => {
           const editingAccount = accounts.find((item) => item.id === editAccountId);
           if (!editingAccount) return null;
+          const versionText = editingAccount.cliVersion ?? editingAccount.agyVersion;
           return (
             <div className="dialog-form">
               <form
@@ -462,7 +714,9 @@ export function AccountModals({
                   </label>
                 </div>
                 <div className="dialog-footer">
-                  <span>Profile: {editingAccount.profileId}</span>
+                  <span>
+                    Profile: {editingAccount.profileId} · {providerDisplayName(editingAccount.provider)}
+                  </span>
                   <div className="dialog-footer-actions">
                     <button
                       type="button"
@@ -487,13 +741,13 @@ export function AccountModals({
               </form>
               <div className="account-session-box">
                 <div>
-                  <strong>Authentication session</strong>
+                  <strong>Authentication session ({providerDisplayName(editingAccount.provider)})</strong>
                   <p>
                     {editingAccount.authState === "user-confirmed"
-                      ? `Confirmed${editingAccount.agyVersion ? ` (${editingAccount.agyVersion})` : ""}`
+                      ? `Confirmed${versionText ? ` (${versionText})` : ""}`
                       : editingAccount.authState === "collision-detected"
                         ? "Collision reported — re-sign in or verify identity."
-                        : "Unverified — sign in with Google before dispatching."}
+                        : "Unverified — sign in with Gemini, Claude, or Codex before dispatching."}
                   </p>
                 </div>
                 <div className="account-session-actions">
@@ -503,11 +757,11 @@ export function AccountModals({
                     disabled={saving}
                     onClick={() => {
                       onSetEditAccountId(null);
-                      onOpenGoogleLogin(editingAccount.id);
+                      onOpenAccountLogin(editingAccount.id);
                     }}
                   >
                     <ExternalLink size={13} />
-                    Re-sign in with Google
+                    Sign in / switch provider
                   </button>
                   {editingAccount.authState === "user-confirmed" && (
                     <button
@@ -547,6 +801,7 @@ export function AccountModals({
             const res = await onExecute({
               type: "account.create",
               name: newAccountName.trim(),
+              provider: newAccountProvider,
               ...(newAccountLabel.trim() ? { label: newAccountLabel.trim() } : {}),
               ...(newAccountProExpires.trim() ? { proExpiresAt: newAccountProExpires.trim() } : {}),
             });
@@ -554,8 +809,9 @@ export function AccountModals({
             onCloseDialog();
             onSetNewAccountName("");
             onSetNewAccountLabel("");
+            onSetNewAccountProvider("antigravity");
             onSetNewAccountProExpires("");
-            onToast("Account profile created. Launch official login to authenticate.");
+            onToast("Account profile created. Sign in with Gemini, Claude, or Codex to authenticate.");
           }}
         >
           {error && (
@@ -564,17 +820,30 @@ export function AccountModals({
               <span>{error}</span>
             </div>
           )}
-          <label>
-            Display name
-            <input
-              autoFocus
-              placeholder="e.g. Client B"
-              value={newAccountName}
-              onChange={(e) => onSetNewAccountName(e.target.value)}
-              required
-              maxLength={60}
-            />
-          </label>
+          <div className="form-grid">
+            <label>
+              Display name
+              <input
+                autoFocus
+                placeholder="e.g. Client B"
+                value={newAccountName}
+                onChange={(e) => onSetNewAccountName(e.target.value)}
+                required
+                maxLength={60}
+              />
+            </label>
+            <label>
+              Provider
+              <select
+                value={newAccountProvider}
+                onChange={(e) => onSetNewAccountProvider(e.target.value as AccountProvider)}
+              >
+                <option value="antigravity">Gemini (Antigravity)</option>
+                <option value="claude">Claude (Claude Code)</option>
+                <option value="codex">Codex (OpenAI)</option>
+              </select>
+            </label>
+          </div>
           <div className="form-grid">
             <label>
               Email / profile note (optional)

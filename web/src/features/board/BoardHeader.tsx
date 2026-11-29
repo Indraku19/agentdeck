@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { workflowModes } from "../../model";
+import { providerDisplayName, workflowModes } from "../../model";
 import type {
   AccountProfile,
   Project,
@@ -220,7 +220,7 @@ export function BoardHeader({
               <option value="all">All accounts</option>
               {accounts.map((a) => (
                 <option value={a.id} key={a.id}>
-                  Gemini · {a.name}
+                  {providerDisplayName(a.provider)} · {a.name}
                 </option>
               ))}
             </select>

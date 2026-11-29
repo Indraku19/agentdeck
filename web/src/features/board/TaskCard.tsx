@@ -8,7 +8,7 @@ import {
   MessageSquare,
   MoreHorizontal,
 } from "lucide-react";
-import { columns } from "../../model";
+import { columns, providerDisplayName } from "../../model";
 import type {
   AccountProfile,
   Status,
@@ -125,9 +125,9 @@ export function TaskCard({
             {assignedAgent
               ? `@${assignedAgent.handle}`
               : assignedAccount
-                ? `Gemini · ${assignedAccount.letter}`
+                ? `${providerDisplayName(assignedAccount.provider)} · ${assignedAccount.letter}`
                 : task.account
-                  ? `Gemini · ${task.account}`
+                  ? task.account
                   : "Unassigned"}
           </span>
           <span className="toolbar-spacer" />

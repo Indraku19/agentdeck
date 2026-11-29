@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialState } from '../model';
 import type {
+  AccountModelsResponse,
   ActiveRoomTurnSummary,
   ActiveRunSummary,
   CheckRun,
   ContextPacket,
   FolderPickResult,
   LoginLaunchResult,
+  LoginMethod,
   LoginSessionState,
   ProjectIndexReport,
   RoomMessage,
@@ -15,7 +17,7 @@ import type {
   WorkspaceCommand,
   WorkspaceEnvelope,
 } from '../../../shared/types/commands.ts';
-import type { Task, WorkspaceAgent } from '../../../shared/types/workspace.ts';
+import type { AccountProvider, Task, WorkspaceAgent } from '../../../shared/types/workspace.ts';
 
 export type ConnectionState = 'connecting' | 'connected' | 'offline';
 export type StatusKind = 'idle' | 'conflict' | 'unknown' | 'error';
@@ -30,13 +32,18 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
   runtime: {
     connected: false,
     mode: 'standby',
-    reason: 'Antigravity runtime is not connected. Instructions are queued, never simulated.',
+    reason: 'Runtime is not connected. Instructions are queued, never simulated.',
     agyAvailable: false,
     agyVersion: null,
     acpSupported: false,
     printSupported: false,
     cmuxAvailable: false,
     cmuxSocketReachable: false,
+    providers: {
+      antigravity: { provider: 'antigravity', available: false, version: null, cli: 'agy', loginSupported: false, execSupported: false },
+      claude: { provider: 'claude', available: false, version: null, cli: 'claude', loginSupported: false, execSupported: false },
+      codex: { provider: 'codex', available: false, version: null, cli: 'codex', loginSupported: false, execSupported: false },
+    },
     maxConcurrency: 2,
     activeRuns: [],
     activeChecks: [],
@@ -480,13 +487,16 @@ export function useWorkspace() {
   );
 
   const launchAccountLogin = useCallback(
-    async (accountId: string): Promise<LoginLaunchResult | null> => {
+    async (
+      accountId: string,
+      options?: { provider?: AccountProvider; method?: LoginMethod },
+    ): Promise<LoginLaunchResult | null> => {
       try {
         const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/launch`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify(options ?? {}),
         });
         const payload = (await response.json().catch(() => null)) as (LoginLaunchResult & { message?: string }) | null;
         if (!response.ok || !payload) {
@@ -505,21 +515,24 @@ export function useWorkspace() {
   );
 
   const startAccountLogin = useCallback(
-    async (accountId: string): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
+    async (
+      accountId: string,
+      options?: { provider?: AccountProvider; method?: LoginMethod },
+    ): Promise<{ ok: true; flow: LoginSessionState } | { ok: false; message: string }> => {
       try {
         const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/login/start`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: '{}',
+          body: JSON.stringify(options ?? {}),
         });
         const payload = (await response.json().catch(() => null)) as (LoginSessionState & { message?: string }) | null;
         if (!response.ok || !payload || !payload.flowId) {
-          return { ok: false, message: payload?.message ?? 'Could not start official Google sign-in.' };
+          return { ok: false, message: payload?.message ?? 'Could not start official sign-in.' };
         }
         return { ok: true, flow: payload };
       } catch {
-        return { ok: false, message: 'Could not reach local service to start Google sign-in.' };
+        return { ok: false, message: 'Could not reach local service to start sign-in.' };
       }
     },
     [],
@@ -931,6 +944,21 @@ export function useWorkspace() {
     [updateStatusKind],
   );
 
+  const fetchAccountModels = useCallback(
+    async (accountId: string): Promise<AccountModelsResponse | null> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/models`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as AccountModelsResponse;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   const pickLocalFolder = useCallback(
     async (defaultPath?: string): Promise<FolderPickResult | null> => {
       try {
@@ -998,6 +1026,7 @@ export function useWorkspace() {
     stopRoomTurns,
     clearRoomMessages,
     refreshAccountQuota,
+    fetchAccountModels,
     pickLocalFolder,
   };
 }

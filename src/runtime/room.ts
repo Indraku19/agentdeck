@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { ActiveRoomTurnSummary, RoomMessage } from '../../shared/types/commands.ts';
-import { parseMentions, resolveProjectContext } from '../../shared/index.ts';
-import type { Project, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
+import type { ActiveRoomTurnSummary, ProviderCapability, RoomMessage } from '../../shared/types/commands.ts';
+import { parseMentions, providerDisplayName, resolveProjectContext } from '../../shared/index.ts';
+import type { AccountProvider, Project, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import { DeckError } from '../core/errors.ts';
 import { prepareProfile } from '../core/profiles.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
@@ -181,6 +181,7 @@ type ActiveRoomTurnRecord = {
 export class GroupRoomCoordinator {
   private readonly store: WorkspaceStore;
   private readonly adapter: RuntimeAdapter;
+  private readonly getProviderCapabilities?: () => Record<AccountProvider, ProviderCapability>;
   private readonly getActiveTaskRunsCount: () => number;
   private readonly isAccountBusyInTaskRun: (accountId: string) => boolean;
   private readonly onStateChange?: (version: number) => void;
@@ -200,6 +201,7 @@ export class GroupRoomCoordinator {
   constructor(options: {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
+    getProviderCapabilities?: () => Record<AccountProvider, ProviderCapability>;
     getActiveTaskRunsCount: () => number;
     isAccountBusyInTaskRun: (accountId: string) => boolean;
     onStateChange?: (version: number) => void;
@@ -214,6 +216,7 @@ export class GroupRoomCoordinator {
   }) {
     this.store = options.store;
     this.adapter = options.adapter;
+    this.getProviderCapabilities = options.getProviderCapabilities;
     this.getActiveTaskRunsCount = options.getActiveTaskRunsCount;
     this.isAccountBusyInTaskRun = options.isAccountBusyInTaskRun;
     this.onStateChange = options.onStateChange;
@@ -246,6 +249,7 @@ export class GroupRoomCoordinator {
         agentName: agent?.name ?? item.agentId,
         accountId: item.accountId,
         profileId: account?.profileId ?? item.accountId,
+        ...(agent?.model ? { model: agent.model } : {}),
         state: 'queued' as const,
         startedAt: item.enqueuedAt,
         lastEvent: 'Queued for account slot',
@@ -264,21 +268,26 @@ export class GroupRoomCoordinator {
   }): QueuedAgentInfo[] {
     const snap = this.store.snapshot();
     const caps = this.adapter.capabilities();
+    const providerCaps = this.getProviderCapabilities?.();
     const queuedAgents: QueuedAgentInfo[] = [];
 
     for (const agent of params.targets) {
       const account = snap.state.accounts.find((a) => a.id === agent.accountId);
       let standbyReason: string | null = null;
-      if (!caps.agyAvailable) {
-        standbyReason = `@${agent.handle} is in standby because the official agy CLI was not detected on this machine.`;
-      } else if (!account) {
+      if (!account) {
         standbyReason = `@${agent.handle} could not reply because its bound account (${agent.accountId}) was not found.`;
-      } else if (account.authState === 'collision-detected') {
-        standbyReason = `@${agent.handle} is blocked because identity collision was reported on ${account.name} (${account.profileId}).`;
-      } else if (account.authState !== 'user-confirmed') {
-        standbyReason = `@${agent.handle} is waiting on auth confirmation for ${account.name} (${account.profileId}) before replying.`;
-      } else if (account.quotaStatus === 'limited') {
-        standbyReason = `@${agent.handle} skipped because ${account.name} hit a provider rate limit (auto-rotation disabled).`;
+      } else {
+        const cliAvailable = providerCaps ? providerCaps[account.provider]?.available : caps.agyAvailable;
+        if (!cliAvailable) {
+          const cliName = providerCaps ? providerCaps[account.provider]?.cli : 'agy';
+          standbyReason = `@${agent.handle} is in standby because the official ${cliName} CLI for ${providerDisplayName(account.provider)} was not detected on this machine.`;
+        } else if (account.authState === 'collision-detected') {
+          standbyReason = `@${agent.handle} is blocked because identity collision was reported on ${account.name} (${account.profileId}).`;
+        } else if (account.authState !== 'user-confirmed') {
+          standbyReason = `@${agent.handle} is waiting on auth confirmation for ${account.name} (${account.profileId}) before replying.`;
+        } else if (account.quotaStatus === 'limited') {
+          standbyReason = `@${agent.handle} skipped because ${account.name} hit a provider rate limit (auto-rotation disabled).`;
+        }
       }
 
       if (standbyReason) {
@@ -434,6 +443,7 @@ export class GroupRoomCoordinator {
 
       const cwd = prepareProfile(this.store.root, account.profileId).workspace;
       const startedAt = new Date().toISOString();
+      const model = agent.model?.trim() || undefined;
       const summary: ActiveRoomTurnSummary = {
         turnId: item.turnId,
         projectId: proj.id,
@@ -442,6 +452,7 @@ export class GroupRoomCoordinator {
         agentName: agent.name,
         accountId: account.id,
         profileId: account.profileId,
+        ...(model ? { model } : {}),
         state: 'running',
         startedAt,
         lastEvent: 'Replying in Team room',
@@ -478,6 +489,8 @@ export class GroupRoomCoordinator {
           taskId: `room:${proj.id}`,
           accountId: account.id,
           profileId: account.profileId,
+          provider: account.provider,
+          ...(model ? { model } : {}),
           cwd,
           prompt,
           workflowMode: 'plan',

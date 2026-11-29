@@ -99,7 +99,7 @@ export function SettingsPage({
           <span className={`badge ${runtime.connected ? "mint" : "amber"}`}>
             {runtime.connected
               ? `Ready (${runtime.mode})`
-              : runtime.agyAvailable
+              : Object.values(runtime.providers).some((p) => p.available)
                 ? "Login unconfirmed"
                 : "Not connected"}
           </span>

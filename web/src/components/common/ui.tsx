@@ -8,7 +8,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { defaultAccounts } from "../../model";
+import { defaultAccounts, providerDisplayName } from "../../model";
 import type { AccountId, AccountProfile, Status } from "../../model";
 import { statusClass } from "../../lib/format";
 
@@ -45,7 +45,7 @@ export function Avatar({
   return found ? (
     <span
       className={`avatar ${found.color} ${small ? "small" : ""}`}
-      title={`Gemini · ${found.name}`}
+      title={`${providerDisplayName(found.provider)} · ${found.name}`}
     >
       {found.letter}
     </span>

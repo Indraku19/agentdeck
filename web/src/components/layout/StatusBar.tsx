@@ -1,11 +1,12 @@
 import { BookOpen, Command, GitBranch } from "lucide-react";
 import type { ConnectionState } from "../../api/useWorkspace";
+import type { RuntimeStatus } from "../../../../shared/types/commands.ts";
 
 export function StatusBar({
   connection,
   saving,
   runtimeConnected,
-  agyVersion,
+  runtime,
   projectName,
   projectRevision,
   repoCount,
@@ -14,12 +15,17 @@ export function StatusBar({
   connection: ConnectionState;
   saving: boolean;
   runtimeConnected: boolean;
-  agyVersion: string | null;
+  runtime: RuntimeStatus;
   projectName: string;
   projectRevision: number;
   repoCount: number;
   onOpenShortcuts: () => void;
 }) {
+  const readyClis = Object.values(runtime.providers)
+    .filter((p) => p.available)
+    .map((p) => p.cli)
+    .join(" · ");
+
   return (
     <footer className="statusbar">
       <span>
@@ -38,7 +44,7 @@ export function StatusBar({
           ? "Saving…"
           : connection === "connected"
             ? runtimeConnected
-              ? `Connected · ${agyVersion ?? "agy"}`
+              ? `Connected · ${readyClis || "runtime"}`
               : "Connected · standby"
             : connection === "connecting"
               ? "Connecting…"

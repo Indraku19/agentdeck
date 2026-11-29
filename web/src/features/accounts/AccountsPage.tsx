@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Settings2,
 } from "lucide-react";
+import { providerDisplayName } from "../../model";
 import type { AccountProfile } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { RuntimeStatus, WorkspaceCommand } from "../../../../shared/types/commands.ts";
@@ -26,7 +27,7 @@ export function AccountsPage({
   quotaRefreshing,
   onTriggerQuotaRefresh,
   onOpenNewAccount,
-  onOpenGoogleLogin,
+  onOpenAccountLogin,
   onOpenEditAccount,
   onExecute,
   onToast,
@@ -37,11 +38,13 @@ export function AccountsPage({
   quotaRefreshing: boolean;
   onTriggerQuotaRefresh: (accountId?: string) => Promise<void>;
   onOpenNewAccount: () => void;
-  onOpenGoogleLogin: (accountId: string) => void;
+  onOpenAccountLogin: (accountId: string) => void;
   onOpenEditAccount: (account: AccountProfile) => void;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
+  const anyCliAvailable = Object.values(runtime.providers).some((p) => p.available);
+
   return (
     <div className="content-page">
       <PageHeading
@@ -68,7 +71,7 @@ export function AccountsPage({
         }
       />
 
-      {!runtime.agyAvailable && (
+      {!anyCliAvailable && (
         <div className="notice amber-notice">
           <AlertCircle size={17} />
           <p>{runtime.reason}</p>
@@ -79,6 +82,8 @@ export function AccountsPage({
         {accounts.map((a) => {
           const runningSlot = runtime.activeRuns.find((r) => r.accountId === a.id);
           const isSigningIn = runtime.activeLogin?.accountId === a.id;
+          const providerLabel = providerDisplayName(a.provider);
+          const providerCap = runtime.providers[a.provider];
           const statusBadge = isSigningIn
             ? { label: "Signing in…", tone: "mint" as const }
             : runningSlot
@@ -95,6 +100,7 @@ export function AccountsPage({
 
           const pro = formatProExpiry(a.proExpiresAt);
           const live = runtime.liveQuotaByAccount?.[a.id];
+          const usage = runtime.usageByAccount?.[a.id];
           const primaryGroup =
             live?.status === "ok"
               ? live.groups.find((g) => /gemini/i.test(g.name)) ?? live.groups[0]
@@ -114,7 +120,10 @@ export function AccountsPage({
               <div className="account-card-head">
                 <Avatar account={a.id} accountsList={accounts} />
                 <div className="account-card-identity">
-                  <h2>{a.name}</h2>
+                  <div className="account-card-title-row">
+                    <h2>{a.name}</h2>
+                    <span className="badge neutral account-provider-pill">{providerLabel}</span>
+                  </div>
                   <p className="account-card-sub">
                     {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
                     <code>{a.profileId}</code>
@@ -238,7 +247,14 @@ export function AccountsPage({
               ) : !live ? (
                 <div className="account-quota-empty">
                   <LoaderCircle size={13} className="spin" />
-                  <span>Syncing quota…</span>
+                  <span>Syncing status…</span>
+                </div>
+              ) : live.status === "unsupported" ? (
+                <div className="account-quota-empty">
+                  <span>
+                    {providerLabel} CLI verified · {(usage?.totalTokens ?? 0).toLocaleString()} tokens ·{" "}
+                    {usage?.turnsCompleted ?? 0} turns tracked locally
+                  </span>
                 </div>
               ) : (
                 <div className="account-quota-empty is-error">
@@ -266,10 +282,10 @@ export function AccountsPage({
                   <>
                     <button
                       className="button primary sm"
-                      onClick={() => onOpenGoogleLogin(a.id)}
+                      onClick={() => onOpenAccountLogin(a.id)}
                     >
                       <ExternalLink size={13} />
-                      Sign in with Google
+                      Sign in
                     </button>
                     <button
                       className="button sm"
@@ -279,7 +295,11 @@ export function AccountsPage({
                           type: "account.auth.set",
                           accountId: a.id,
                           authState: "user-confirmed",
-                          agyVersion: runtime.agyVersion ?? undefined,
+                          provider: a.provider,
+                          cliVersion: providerCap?.version ?? undefined,
+                          ...(a.provider === "antigravity" && runtime.agyVersion
+                            ? { agyVersion: runtime.agyVersion }
+                            : {}),
                         });
                         if (res.ok) {
                           onToast(`${a.name} confirmed.`);

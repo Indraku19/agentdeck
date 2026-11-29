@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { LiveAccountQuota, ProviderQuotaBucket, ProviderQuotaGroup } from '../../../shared/types/commands.ts';
+import type { AccountProvider } from '../../../shared/types/workspace.ts';
 import { executable } from '../../core/doctor.ts';
 import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
 import { redactSecrets } from '../../server/validation.ts';
@@ -126,13 +127,170 @@ export type QuotaFetcher = (input: {
   dataRoot: string;
   accountId: string;
   profileId: string;
+  provider?: AccountProvider;
   agyPath?: string | null;
+  claudePath?: string | null;
+  codexPath?: string | null;
   timeoutMs?: number;
 }) => Promise<LiveAccountQuota>;
 
-/** Queries live 5h & weekly quota for a single isolated Antigravity profile via `agy -p /usage --output-format json`. */
+function runShortStatusCheck(
+  binary: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const child = spawn(binary, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const finish = (res: { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(res);
+    };
+    const timeoutTimer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 2000);
+      killTimer.unref();
+      finish({ code: null, stdout, stderr, timedOut: true });
+    }, timeoutMs);
+    timeoutTimer.unref();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      if (stdout.length < MAX_OUTPUT_BYTES) stdout += chunk.slice(0, MAX_OUTPUT_BYTES - stdout.length);
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      if (stderr.length < MAX_OUTPUT_BYTES) stderr += chunk.slice(0, MAX_OUTPUT_BYTES - stderr.length);
+    });
+    child.on('error', (err) => {
+      finish({ code: null, stdout, stderr, timedOut: false, error: redactSecrets(err.message) });
+    });
+    child.on('close', (code) => {
+      finish({ code, stdout, stderr, timedOut: false });
+    });
+  });
+}
+
+/** Queries live 5h & weekly quota for Antigravity, or verifies isolated CLI login status for Claude/Codex. */
 export const fetchLiveAccountQuota: QuotaFetcher = async (input) => {
   const fetchedAt = new Date().toISOString();
+  const provider = input.provider ?? 'antigravity';
+  const timeoutMs = input.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
+
+  if (provider === 'claude') {
+    const claudeBinary = input.claudePath === undefined ? executable('claude') : input.claudePath;
+    if (!claudeBinary) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'error',
+        fetchedAt,
+        groups: [],
+        error: 'Official claude CLI is not available on this machine.',
+      };
+    }
+    const paths = prepareProfile(input.dataRoot, input.profileId);
+    const env = candidateEnvironment(input.dataRoot, input.profileId, process.env);
+    const res = await runShortStatusCheck(claudeBinary, ['auth', 'status', '--json'], paths.workspace, env, timeoutMs);
+    const doneAt = new Date().toISOString();
+    if (res.error || res.timedOut) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'error',
+        fetchedAt: doneAt,
+        groups: [],
+        error: res.timedOut ? 'Timed out checking Claude auth status.' : res.error,
+      };
+    }
+    try {
+      const parsed = JSON.parse(res.stdout.trim()) as { loggedIn?: unknown };
+      if (parsed.loggedIn === true) {
+        return {
+          accountId: input.accountId,
+          profileId: input.profileId,
+          status: 'unsupported',
+          fetchedAt: doneAt,
+          groups: [],
+          error: 'Claude CLI signed in. Live quota sync is not exposed by Claude CLI; usage is tracked locally.',
+        };
+      }
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'unauthenticated',
+        fetchedAt: doneAt,
+        groups: [],
+        error: 'Claude profile is not signed in. Run Sign in with Claude.',
+      };
+    } catch {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'error',
+        fetchedAt: doneAt,
+        groups: [],
+        error: redactSecrets(`${res.stderr}\n${res.stdout}`.trim()).slice(0, 200) || 'Unable to parse Claude auth status.',
+      };
+    }
+  }
+
+  if (provider === 'codex') {
+    const codexBinary = input.codexPath === undefined ? executable('codex') : input.codexPath;
+    if (!codexBinary) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'error',
+        fetchedAt,
+        groups: [],
+        error: 'Official codex CLI is not available on this machine.',
+      };
+    }
+    const paths = prepareProfile(input.dataRoot, input.profileId);
+    const env = candidateEnvironment(input.dataRoot, input.profileId, process.env);
+    const res = await runShortStatusCheck(codexBinary, ['login', 'status'], paths.workspace, env, timeoutMs);
+    const doneAt = new Date().toISOString();
+    if (res.error || res.timedOut) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'error',
+        fetchedAt: doneAt,
+        groups: [],
+        error: res.timedOut ? 'Timed out checking Codex login status.' : res.error,
+      };
+    }
+    const combined = `${res.stdout}\n${res.stderr}`.trim();
+    if (res.code === 0 && !/not logged in/i.test(combined)) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'unsupported',
+        fetchedAt: doneAt,
+        groups: [],
+        error: 'Codex CLI signed in. Live quota sync is not exposed by Codex CLI; usage is tracked locally.',
+      };
+    }
+    return {
+      accountId: input.accountId,
+      profileId: input.profileId,
+      status: 'unauthenticated',
+      fetchedAt: doneAt,
+      groups: [],
+      error: 'Codex profile is not signed in. Run Sign in with Codex.',
+    };
+  }
+
   const agyBinary = input.agyPath === undefined ? executable('agy') : input.agyPath;
   if (!agyBinary) {
     return {
@@ -147,7 +305,6 @@ export const fetchLiveAccountQuota: QuotaFetcher = async (input) => {
 
   const paths = prepareProfile(input.dataRoot, input.profileId);
   const env = candidateEnvironment(input.dataRoot, input.profileId, process.env);
-  const timeoutMs = input.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 
   return new Promise<LiveAccountQuota>((resolve) => {
     let stdout = '';

@@ -40,11 +40,27 @@ export type WorkspaceAgent = {
   name: string;
   role: AgentRole;
   accountId: AccountId;
+  model?: string | null;
   specialty: string;
   systemPrompt: string;
   color: "mint" | "blue" | "purple";
   active: boolean;
 };
+
+export const accountProviders = ["antigravity", "claude", "codex"] as const;
+export type AccountProvider = (typeof accountProviders)[number];
+
+export function providerDisplayName(provider?: AccountProvider | null): string {
+  switch (provider) {
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    case "antigravity":
+    default:
+      return "Gemini";
+  }
+}
 
 export type AuthGateState = "unverified" | "user-confirmed" | "collision-detected";
 export type QuotaStatus = "ok" | "warning" | "limited" | "unknown";
@@ -56,10 +72,11 @@ export type AccountProfile = {
   email: string;
   letter: string;
   color: "mint" | "blue" | "purple";
-  provider: "antigravity";
+  provider: AccountProvider;
   authState: AuthGateState;
   verifiedAt?: string;
   agyVersion?: string;
+  cliVersion?: string;
   tokenBudget?: number | null;
   limit5hTokens?: number | null;
   limitWeeklyTokens?: number | null;

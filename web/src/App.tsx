@@ -15,6 +15,7 @@ import {
 import type {
   AccountId,
   AccountProfile,
+  AccountProvider,
   AgentRole,
   Page,
   Status,
@@ -26,6 +27,7 @@ import type {
   CheckRun,
   ContextPacket,
   LoginLaunchResult,
+  LoginMethod,
   LoginSessionState,
   ProjectIndexReport,
   RoomMessage,
@@ -90,6 +92,7 @@ export function App() {
     stopRoomTurns,
     clearRoomMessages,
     refreshAccountQuota,
+    fetchAccountModels,
     pickLocalFolder,
   } = useWorkspace();
 
@@ -132,6 +135,7 @@ export function App() {
 
   const [newAccountName, setNewAccountName] = useState("");
   const [newAccountLabel, setNewAccountLabel] = useState("");
+  const [newAccountProvider, setNewAccountProvider] = useState<AccountProvider>("antigravity");
   const [newAccountProExpires, setNewAccountProExpires] = useState("");
   const [editAccountId, setEditAccountId] = useState<string | null>(null);
   const [editAccountName, setEditAccountName] = useState("");
@@ -145,6 +149,7 @@ export function App() {
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentRole, setNewAgentRole] = useState<AgentRole>("developer");
   const [newAgentAccountId, setNewAgentAccountId] = useState<AccountId>("");
+  const [newAgentModel, setNewAgentModel] = useState("");
   const [newAgentColor, setNewAgentColor] = useState<"mint" | "blue" | "purple">("mint");
   const [newAgentSpecialty, setNewAgentSpecialty] = useState("");
   const [newAgentPrompt, setNewAgentPrompt] = useState("");
@@ -153,12 +158,15 @@ export function App() {
   const [editAgentName, setEditAgentName] = useState("");
   const [editAgentRole, setEditAgentRole] = useState<AgentRole>("developer");
   const [editAgentAccountId, setEditAgentAccountId] = useState<AccountId>("");
+  const [editAgentModel, setEditAgentModel] = useState("");
   const [editAgentColor, setEditAgentColor] = useState<"mint" | "blue" | "purple">("mint");
   const [editAgentSpecialty, setEditAgentSpecialty] = useState("");
   const [editAgentPrompt, setEditAgentPrompt] = useState("");
   const [editAgentActive, setEditAgentActive] = useState(true);
 
   const [loginAccountId, setLoginAccountId] = useState<string | null>(null);
+  const [loginProvider, setLoginProvider] = useState<AccountProvider>("antigravity");
+  const [loginMethod, setLoginMethod] = useState<LoginMethod>("browser");
   const [loginFlow, setLoginFlow] = useState<LoginSessionState | null>(null);
   const [loginCode, setLoginCode] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
@@ -194,22 +202,17 @@ export function App() {
   const opener = useRef<HTMLElement | null>(null);
   const closeTaskButton = useRef<HTMLButtonElement>(null);
 
-  const openGoogleLogin = (accountId: string) => {
+  const openAccountLogin = (accountId: string) => {
+    const targetAcc = state.accounts.find((a) => a.id === accountId);
     setLoginAccountId(accountId);
+    setLoginProvider(targetAcc?.provider ?? "antigravity");
+    setLoginMethod("browser");
     setLoginFlow(null);
     setLoginCode("");
     setLoginModalError("");
     setLoginLaunch(null);
-    setLoginBusy(true);
-    setDialog("google-login");
-    void startAccountLogin(accountId).then((res) => {
-      setLoginBusy(false);
-      if (res.ok) {
-        setLoginFlow(res.flow);
-      } else {
-        setLoginModalError(res.message);
-      }
-    });
+    setLoginBusy(false);
+    setDialog("account-login");
   };
 
   const openEditAccount = (acc: AccountProfile) => {
@@ -292,6 +295,7 @@ export function App() {
     setNewAgentAccountId(
       state.accounts.find((a) => a.authState === "user-confirmed")?.id ?? state.accounts[0]?.id ?? "",
     );
+    setNewAgentModel("");
     setNewAgentColor("mint");
     setNewAgentSpecialty("");
     setNewAgentPrompt("");
@@ -305,6 +309,7 @@ export function App() {
     setEditAgentName(ag.name);
     setEditAgentRole(ag.role);
     setEditAgentAccountId(ag.accountId);
+    setEditAgentModel(ag.model ?? "");
     setEditAgentColor(ag.color);
     setEditAgentSpecialty(ag.specialty);
     setEditAgentPrompt(ag.systemPrompt);
@@ -442,10 +447,13 @@ export function App() {
 
   useEffect(() => {
     if (
-      dialog !== "google-login" ||
+      dialog !== "account-login" ||
       !loginAccountId ||
       !loginFlow ||
-      (loginFlow.phase !== "starting" && loginFlow.phase !== "verifying")
+      (loginFlow.phase !== "starting" &&
+        loginFlow.phase !== "waiting-browser" &&
+        loginFlow.phase !== "waiting-code" &&
+        loginFlow.phase !== "verifying")
     ) {
       return;
     }
@@ -970,7 +978,7 @@ export function App() {
               quotaRefreshing={quotaRefreshing}
               onTriggerQuotaRefresh={triggerQuotaRefresh}
               onOpenNewAccount={() => setDialog("new-account")}
-              onOpenGoogleLogin={openGoogleLogin}
+              onOpenAccountLogin={openAccountLogin}
               onOpenEditAccount={openEditAccount}
               onExecute={execute}
               onToast={setToast}
@@ -1074,7 +1082,7 @@ export function App() {
           connection={connection}
           saving={saving}
           runtimeConnected={runtime.connected}
-          agyVersion={runtime.agyVersion}
+          runtime={runtime}
           projectName={p.name}
           projectRevision={projectRevision}
           repoCount={p.repos.length}
@@ -1213,6 +1221,8 @@ export function App() {
         saving={saving}
         error={error}
         loginAccountId={loginAccountId}
+        loginProvider={loginProvider}
+        loginMethod={loginMethod}
         loginFlow={loginFlow}
         loginCode={loginCode}
         loginBusy={loginBusy}
@@ -1225,9 +1235,12 @@ export function App() {
         editAccountProExpires={editAccountProExpires}
         newAccountName={newAccountName}
         newAccountLabel={newAccountLabel}
+        newAccountProvider={newAccountProvider}
         newAccountProExpires={newAccountProExpires}
         onCloseDialog={() => setDialog(null)}
         onSetLoginAccountId={setLoginAccountId}
+        onSetLoginProvider={setLoginProvider}
+        onSetLoginMethod={setLoginMethod}
         onSetLoginFlow={setLoginFlow}
         onSetLoginCode={setLoginCode}
         onSetLoginBusy={setLoginBusy}
@@ -1240,12 +1253,14 @@ export function App() {
         onSetEditAccountProExpires={setEditAccountProExpires}
         onSetNewAccountName={setNewAccountName}
         onSetNewAccountLabel={setNewAccountLabel}
+        onSetNewAccountProvider={setNewAccountProvider}
         onSetNewAccountProExpires={setNewAccountProExpires}
-        onOpenGoogleLogin={openGoogleLogin}
+        onOpenAccountLogin={openAccountLogin}
         onStartAccountLogin={startAccountLogin}
         onCompleteAccountLogin={completeAccountLogin}
         onCancelAccountLogin={cancelAccountLogin}
         onLaunchAccountLogin={launchAccountLogin}
+        onTriggerQuotaRefresh={triggerQuotaRefresh}
         onExecute={execute}
         onToast={setToast}
       />
@@ -1302,6 +1317,7 @@ export function App() {
         newAgentName={newAgentName}
         newAgentRole={newAgentRole}
         newAgentAccountId={newAgentAccountId}
+        newAgentModel={newAgentModel}
         newAgentColor={newAgentColor}
         newAgentSpecialty={newAgentSpecialty}
         newAgentPrompt={newAgentPrompt}
@@ -1310,6 +1326,7 @@ export function App() {
         editAgentName={editAgentName}
         editAgentRole={editAgentRole}
         editAgentAccountId={editAgentAccountId}
+        editAgentModel={editAgentModel}
         editAgentColor={editAgentColor}
         editAgentSpecialty={editAgentSpecialty}
         editAgentPrompt={editAgentPrompt}
@@ -1319,6 +1336,7 @@ export function App() {
         onSetNewAgentName={setNewAgentName}
         onSetNewAgentRole={setNewAgentRole}
         onSetNewAgentAccountId={setNewAgentAccountId}
+        onSetNewAgentModel={setNewAgentModel}
         onSetNewAgentColor={setNewAgentColor}
         onSetNewAgentSpecialty={setNewAgentSpecialty}
         onSetNewAgentPrompt={setNewAgentPrompt}
@@ -1327,10 +1345,12 @@ export function App() {
         onSetEditAgentName={setEditAgentName}
         onSetEditAgentRole={setEditAgentRole}
         onSetEditAgentAccountId={setEditAgentAccountId}
+        onSetEditAgentModel={setEditAgentModel}
         onSetEditAgentColor={setEditAgentColor}
         onSetEditAgentSpecialty={setEditAgentSpecialty}
         onSetEditAgentPrompt={setEditAgentPrompt}
         onSetEditAgentActive={setEditAgentActive}
+        onFetchAccountModels={fetchAccountModels}
         onExecute={execute}
         onToast={setToast}
       />

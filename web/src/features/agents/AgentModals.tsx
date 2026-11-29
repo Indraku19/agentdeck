@@ -1,9 +1,96 @@
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Plus } from "lucide-react";
-import { agentRoles } from "../../model";
+import { agentRoles, providerDisplayName } from "../../model";
 import type { AccountId, AccountProfile, AgentRole } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
-import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
+import type {
+  AccountModelsResponse,
+  ProviderModelOption,
+  WorkspaceCommand,
+} from "../../../../shared/types/commands.ts";
 import { Modal } from "../../components/common/ui";
+
+function ModelField({
+  accountId,
+  value,
+  onChange,
+  onFetchAccountModels,
+}: {
+  accountId: AccountId;
+  value: string;
+  onChange: (next: string) => void;
+  onFetchAccountModels: (accountId: string) => Promise<AccountModelsResponse | null>;
+}) {
+  const cacheRef = useRef<Record<string, ProviderModelOption[]>>({});
+  const [models, setModels] = useState<ProviderModelOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [customMode, setCustomMode] = useState(false);
+
+  useEffect(() => {
+    if (!accountId) {
+      setModels([]);
+      return;
+    }
+    const cached = cacheRef.current[accountId];
+    if (cached) {
+      setModels(cached);
+      setCustomMode(Boolean(value && !cached.some((m) => m.id === value)));
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void onFetchAccountModels(accountId).then((res) => {
+      if (cancelled) return;
+      setLoading(false);
+      const list = res?.models ?? [];
+      cacheRef.current[accountId] = list;
+      setModels(list);
+      setCustomMode(Boolean(value && !list.some((m) => m.id === value)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, onFetchAccountModels]);
+
+  const inList = Boolean(value && models.some((m) => m.id === value));
+  const selectValue = customMode || (Boolean(value) && !inList) ? "__custom__" : value;
+
+  return (
+    <div className="agent-model-field">
+      <label>
+        Model {loading ? "(loading…)" : ""}
+        <select
+          value={selectValue}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (next === "__custom__") {
+              setCustomMode(true);
+            } else {
+              setCustomMode(false);
+              onChange(next);
+            }
+          }}
+        >
+          <option value="">Provider default</option>
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label} ({m.id})
+            </option>
+          ))}
+          <option value="__custom__">Custom model ID…</option>
+        </select>
+      </label>
+      {(customMode || (Boolean(value) && !inList)) && (
+        <input
+          placeholder="e.g. gemini-4-neon-xhigh or claude-opus-4-6"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          maxLength={120}
+        />
+      )}
+    </div>
+  );
+}
 
 export function AgentModals({
   dialog,
@@ -14,6 +101,7 @@ export function AgentModals({
   newAgentName,
   newAgentRole,
   newAgentAccountId,
+  newAgentModel,
   newAgentColor,
   newAgentSpecialty,
   newAgentPrompt,
@@ -22,6 +110,7 @@ export function AgentModals({
   editAgentName,
   editAgentRole,
   editAgentAccountId,
+  editAgentModel,
   editAgentColor,
   editAgentSpecialty,
   editAgentPrompt,
@@ -31,6 +120,7 @@ export function AgentModals({
   onSetNewAgentName,
   onSetNewAgentRole,
   onSetNewAgentAccountId,
+  onSetNewAgentModel,
   onSetNewAgentColor,
   onSetNewAgentSpecialty,
   onSetNewAgentPrompt,
@@ -39,10 +129,12 @@ export function AgentModals({
   onSetEditAgentName,
   onSetEditAgentRole,
   onSetEditAgentAccountId,
+  onSetEditAgentModel,
   onSetEditAgentColor,
   onSetEditAgentSpecialty,
   onSetEditAgentPrompt,
   onSetEditAgentActive,
+  onFetchAccountModels,
   onExecute,
   onToast,
 }: {
@@ -54,6 +146,7 @@ export function AgentModals({
   newAgentName: string;
   newAgentRole: AgentRole;
   newAgentAccountId: AccountId;
+  newAgentModel: string;
   newAgentColor: "mint" | "blue" | "purple";
   newAgentSpecialty: string;
   newAgentPrompt: string;
@@ -62,6 +155,7 @@ export function AgentModals({
   editAgentName: string;
   editAgentRole: AgentRole;
   editAgentAccountId: AccountId;
+  editAgentModel: string;
   editAgentColor: "mint" | "blue" | "purple";
   editAgentSpecialty: string;
   editAgentPrompt: string;
@@ -71,6 +165,7 @@ export function AgentModals({
   onSetNewAgentName: (value: string) => void;
   onSetNewAgentRole: (value: AgentRole) => void;
   onSetNewAgentAccountId: (value: AccountId) => void;
+  onSetNewAgentModel: (value: string) => void;
   onSetNewAgentColor: (value: "mint" | "blue" | "purple") => void;
   onSetNewAgentSpecialty: (value: string) => void;
   onSetNewAgentPrompt: (value: string) => void;
@@ -79,10 +174,12 @@ export function AgentModals({
   onSetEditAgentName: (value: string) => void;
   onSetEditAgentRole: (value: AgentRole) => void;
   onSetEditAgentAccountId: (value: AccountId) => void;
+  onSetEditAgentModel: (value: string) => void;
   onSetEditAgentColor: (value: "mint" | "blue" | "purple") => void;
   onSetEditAgentSpecialty: (value: string) => void;
   onSetEditAgentPrompt: (value: string) => void;
   onSetEditAgentActive: (value: boolean) => void;
+  onFetchAccountModels: (accountId: string) => Promise<AccountModelsResponse | null>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
@@ -105,6 +202,7 @@ export function AgentModals({
               name: newAgentName.trim(),
               role: newAgentRole,
               accountId: newAgentAccountId,
+              model: newAgentModel.trim() || null,
               color: newAgentColor,
               ...(newAgentSpecialty.trim() ? { specialty: newAgentSpecialty.trim() } : {}),
               ...(newAgentPrompt.trim() ? { systemPrompt: newAgentPrompt.trim() } : {}),
@@ -158,20 +256,31 @@ export function AgentModals({
               </select>
             </label>
             <label>
-              Gemini Pro account
+              Host account
               <select
                 value={newAgentAccountId}
-                onChange={(e) => onSetNewAgentAccountId(e.target.value)}
+                onChange={(e) => {
+                  onSetNewAgentAccountId(e.target.value);
+                  onSetNewAgentModel("");
+                }}
                 required
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    Gemini · {a.name} ({a.profileId})
+                    {providerDisplayName(a.provider)} · {a.name} ({a.profileId})
                   </option>
                 ))}
               </select>
             </label>
           </div>
+          {dialog === "new-agent" && (
+            <ModelField
+              accountId={newAgentAccountId}
+              value={newAgentModel}
+              onChange={onSetNewAgentModel}
+              onFetchAccountModels={onFetchAccountModels}
+            />
+          )}
           <div className="form-grid">
             <label>
               Specialty
@@ -241,6 +350,7 @@ export function AgentModals({
               name: editAgentName.trim(),
               role: editAgentRole,
               accountId: editAgentAccountId,
+              model: editAgentModel.trim() || null,
               color: editAgentColor,
               specialty: editAgentSpecialty.trim(),
               systemPrompt: editAgentPrompt.trim(),
@@ -294,20 +404,35 @@ export function AgentModals({
               </select>
             </label>
             <label>
-              Gemini Pro account
+              Host account
               <select
                 value={editAgentAccountId}
-                onChange={(e) => onSetEditAgentAccountId(e.target.value)}
+                onChange={(e) => {
+                  const prevAcc = accounts.find((a) => a.id === editAgentAccountId);
+                  const nextAcc = accounts.find((a) => a.id === e.target.value);
+                  onSetEditAgentAccountId(e.target.value);
+                  if (prevAcc?.provider !== nextAcc?.provider) {
+                    onSetEditAgentModel("");
+                  }
+                }}
                 required
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    Gemini · {a.name} ({a.profileId})
+                    {providerDisplayName(a.provider)} · {a.name} ({a.profileId})
                   </option>
                 ))}
               </select>
             </label>
           </div>
+          {dialog === "edit-agent" && editAgentId !== null && (
+            <ModelField
+              accountId={editAgentAccountId}
+              value={editAgentModel}
+              onChange={onSetEditAgentModel}
+              onFetchAccountModels={onFetchAccountModels}
+            />
+          )}
           <div className="form-grid">
             <label>
               Specialty

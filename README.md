@@ -1,6 +1,6 @@
 # AgentDeck
 
-Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), mendukung minimal 2 akun Antigravity terpisah, eksekusi paralel 2 agent (mis. Backend + Frontend pada worktree terpisah), dan monitoring penggunaan token serta rate limit per akun. Isolasi Keychain macOS penuh untuk akun personal tetap memerlukan konfirmasi pengguna setelah login resmi; jalur packaging Tauri dan adapter Codex/Claude menyusul.**
+Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), mendukung multi-provider (Gemini / Antigravity `agy`, Claude Code `claude`, dan OpenAI Codex `codex`), eksekusi paralel 2 agent (mis. Backend + Frontend pada worktree terpisah), dan monitoring penggunaan token serta rate limit per akun. Isolasi Keychain macOS penuh untuk akun personal tetap memerlukan konfirmasi pengguna setelah login resmi; jalur packaging Tauri menyusul.**
 
 ## Menjalankan UI & Local Workspace Service
 
@@ -22,7 +22,7 @@ Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127
 
 ### 1. Yang sudah berfungsi (UI + Local Service + SQLite + Parallel Runtime)
 
-- **Multi-Account Antigravity & Auth Capability Gate**: profil terisolasi (`account-a`, `account-b`, atau profil tambahan via UI) dengan direktori privat `0700` dan environment `env -i` terpisah (`HOME`/`GEMINI_HOME`/`XDG`). Login tersedia langsung lewat modal **Sign in with Google** di UI (menjalankan `agy acp --login` resmi secara terisolasi tanpa menyimpan URL OAuth, kode otorisasi, atau token mentah) serta opsi lanjutan `cmux`/terminal manual di panel collapsible, dan dispatch menolak akun `unverified` (`AUTH_UNVERIFIED`) atau `collision-detected` (`AUTH_COLLISION`) sampai pengguna mengonfirmasi identitas.
+- **Multi-Account & Multi-Provider Login (Gemini, Claude, Codex)**: profil terisolasi (`account-a`, `account-b`, atau profil tambahan via UI) dengan direktori privat `0700` dan environment `env -i` terpisah (`HOME`/`GEMINI_HOME`/`CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`XDG`). Saat login dari UI, pengguna dapat memilih **Gemini (`agy acp --login`)**, **Claude (`claude auth login`)**, atau **Codex (`codex login` / `--device-auth`)** secara terisolasi tanpa menyimpan URL OAuth, kode otorisasi, atau token mentah, serta opsi `cmux`/terminal manual di panel collapsible; dispatch menolak akun `unverified` (`AUTH_UNVERIFIED`) atau `collision-detected` (`AUTH_COLLISION`) sampai dikonfirmasi.
 - **Multi-Agent per Akun Gemini Pro (`Agents`)**: satu akun Gemini Pro dapat menghosting lebih dari satu agent spesialis (mis. `@pm`, `@reviewer`, `@backend`, `@frontend`, atau agent kustom) dengan role (`orchestrator`, `developer`, `reviewer`), specialty, dan system prompt masing-masing; agent pada akun berbeda dapat berjalan paralel (maks 2 slot global), sedangkan agent pada akun yang sama antri sekuensial.
 - **Group Chat Room (`Team room`) & PM `@tag` Delegation ([src/runtime/room.ts](src/runtime/room.ts))**: ruang obrolan grup per project antara pengguna dan seluruh agent aktif lintas akun. Menyapa tanpa `@tag` atau dengan `@all` memicu balasan dari tiap agent aktif; `@handle` menargetkan agent tertentu; fitur **Ask PM to delegate** membiarkan `@pm` membagi tugas sambil men-tag `@developer` (auto-trigger depth-1 anti-loop), mengonversi delegasi PM menjadi kartu Kanban (`Create Kanban tasks`), dan menyinkronkan pengumuman `plan.approve` / `workflow.step` otomatis ke Team room.
 - **Eksekusi Paralel 2 Agent ([src/runtime/providers/agy-adapter.ts](src/runtime/providers/agy-adapter.ts), [src/runtime/runtime.ts](src/runtime/runtime.ts))**: menjalankan hingga 2 proses `agy --print --output-format stream-json` secara bersamaan lewat `POST /api/runtime/dispatch` atau `POST /api/runtime/dispatch-parallel` dengan batasan ketat: maks 2 slot aktif (`CAPACITY`), 1 run per akun (`ACCOUNT_BUSY`), dan larangan berbagi direktori kerja (`WORKDIR_COLLISION` — tiap task memakai worktree Git terisolasi).
@@ -39,7 +39,6 @@ Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127
 
 ### 3. Yang masih pending (Milestone berikutnya)
 
-- **Adapter Codex CLI & Claude Code (Milestone 5+)**: dukungan multi-provider setelah Antigravity.
 - **Desktop Tauri & soak test macOS ARM64**.
 
 [Panduan UI dan alur persistence](docs/ui-prototype.md).
