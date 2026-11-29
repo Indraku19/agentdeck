@@ -1,7 +1,7 @@
 import { DeckError } from '../core/errors.ts';
-import { agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
-import type { AccountId, AgentRole, AuthGateState, WorkflowMode } from '../../shared/types/workspace.ts';
-import type { ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/types/commands.ts';
+import { accountProviders, agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
+import type { AccountId, AccountProvider, AgentRole, AuthGateState, WorkflowMode } from '../../shared/types/workspace.ts';
+import type { LoginMethod, ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/types/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
 export function object(value: unknown): Record<string, unknown> {
@@ -17,7 +17,7 @@ export function redactSecrets(value: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[credential redacted]')
     .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer [redacted]')
     .replace(/(["']?\b(?:access_token|refresh_token|id_token|authorization_code|client_secret|authorization code|api_key|password)\b["']?\s*[:=]\s*["']?)[^\s"',}<>]+/gi, '$1[redacted]')
-    .replace(/https?:\/\/(?:accounts\.google\.com|antigravity\.google)\/[^\s<>"']*(?:oauth|auth)[^\s<>"']*/gi, '[authorization URL redacted]')
+    .replace(/https?:\/\/(?:accounts\.google\.com|antigravity\.google|claude\.com|claude\.ai|platform\.claude\.com|console\.anthropic\.com|auth\.openai\.com)\/[^\s<>"']*(?:oauth|auth)[^\s<>"']*/gi, '[authorization URL redacted]')
     .replace(/([?&](?:code|access_token|refresh_token|id_token|client_secret)=)[^&#\s"'<>]+/gi, '$1[redacted]');
 }
 export function canonicalJson(value: unknown): string {
@@ -53,6 +53,16 @@ function parseAgentHandle(value: unknown): string {
 function parseAgentRole(value: unknown): AgentRole {
   if (typeof value !== 'string' || !agentRoles.includes(value as AgentRole)) invalid('Unknown agent role.');
   return value as AgentRole;
+}
+function parseAgentModel(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') invalid('Invalid agent model.');
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(trimmed)) {
+    invalid('Model ID must be 1–120 alphanumeric characters (with ., _, :, /, or -).');
+  }
+  return trimmed;
 }
 export function projectId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) invalid('Invalid project ID.');
@@ -210,6 +220,34 @@ export function parseDispatchParallelBody(input: unknown): Array<{ taskId?: stri
   }
   return data.items.map(parseDispatchItem);
 }
+export function parseProvider(value: unknown): AccountProvider {
+  if (typeof value !== 'string' || !accountProviders.includes(value as AccountProvider)) {
+    invalid('Unknown account provider. Choose antigravity, claude, or codex.');
+  }
+  return value as AccountProvider;
+}
+function parseLoginMethod(value: unknown): LoginMethod {
+  if (value !== 'browser' && value !== 'device-code') {
+    invalid('Unknown login method.');
+  }
+  return value;
+}
+export function parseLoginStartBody(input: unknown): { provider?: AccountProvider; method?: LoginMethod } {
+  const data = object(input);
+  keys(data, ['provider', 'method']);
+  const out: { provider?: AccountProvider; method?: LoginMethod } = {};
+  if ('provider' in data && data.provider !== undefined) out.provider = parseProvider(data.provider);
+  if ('method' in data && data.method !== undefined) out.method = parseLoginMethod(data.method);
+  return out;
+}
+export function parseLoginLaunchBody(input: unknown): { provider?: AccountProvider; method?: LoginMethod } {
+  const data = object(input);
+  keys(data, ['provider', 'method']);
+  const out: { provider?: AccountProvider; method?: LoginMethod } = {};
+  if ('provider' in data && data.provider !== undefined) out.provider = parseProvider(data.provider);
+  if ('method' in data && data.method !== undefined) out.method = parseLoginMethod(data.method);
+  return out;
+}
 export function parseLoginCompleteBody(input: unknown): { flowId: string; answer: string } {
   const data = object(input);
   keys(data, ['flowId', 'answer']);
@@ -237,7 +275,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
   const type = data.type;
   switch (type) {
     case 'account.create': {
-      keys(data, ['type', 'id', 'name', 'label', 'color', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
+      keys(data, ['type', 'id', 'name', 'label', 'color', 'provider', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown account color.');
       return {
@@ -246,6 +284,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         name: text(data.name, 60),
         ...(data.label !== undefined ? { label: text(data.label, 120) } : {}),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
+        ...(data.provider !== undefined ? { provider: parseProvider(data.provider) } : {}),
         ...(data.tokenBudget !== undefined ? { tokenBudget: parseTokenBudget(data.tokenBudget) } : {}),
         ...(data.limit5hTokens !== undefined ? { limit5hTokens: parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit') } : {}),
         ...(data.limitWeeklyTokens !== undefined ? { limitWeeklyTokens: parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit') } : {}),
@@ -253,7 +292,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'account.update': {
-      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
+      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'provider', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const result: Extract<WorkspaceCommand, { type: 'account.update' }> = {
         type,
         accountId: account(data.accountId)!,
@@ -264,6 +303,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         if (!['mint', 'blue', 'purple'].includes(data.color as string)) invalid('Unknown account color.');
         result.color = data.color as 'mint' | 'blue' | 'purple';
       }
+      if ('provider' in data && data.provider !== undefined) result.provider = parseProvider(data.provider);
       if ('tokenBudget' in data) result.tokenBudget = parseTokenBudget(data.tokenBudget);
       if ('limit5hTokens' in data) result.limit5hTokens = parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit');
       if ('limitWeeklyTokens' in data) result.limitWeeklyTokens = parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit');
@@ -272,13 +312,15 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       return result;
     }
     case 'account.auth.set': {
-      keys(data, ['type', 'accountId', 'authState', 'agyVersion', 'note']);
+      keys(data, ['type', 'accountId', 'authState', 'provider', 'agyVersion', 'cliVersion', 'note']);
       if (!['unverified', 'user-confirmed', 'collision-detected'].includes(data.authState as string)) invalid('Unknown auth state.');
       return {
         type,
         accountId: account(data.accountId)!,
         authState: data.authState as AuthGateState,
+        ...(data.provider !== undefined ? { provider: parseProvider(data.provider) } : {}),
         ...(data.agyVersion !== undefined ? { agyVersion: text(data.agyVersion, 40) } : {}),
+        ...(data.cliVersion !== undefined ? { cliVersion: text(data.cliVersion, 40) } : {}),
         ...(data.note !== undefined ? { note: text(data.note, 240) } : {}),
       };
     }
@@ -286,7 +328,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
     case 'agent.create': {
-      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'specialty', 'systemPrompt', 'color', 'active']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown agent color.');
       if (data.active !== undefined && typeof data.active !== 'boolean') invalid('Invalid active flag.');
@@ -297,6 +339,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         name: text(data.name, 60),
         role: parseAgentRole(data.role),
         accountId: account(data.accountId)!,
+        ...(data.model !== undefined ? { model: parseAgentModel(data.model) } : {}),
         ...(data.specialty !== undefined ? { specialty: typeof data.specialty === 'string' ? redactSecrets(data.specialty.trim()).slice(0, 240) : invalid() } : {}),
         ...(data.systemPrompt !== undefined ? { systemPrompt: typeof data.systemPrompt === 'string' ? redactSecrets(data.systemPrompt.trim()).slice(0, 2000) : invalid() } : {}),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
@@ -304,7 +347,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'agent.update': {
-      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'model', 'specialty', 'systemPrompt', 'color', 'active']);
       const result: Extract<WorkspaceCommand, { type: 'agent.update' }> = {
         type,
         agentId: parseAgentId(data.agentId)!,
@@ -313,6 +356,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       if ('name' in data) result.name = text(data.name, 60);
       if ('role' in data) result.role = parseAgentRole(data.role);
       if ('accountId' in data) result.accountId = account(data.accountId)!;
+      if ('model' in data) result.model = parseAgentModel(data.model);
       if ('specialty' in data) {
         if (typeof data.specialty !== 'string' || data.specialty.length > 240 || data.specialty.includes('\0')) invalid('Invalid specialty.');
         result.specialty = redactSecrets(data.specialty.trim());

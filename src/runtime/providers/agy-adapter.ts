@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import type { ContextPacket } from '../../../shared/types/commands.ts';
+import type { ContextPacket, ProviderCapability } from '../../../shared/types/commands.ts';
+import type { AccountProvider } from '../../../shared/types/workspace.ts';
 import { doctor, executable } from '../../core/doctor.ts';
 import { DeckError } from '../../core/errors.ts';
 import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
@@ -29,6 +30,8 @@ export type StartTurnInput = {
   taskId: string;
   accountId: string;
   profileId: string;
+  provider?: AccountProvider;
+  model?: string;
   cwd: string;
   prompt: string;
   workflowMode: 'plan' | 'accept-edits' | 'auto';
@@ -41,8 +44,9 @@ export type RunningTurnHandle = {
 };
 
 export interface RuntimeAdapter {
-  readonly mode: 'agy-print' | 'cmux';
+  readonly mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'multi-provider' | 'cmux';
   capabilities(): AgyCapabilities;
+  providerCapabilities?(): Record<AccountProvider, ProviderCapability>;
   startTurn(input: StartTurnInput): RunningTurnHandle;
 }
 
@@ -349,6 +353,9 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
     const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
+    if (input.model?.trim()) {
+      args.push('--model', input.model.trim());
+    }
     if (input.conversationId) {
       args.push('--conversation', input.conversationId);
     }

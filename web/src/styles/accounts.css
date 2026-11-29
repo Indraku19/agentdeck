@@ -48,6 +48,18 @@
   flex: 1;
 }
 
+.account-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-provider-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
 .account-card-identity h2 {
   font-size: 15.5px;
   letter-spacing: -0.02em;
@@ -247,6 +259,23 @@
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: 11.5px;
+}
+
+.agent-model-tag {
+  display: inline-block;
+  color: var(--text-secondary);
+  background: var(--bg-rail);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.agent-model-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* Activity & Conversations */

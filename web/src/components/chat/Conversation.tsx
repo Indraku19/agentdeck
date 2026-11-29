@@ -5,6 +5,7 @@ import {
   MessageSquare,
   Send,
 } from "lucide-react";
+import { providerDisplayName } from "../../model";
 import type { AccountProfile, Task } from "../../model";
 import type { ActiveRunSummary } from "../../../../shared/types/commands.ts";
 import { formatTime } from "../../lib/format";
@@ -52,16 +53,17 @@ export function Conversation({
   return (
     <div className="conversation">
       <div className="message-list">
-        {task.messages.map((m) => (
+        {task.messages.map((m) => {
+          const msgAcc = m.account ? accountsList.find((a) => a.id === m.account) : undefined;
+          const msgProviderLabel = providerDisplayName(msgAcc?.provider);
+          return (
           <div className={`message ${m.role}`} key={m.id}>
             <div className="message-heading">
               {m.role === "agent" ? (
                 <>
                   <GeminiMark />
                   <strong>
-                    Gemini ·{" "}
-                    {accountsList.find((a) => a.id === m.account)?.name ??
-                      "Unassigned"}
+                    {msgProviderLabel} · {msgAcc?.name ?? "Unassigned"}
                   </strong>
                 </>
               ) : m.role === "user" ? (
@@ -70,7 +72,7 @@ export function Conversation({
                   <strong>
                     You
                     {m.account
-                      ? ` → Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
+                      ? ` → ${msgProviderLabel} · ${msgAcc?.name ?? m.account}`
                       : ""}
                   </strong>
                 </>
@@ -82,7 +84,7 @@ export function Conversation({
                       ? "Handoff checkpoint"
                       : "Runtime event"}
                     {m.account
-                      ? ` · Gemini · ${accountsList.find((a) => a.id === m.account)?.name ?? m.account}`
+                      ? ` · ${msgProviderLabel} · ${msgAcc?.name ?? m.account}`
                       : ""}
                   </strong>
                 </>
@@ -166,7 +168,8 @@ export function Conversation({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
         {!task.messages.length && (
           <div className="large-empty">
             <MessageSquare size={26} />
@@ -191,7 +194,7 @@ export function Conversation({
           <div className="composer-route">
             <GeminiMark />
             <strong>
-              To: Gemini · {taskAccount?.name ?? "Unassigned"}
+              To: {providerDisplayName(taskAccount?.provider)} · {taskAccount?.name ?? "Unassigned"}
             </strong>
             <span className={`badge ${taskAccount?.authState === "user-confirmed" ? "mint" : "neutral"}`}>
               {taskAccount?.authState === "user-confirmed"

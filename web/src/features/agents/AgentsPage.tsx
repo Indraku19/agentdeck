@@ -1,4 +1,5 @@
 import { Plus, Settings2, Trash2 } from "lucide-react";
+import { providerDisplayName } from "../../model";
 import type { AccountProfile, WorkspaceAgent } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
@@ -78,7 +79,10 @@ export function AgentsPage({
               <h2>{ag.name}</h2>
               <p>
                 <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
-                {hostAcc ? `Gemini · ${hostAcc.name} (${hostAcc.profileId})` : ag.accountId}
+                {hostAcc ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name} (${hostAcc.profileId})` : ag.accountId}
+              </p>
+              <p className="mt-sm">
+                <span className="agent-model-tag">{ag.model ? ag.model : "Provider default model"}</span>
               </p>
               <p className="muted mt-sm">
                 {ag.specialty}

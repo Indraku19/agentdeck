@@ -1,4 +1,5 @@
 import {
+  accountProviders,
   agentRoles,
   columns,
   workflowModes,
@@ -32,7 +33,7 @@ export function isState(value: unknown): value is State {
         typeof a.email === "string" &&
         typeof a.letter === "string" &&
         ["mint", "blue", "purple"].includes(a.color) &&
-        a.provider === "antigravity" &&
+        accountProviders.includes(a.provider) &&
         ["unverified", "user-confirmed", "collision-detected"].includes(
           a.authState,
         ) &&
@@ -126,6 +127,9 @@ export function isState(value: unknown): value is State {
         typeof ag.name === "string" &&
         agentRoles.includes(ag.role) &&
         hasAccount(ag.accountId) &&
+        (ag.model === undefined ||
+          ag.model === null ||
+          (typeof ag.model === "string" && ag.model.length > 0 && ag.model.length <= 120)) &&
         typeof ag.specialty === "string" &&
         typeof ag.systemPrompt === "string" &&
         ["mint", "blue", "purple"].includes(ag.color) &&

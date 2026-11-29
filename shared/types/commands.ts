@@ -1,15 +1,15 @@
-import type { AccountId, AgentRole, AuthGateState, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
+import type { AccountId, AccountProvider, AgentRole, AuthGateState, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
 export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
 export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
 
 export type WorkspaceCommand =
-  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
-  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
-  | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; agyVersion?: string; note?: string }
+  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
-  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
-  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
   | { type: 'agent.delete'; agentId: string }
   | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; workflowMode?: WorkflowMode; repositories: ProjectRepoInput[] }
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
@@ -154,7 +154,9 @@ export type ActiveRunSummary = {
   repo: string;
   accountId: string;
   profileId: string;
-  mode: 'agy-print' | 'cmux';
+  provider?: AccountProvider;
+  model?: string;
+  mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'cmux';
   state: 'dispatching' | 'running' | 'unknown';
   cwd: string;
   startedAt: string;
@@ -165,18 +167,25 @@ export type ActiveRunSummary = {
 export type LoginFlowPhase =
   | 'starting'
   | 'waiting-code'
+  | 'waiting-browser'
   | 'verifying'
   | 'signed-in'
   | 'failed'
   | 'cancelled'
   | 'expired';
 
+export type LoginMethod = 'browser' | 'device-code';
+
 export type LoginSessionState = {
   flowId: string;
   accountId: string;
   profileId: string;
+  provider: AccountProvider;
   phase: LoginFlowPhase;
   authUrl?: string;
+  deviceCode?: string;
+  needsCodeInput?: boolean;
+  method?: LoginMethod;
   message: string;
   warning: string;
 };
@@ -184,6 +193,7 @@ export type LoginSessionState = {
 export type ActiveLoginSummary = {
   accountId: string;
   profileId: string;
+  provider: AccountProvider;
   phase: LoginFlowPhase;
 };
 
@@ -269,9 +279,23 @@ export type ActiveRoomTurnSummary = {
   agentName: string;
   accountId: AccountId;
   profileId: string;
+  model?: string;
   state: 'queued' | 'running';
   startedAt: string;
   lastEvent?: string;
+};
+
+export type ProviderModelOption = {
+  id: string;
+  label: string;
+  source: 'cli' | 'preset';
+};
+
+export type AccountModelsResponse = {
+  accountId: string;
+  provider: AccountProvider;
+  models: ProviderModelOption[];
+  fetchedAt: string;
 };
 
 export type ProviderQuotaBucket = {
@@ -293,15 +317,24 @@ export type ProviderQuotaGroup = {
 export type LiveAccountQuota = {
   accountId: string;
   profileId: string;
-  status: 'ok' | 'unauthenticated' | 'error';
+  status: 'ok' | 'unauthenticated' | 'unsupported' | 'error';
   fetchedAt: string;
   groups: ProviderQuotaGroup[];
   error?: string;
 };
 
+export type ProviderCapability = {
+  provider: AccountProvider;
+  available: boolean;
+  version: string | null;
+  cli: 'agy' | 'claude' | 'codex';
+  loginSupported: boolean;
+  execSupported: boolean;
+};
+
 export type RuntimeStatus = {
   connected: boolean;
-  mode: 'agy-print' | 'cmux' | 'standby';
+  mode: 'agy-print' | 'multi-provider' | 'cmux' | 'standby';
   reason: string;
   agyAvailable: boolean;
   agyVersion: string | null;
@@ -309,6 +342,7 @@ export type RuntimeStatus = {
   printSupported: boolean;
   cmuxAvailable: boolean;
   cmuxSocketReachable: boolean;
+  providers: Record<AccountProvider, ProviderCapability>;
   maxConcurrency: 2;
   activeRuns: ActiveRunSummary[];
   activeChecks: ActiveCheckSummary[];
@@ -322,6 +356,7 @@ export type RuntimeStatus = {
 export type LoginLaunchResult = {
   accountId: string;
   profileId: string;
+  provider: AccountProvider;
   launched: boolean;
   mode: 'cmux' | 'manual-command';
   command: string;

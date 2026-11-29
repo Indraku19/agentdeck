@@ -9,6 +9,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { providerDisplayName } from "../../model";
 import type {
   AccountId,
   AccountProfile,
@@ -262,7 +263,7 @@ export function BoardModals({
                 <option value="">Assign later</option>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    Gemini · {a.name}
+                    {providerDisplayName(a.provider)} · {a.name}
                   </option>
                 ))}
               </select>
@@ -329,7 +330,7 @@ export function BoardModals({
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    Gemini · {a.name}
+                    {providerDisplayName(a.provider)} · {a.name}
                   </option>
                 ))}
               </select>
@@ -424,7 +425,7 @@ export function BoardModals({
                   >
                     {accounts.map((a) => (
                       <option key={a.id} value={a.id}>
-                        Gemini · {a.name}
+                        {providerDisplayName(a.provider)} · {a.name}
                       </option>
                     ))}
                   </select>
@@ -526,7 +527,7 @@ export function BoardModals({
                 .filter((a) => a.id !== current?.account)
                 .map((a) => (
                   <option key={a.id} value={a.id}>
-                    Gemini · {a.name}
+                    {providerDisplayName(a.provider)} · {a.name}
                   </option>
                 ))}
             </select>
@@ -569,7 +570,7 @@ export function BoardModals({
                 <Avatar account={a.id} accountsList={accounts} />
                 <div>
                   <strong>
-                    Gemini · {a.name} ({a.profileId})
+                    {providerDisplayName(a.provider)} · {a.name} ({a.profileId})
                   </strong>
                   <span>
                     {run
@@ -619,19 +620,24 @@ export function BoardModals({
             if (!t.account || t.blocked || seenAccounts.has(t.account)) continue;
             const acc = accounts.find((a) => a.id === t.account);
             if (!acc || acc.authState !== "user-confirmed" || acc.quotaStatus === "limited") continue;
+            if (!runtime.providers[acc.provider]?.available) continue;
             const queuedMsg = [...t.messages].reverse().find((m) => m.delivery === "queued");
             if (!queuedMsg) continue;
             seenAccounts.add(t.account);
             candidates.push({ taskId: t.id, dispatchId: queuedMsg.id, accountId: t.account });
           }
+          const readyProviders = Object.values(runtime.providers)
+            .filter((p) => p.available)
+            .map((p) => `${p.cli}${p.version ? ` ${p.version}` : ""}`)
+            .join(" · ");
           return (
             <div className="dialog-footer">
               <span>
                 {runtime.activeRuns.length}/2 slots running ·{" "}
-                {runtime.agyAvailable ? `agy ${runtime.agyVersion ?? "ready"}` : "agy not found"}
+                {readyProviders || "no provider CLI found"}
               </span>
               <div className="dialog-footer-actions">
-                {candidates.length >= 2 && runtime.agyAvailable && (
+                {candidates.length >= 2 && (
                   <button
                     className="button primary"
                     onClick={async () => {

@@ -5,10 +5,11 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import type { Cmux } from '../cli/cmux.ts';
 import { DeckError } from '../core/errors.ts';
-import { AgyPrintAdapter } from '../runtime/providers/agy-adapter.ts';
+import { MultiProviderAdapter } from '../runtime/providers/multi-adapter.ts';
 import type { RuntimeAdapter } from '../runtime/providers/agy-adapter.ts';
 import { WorkspaceRuntime } from '../runtime/runtime.ts';
 import type { QuotaFetcher } from '../runtime/providers/agy-quota.ts';
+import type { ModelFetcher } from '../runtime/providers/provider-models.ts';
 import { pickFolderFromFinder } from '../fs/picker.ts';
 import type { FolderPicker } from '../fs/picker.ts';
 import { WorkspaceStore } from './store.ts';
@@ -18,6 +19,8 @@ import {
   parseDispatchParallelBody,
   parseLoginCancelBody,
   parseLoginCompleteBody,
+  parseLoginLaunchBody,
+  parseLoginStartBody,
   parsePickFolderBody,
   parseRoomDelegateBody,
   parseRoomMessageBody,
@@ -75,7 +78,10 @@ export function createWorkspaceService(options: {
   allowedRepoRoots?: string[];
   runtimeAdapter?: RuntimeAdapter;
   agyPath?: string | null;
+  claudePath?: string | null;
+  codexPath?: string | null;
   quotaFetcher?: QuotaFetcher;
+  modelFetcher?: ModelFetcher;
   folderPicker?: FolderPicker;
   loginDeadlineMs?: number;
   checkTimeoutMs?: number;
@@ -110,12 +116,22 @@ export function createWorkspaceService(options: {
     writeStreamPayload(`data: ${JSON.stringify({ version, runtimeEvent: true })}\n\n`);
   };
 
-  const adapter = options.runtimeAdapter ?? new AgyPrintAdapter({ dataRoot: store.root, agyPath: options.agyPath });
+  const adapter =
+    options.runtimeAdapter ??
+    new MultiProviderAdapter({
+      dataRoot: store.root,
+      agyPath: options.agyPath,
+      claudePath: options.claudePath,
+      codexPath: options.codexPath,
+    });
   const runtime = new WorkspaceRuntime({
     store,
     adapter,
     agyPath: options.agyPath,
+    claudePath: options.claudePath,
+    codexPath: options.codexPath,
     quotaFetcher: options.quotaFetcher,
+    modelFetcher: options.modelFetcher,
     loginDeadlineMs: options.loginDeadlineMs,
     checkTimeoutMs: options.checkTimeoutMs,
     cmuxFactory: options.cmuxFactory,
@@ -219,6 +235,13 @@ export function createWorkspaceService(options: {
           json(res, 200, { liveQuotaByAccount, runtime: runtime.status() });
           return;
         }
+        const accountModelsMatch = /^\/api\/accounts\/([^/]+)\/models$/.exec(url.pathname);
+        if (accountModelsMatch && req.method === 'GET') {
+          const accountId = decodePathSegment(accountModelsMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
+          json(res, 200, await runtime.listAccountModels(accountId));
+          return;
+        }
         const accountQuotaMatch = /^\/api\/accounts\/([^/]+)\/quota\/refresh$/.exec(url.pathname);
         if (accountQuotaMatch && req.method === 'POST') {
           const accountId = decodePathSegment(accountQuotaMatch[1]);
@@ -233,11 +256,13 @@ export function createWorkspaceService(options: {
           if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
           const action = loginActionMatch[2];
           if (action === 'launch' && req.method === 'POST') {
-            json(res, 200, runtime.launchOfficialLogin(accountId));
+            const body = req.headers['content-type'] ? parseLoginLaunchBody(await readJsonBody(req)) : {};
+            json(res, 200, runtime.launchOfficialLogin(accountId, body));
             return;
           }
           if (action === 'start' && req.method === 'POST') {
-            json(res, 200, await runtime.startOfficialLogin(accountId, sessionToken));
+            const body = req.headers['content-type'] ? parseLoginStartBody(await readJsonBody(req)) : {};
+            json(res, 200, await runtime.startOfficialLogin(accountId, sessionToken, body));
             return;
           }
           if (action === 'status' && req.method === 'GET') {

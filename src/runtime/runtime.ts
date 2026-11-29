@@ -3,16 +3,19 @@ import { existsSync, realpathSync } from 'node:fs';
 import { Cmux } from '../cli/cmux.ts';
 import { executable } from '../core/doctor.ts';
 import { DeckError } from '../core/errors.ts';
-import { candidateCommand, shellQuote } from '../cli/poc.ts';
+import { candidateCommand, providerLoginCommand, shellQuote } from '../cli/poc.ts';
 import { prepareProfile, profilePaths } from '../core/profiles.ts';
-import type { ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginSessionState, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/types/commands.ts';
-import type { Project, Task, WorkflowMode } from '../../shared/types/workspace.ts';
+import type { AccountModelsResponse, ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginMethod, LoginSessionState, ProviderCapability, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/types/commands.ts';
+import { providerDisplayName } from '../../shared/types/workspace.ts';
+import type { AccountProvider, Project, Task, WorkflowMode } from '../../shared/types/workspace.ts';
 import { formatTurnPrompt } from './providers/agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
 import { CheckRunner } from './checks.ts';
 import { OfficialLoginManager } from './providers/agy-login.ts';
 import { fetchLiveAccountQuota } from './providers/agy-quota.ts';
 import type { QuotaFetcher } from './providers/agy-quota.ts';
+import { fetchAccountModels } from './providers/provider-models.ts';
+import type { ModelFetcher } from './providers/provider-models.ts';
 import { GroupRoomCoordinator } from './room.ts';
 import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from '../server/store.ts';
@@ -27,7 +30,10 @@ export class WorkspaceRuntime {
   private readonly store: WorkspaceStore;
   private readonly adapter: RuntimeAdapter;
   private readonly agyPath?: string | null;
+  private readonly claudePath?: string | null;
+  private readonly codexPath?: string | null;
   private readonly quotaFetcher: QuotaFetcher;
+  private readonly modelFetcher: ModelFetcher;
   private readonly cmuxFactory?: (binary: string) => Cmux;
   private readonly onStateChange?: (version: number) => void;
   private readonly onRuntimeChange?: () => void;
@@ -37,6 +43,7 @@ export class WorkspaceRuntime {
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
   private readonly liveQuota = new Map<string, LiveAccountQuota>();
   private readonly quotaInFlight = new Map<string, Promise<LiveAccountQuota>>();
+  private readonly modelsCache = new Map<string, { value: AccountModelsResponse; expiresAt: number }>();
   private readonly activeSchedulerProjects = new Set<string>();
   private readonly schedulerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly ticking = new Set<string>();
@@ -47,7 +54,10 @@ export class WorkspaceRuntime {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
     agyPath?: string | null;
+    claudePath?: string | null;
+    codexPath?: string | null;
     quotaFetcher?: QuotaFetcher;
+    modelFetcher?: ModelFetcher;
     loginDeadlineMs?: number;
     checkTimeoutMs?: number;
     cmuxFactory?: (binary: string) => Cmux;
@@ -57,7 +67,10 @@ export class WorkspaceRuntime {
     this.store = options.store;
     this.adapter = options.adapter;
     this.agyPath = options.agyPath;
+    this.claudePath = options.claudePath;
+    this.codexPath = options.codexPath;
     this.quotaFetcher = options.quotaFetcher ?? fetchLiveAccountQuota;
+    this.modelFetcher = options.modelFetcher ?? fetchAccountModels;
     this.cmuxFactory = options.cmuxFactory;
     this.onStateChange = options.onStateChange;
     this.onRuntimeChange = options.onRuntimeChange;
@@ -65,12 +78,15 @@ export class WorkspaceRuntime {
     this.loginManager = new OfficialLoginManager({
       dataRoot: options.store.root,
       agyPath: options.agyPath,
+      claudePath: options.claudePath,
+      codexPath: options.codexPath,
       deadlineMs: options.loginDeadlineMs,
       onStateChange: options.onRuntimeChange,
     });
     this.room = new GroupRoomCoordinator({
       store: this.store,
       adapter: this.adapter,
+      getProviderCapabilities: () => this.getProviderCapabilities(),
       getActiveTaskRunsCount: () => this.activeRuns.size,
       isAccountBusyInTaskRun: (accountId) =>
         Array.from(this.activeRuns.values()).some((r) => r.summary.accountId === accountId),
@@ -79,21 +95,59 @@ export class WorkspaceRuntime {
     });
   }
 
+  private getProviderCapabilities(): Record<AccountProvider, ProviderCapability> {
+    if (this.adapter.providerCapabilities) {
+      return this.adapter.providerCapabilities();
+    }
+    const caps = this.adapter.capabilities();
+    return {
+      antigravity: {
+        provider: 'antigravity',
+        available: caps.agyAvailable,
+        version: caps.agyVersion,
+        cli: 'agy',
+        loginSupported: caps.agyAvailable,
+        execSupported: caps.agyAvailable && caps.printSupported,
+      },
+      claude: {
+        provider: 'claude',
+        available: false,
+        version: null,
+        cli: 'claude',
+        loginSupported: false,
+        execSupported: false,
+      },
+      codex: {
+        provider: 'codex',
+        available: false,
+        version: null,
+        cli: 'codex',
+        loginSupported: false,
+        execSupported: false,
+      },
+    };
+  }
+
   status(): RuntimeStatus {
     const caps = this.adapter.capabilities();
+    const providers = this.getProviderCapabilities();
     const snap = this.store.snapshot();
     const usageByAccount = this.store.usageSummaries();
-    const confirmedCount = snap.state.accounts.filter((a) => a.authState === 'user-confirmed').length;
-    const connected = caps.agyAvailable && confirmedCount > 0;
-    const mode = connected ? this.adapter.mode : 'standby';
+    const confirmedAccounts = snap.state.accounts.filter((a) => a.authState === 'user-confirmed');
+    const readyAccounts = confirmedAccounts.filter((a) => providers[a.provider]?.available);
+    const anyCliAvailable = providers.antigravity.available || providers.claude.available || providers.codex.available;
+    const connected = readyAccounts.length > 0;
+    const mode = connected ? (this.adapter.mode === 'claude-print' || this.adapter.mode === 'codex-exec' ? 'multi-provider' : this.adapter.mode) : 'standby';
 
     let reason: string;
-    if (!caps.agyAvailable) {
-      reason = 'Official agy CLI was not detected on this machine. Instructions remain queued.';
-    } else if (confirmedCount === 0) {
-      reason = 'agy CLI detected, but no Antigravity account login is confirmed yet. Sign in with Google in Accounts.';
+    if (!anyCliAvailable) {
+      reason = 'No supported provider CLI (agy, claude, or codex) was detected on this machine. Instructions remain queued.';
+    } else if (confirmedAccounts.length === 0) {
+      reason = 'Provider CLI detected, but no account login is confirmed yet. Sign in with Gemini, Claude, or Codex in Accounts.';
+    } else if (readyAccounts.length === 0) {
+      reason = 'Confirmed accounts are waiting for their matching provider CLI to become available on this machine.';
     } else {
-      reason = `Runtime ready (${this.adapter.mode}) · ${confirmedCount} confirmed account${confirmedCount === 1 ? '' : 's'} · max 2 concurrent slots.`;
+      reason = `Runtime ready (${mode}) · ${readyAccounts.length} ready account${readyAccounts.length === 1 ? '' : 's'} · max 2 concurrent slots.`;
     }
 
     return {
@@ -106,6 +160,7 @@ export class WorkspaceRuntime {
       printSupported: caps.printSupported,
       cmuxAvailable: caps.cmuxAvailable,
       cmuxSocketReachable: caps.cmuxSocketReachable,
+      providers,
       maxConcurrency: 2,
       activeRuns: Array.from(this.activeRuns.values()).map((r) => ({ ...r.summary })),
       activeChecks: this.checkRunner.activeSummaries(),
@@ -152,7 +207,10 @@ export class WorkspaceRuntime {
           dataRoot: this.store.root,
           accountId: acc.id,
           profileId: acc.profileId,
+          provider: acc.provider,
           agyPath: this.agyPath,
+          claudePath: this.claudePath,
+          codexPath: this.codexPath,
         })
           .then((result) => {
             this.liveQuota.set(acc.id, result);
@@ -177,11 +235,36 @@ export class WorkspaceRuntime {
     return account;
   }
 
-  async startOfficialLogin(accountId: string, ownerSession: string): Promise<LoginSessionState> {
+  async listAccountModels(accountId: string): Promise<AccountModelsResponse> {
+    const account = this.resolveAccount(accountId);
+    const cacheKey = `${account.id}:${account.provider}:${account.authState}`;
+    const cached = this.modelsCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+    const value = await this.modelFetcher({
+      dataRoot: this.store.root,
+      accountId: account.id,
+      profileId: account.profileId,
+      provider: account.provider,
+      agyPath: this.agyPath,
+      codexPath: this.codexPath,
+    });
+    this.modelsCache.set(cacheKey, { value, expiresAt: Date.now() + 5 * 60_000 });
+    return value;
+  }
+
+  async startOfficialLogin(
+    accountId: string,
+    ownerSession: string,
+    options?: { provider?: AccountProvider; method?: LoginMethod },
+  ): Promise<LoginSessionState> {
     const account = this.resolveAccount(accountId);
     return this.loginManager.start({
       accountId: account.id,
       profileId: account.profileId,
+      provider: options?.provider ?? account.provider,
+      method: options?.method,
       ownerSession,
     });
   }
@@ -222,15 +305,30 @@ export class WorkspaceRuntime {
     });
   }
 
-  launchOfficialLogin(accountId: string): LoginLaunchResult {
+  launchOfficialLogin(
+    accountId: string,
+    options?: { provider?: AccountProvider; method?: LoginMethod },
+  ): LoginLaunchResult {
     const snap = this.store.snapshot();
     const account = snap.state.accounts.find((a) => a.id === accountId);
     if (!account) throw new DeckError('ACCOUNT_NOT_FOUND', 'Account not found.');
 
+    const provider = options?.provider ?? account.provider;
     const paths = prepareProfile(this.store.root, account.profileId);
-    const agyBinary = executable('agy') ?? '/usr/local/bin/agy';
-    const command = candidateCommand(this.store.root, account.profileId, agyBinary, { cwd: paths.workspace });
-    const sessionLabel = `AgentDeck:login:${account.profileId}`;
+    let command: string;
+    if (provider === 'claude') {
+      const claudeBinary = this.claudePath ?? executable('claude') ?? `${process.env.HOME ?? '/Users/indra'}/.local/bin/claude`;
+      command = providerLoginCommand(this.store.root, account.profileId, claudeBinary, ['auth', 'login'], { cwd: paths.workspace });
+    } else if (provider === 'codex') {
+      const codexBinary = this.codexPath ?? executable('codex') ?? '/opt/homebrew/bin/codex';
+      const args = options?.method === 'device-code' ? ['login', '--device-auth'] : ['login'];
+      command = providerLoginCommand(this.store.root, account.profileId, codexBinary, args, { cwd: paths.workspace });
+    } else {
+      const agyBinary = this.agyPath ?? executable('agy') ?? '/usr/local/bin/agy';
+      command = candidateCommand(this.store.root, account.profileId, agyBinary, { cwd: paths.workspace });
+    }
+
+    const sessionLabel = `AgentDeck:login:${account.profileId}:${provider}`;
     const cmuxCommand = `cmux new-workspace --name ${shellQuote(sessionLabel)} --cwd ${shellQuote(paths.workspace)} --command ${shellQuote(command)}`;
     const warning =
       'Separate HOME isolates files only, not macOS Keychain. Never weaken cmux socket security or copy raw OAuth tokens.';
@@ -244,13 +342,14 @@ export class WorkspaceRuntime {
         return {
           accountId: account.id,
           profileId: account.profileId,
+          provider,
           launched: true,
           mode: 'cmux',
           command,
           cmuxCommand,
           cwd: paths.workspace,
           warning,
-          reason: 'Official agy login terminal launched in cmux. Complete sign-in there, then confirm identity in Accounts.',
+          reason: `Official ${providerDisplayName(provider)} login terminal launched in cmux. Complete sign-in there, then confirm identity in Accounts.`,
           target,
         };
       } catch {
@@ -261,6 +360,7 @@ export class WorkspaceRuntime {
     return {
       accountId: account.id,
       profileId: account.profileId,
+      provider,
       launched: false,
       mode: 'manual-command',
       command,
@@ -300,8 +400,12 @@ export class WorkspaceRuntime {
     if (task.blocked) {
       throw new DeckError('TASK_BLOCKED', 'This task is blocked. Resolve the blocker or review a handoff first.');
     }
-    if (!this.adapter.capabilities().agyAvailable) {
-      throw new DeckError('RUNTIME_UNAVAILABLE', 'Official agy CLI is not available on this machine.');
+    const providerCaps = this.getProviderCapabilities()[account.provider];
+    if (!providerCaps?.available) {
+      throw new DeckError(
+        'RUNTIME_UNAVAILABLE',
+        `Official ${providerCaps?.cli ?? account.provider} CLI for ${providerDisplayName(account.provider)} is not available on this machine.`,
+      );
     }
 
     const packet = this.store.context(targetDispatch.contextId);
@@ -315,10 +419,14 @@ export class WorkspaceRuntime {
     }
     const cwd = realpathSync(rawCwd);
 
+    const agent = task.agentId ? snap.state.agents.find((a) => a.id === task.agentId) : undefined;
+    const model = agent?.model?.trim() || undefined;
+
     return {
       dispatch: targetDispatch,
       task,
       account,
+      model,
       packet,
       instruction: userMsg.text,
       cwd,
@@ -329,6 +437,12 @@ export class WorkspaceRuntime {
   private launchPrepared(prepared: ReturnType<WorkspaceRuntime['prepareDispatch']>): ActiveRunSummary {
     const runId = randomUUID();
     const startedAt = new Date().toISOString();
+    const runMode: ActiveRunSummary['mode'] =
+      prepared.account.provider === 'claude'
+        ? 'claude-print'
+        : prepared.account.provider === 'codex'
+          ? 'codex-exec'
+          : 'agy-print';
     const summary: ActiveRunSummary = {
       runId,
       dispatchId: prepared.dispatch.id,
@@ -337,7 +451,9 @@ export class WorkspaceRuntime {
       repo: prepared.task.repo,
       accountId: prepared.account.id,
       profileId: prepared.account.profileId,
-      mode: this.adapter.mode,
+      provider: prepared.account.provider,
+      ...(prepared.model ? { model: prepared.model } : {}),
+      mode: runMode,
       state: 'running',
       cwd: prepared.cwd,
       startedAt,
@@ -368,6 +484,8 @@ export class WorkspaceRuntime {
         taskId: prepared.task.id,
         accountId: prepared.account.id,
         profileId: prepared.account.profileId,
+        provider: prepared.account.provider,
+        ...(prepared.model ? { model: prepared.model } : {}),
         cwd: prepared.cwd,
         prompt,
         workflowMode: prepared.workflowMode,

@@ -13,6 +13,19 @@ export function candidateCommand(root: string, id: string, agy: string, options:
   return `cd ${shellQuote(options.cwd ?? profilePaths(root, id).workspace)} && ${readPrompt}exec /usr/bin/env -i ${Object.entries(env).map(([k,v]) => `${k}=${shellQuote(v)}`).join(' ')} ${shellQuote(agy)}${prompt}`;
 }
 
+export function providerLoginCommand(
+  root: string,
+  id: string,
+  binary: string,
+  args: string[],
+  options: { cwd?: string } = {},
+) {
+  if (!binary.startsWith('/')) throw new Error('An absolute CLI executable is required');
+  const env = candidateEnvironment(root, id, {});
+  const argStr = args.map(shellQuote).join(' ');
+  return `cd ${shellQuote(options.cwd ?? profilePaths(root, id).workspace)} && exec /usr/bin/env -i ${Object.entries(env).map(([k,v]) => `${k}=${shellQuote(v)}`).join(' ')} ${shellQuote(binary)}${argStr ? ` ${argStr}` : ''}`;
+}
+
 export function plan(root: string, agy: string) {
   return {
     status: 'EXPERIMENTAL_NOT_AUTH_ISOLATED',

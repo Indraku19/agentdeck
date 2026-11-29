@@ -133,17 +133,39 @@ test('multi-agent CRUD allows multiple agents per Gemini account, enforces uniqu
     await client.login();
     let snap = await client.workspace();
 
-    // Create a 3rd agent on personal (account-a) alongside pm & reviewer
+    // Create a 3rd agent on personal (account-a) alongside pm & reviewer with its own distinct model
     snap = await client.command(snap.version, {
       type: 'agent.create',
       handle: 'mobile',
       name: 'Mobile Dev',
       role: 'developer',
       accountId: 'personal',
+      model: 'gemini-3.8-flash-high',
       specialty: 'iOS & responsive UI',
     });
     const personalAgents = snap.state.agents.filter((a) => a.accountId === 'personal');
     assert.equal(personalAgents.length, 3);
+    assert.equal(personalAgents.find((a) => a.handle === 'mobile')!.model, 'gemini-3.8-flash-high');
+
+    // Invalid model ID starting with '-' or containing whitespace is rejected (400 INVALID_COMMAND)
+    const badModel = await client.commandRaw(snap.version, {
+      type: 'agent.create',
+      handle: 'badmodel',
+      name: 'Bad Model',
+      role: 'developer',
+      accountId: 'personal',
+      model: '--dangerously-skip',
+    });
+    assert.equal(badModel.status, 400);
+
+    // Update pm on the SAME account to a different model, and clear mobile's model to null
+    snap = await client.command(snap.version, {
+      type: 'agent.update',
+      agentId: 'pm',
+      model: 'gemini-4-neon-xhigh',
+    });
+    assert.equal(snap.state.agents.find((a) => a.id === 'pm')!.model, 'gemini-4-neon-xhigh');
+    assert.equal(snap.state.agents.find((a) => a.handle === 'mobile')!.model, 'gemini-3.8-flash-high');
 
     // Duplicate handle rejected (409 AGENT_HANDLE_EXISTS)
     const dupHandle = await client.commandRaw(snap.version, {
@@ -206,16 +228,21 @@ test('multi-agent CRUD allows multiple agents per Gemini account, enforces uniqu
     assert.equal(lastDel.status, 409);
     assert.equal((lastDel.body as { code: string }).code, 'LAST_AGENT');
 
-    // Add an extra custom agent and verify workspace.reset preserves custom accounts & agents
+    // Add an extra custom agent with a model and verify workspace.reset preserves custom accounts, agents, and models
     snap = await client.command(snap.version, {
       type: 'agent.create',
       handle: 'architect',
       name: 'System Architect',
       role: 'custom',
       accountId: 'work',
+      model: 'claude-opus-5-5-high',
     });
     snap = await client.command(snap.version, { type: 'workspace.reset' });
-    assert.ok(snap.state.agents.some((a) => a.handle === 'architect' && a.accountId === 'work'));
+    assert.ok(
+      snap.state.agents.some(
+        (a) => a.handle === 'architect' && a.accountId === 'work' && a.model === 'claude-opus-5-5-high',
+      ),
+    );
   } finally {
     await service.close();
     rmSync(root, { recursive: true, force: true });

@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { providerDisplayName } from "../../model";
 import type {
   AccountId,
   AccountProfile,
@@ -252,7 +253,7 @@ export function TaskDrawer({
                   <option value="">Unassigned</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      Gemini · {a.name}
+                      {providerDisplayName(a.provider)} · {a.name}
                     </option>
                   ))}
                 </select>
@@ -280,7 +281,7 @@ export function TaskDrawer({
                   <option value="">Any / Account default</option>
                   {agents.map((ag) => (
                     <option key={ag.id} value={ag.id}>
-                      @{ag.handle} · {ag.name}
+                      @{ag.handle} · {ag.name}{ag.model ? ` (${ag.model})` : ""}
                     </option>
                   ))}
                 </select>

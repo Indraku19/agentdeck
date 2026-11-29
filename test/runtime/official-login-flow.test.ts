@@ -3,16 +3,27 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createWorkspaceService } from '../../src/server/http.ts';
-import { extractGoogleSignInUrl, validateLoginAnswer } from '../../src/runtime/providers/agy-login.ts';
-import type { LoginSessionState, RuntimeStatus } from '../../shared/types/commands.ts';
+import {
+  extractClaudeSignInUrl,
+  extractCodexDeviceCode,
+  extractCodexSignInUrl,
+  extractGoogleSignInUrl,
+  validateClaudeLoginAnswer,
+  validateLoginAnswer,
+} from '../../src/runtime/providers/agy-login.ts';
+import type { LoginSessionState, RuntimeStatus, WorkspaceCommand, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 
 function makeTempRoot(prefix = 'agentdeck-login-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
-async function startService(root: string, options: { agyPath?: string | null; loginDeadlineMs?: number } = {}) {
+async function startService(
+  root: string,
+  options: { agyPath?: string | null; claudePath?: string | null; codexPath?: string | null; loginDeadlineMs?: number } = {},
+) {
   const service = createWorkspaceService({ root, ...options });
   await new Promise<void>((resolve) => service.server.listen(0, '127.0.0.1', resolve));
   const { port } = service.server.address() as AddressInfo;
@@ -39,11 +50,25 @@ class Client {
     assert.equal(res.status, 200);
     return (await res.json()) as RuntimeStatus;
   }
-  async startLoginRaw(accountId: string) {
+  async workspace(): Promise<WorkspaceEnvelope> {
+    const res = await fetch(`${this.origin}/api/workspace`, { headers: { Cookie: this.cookie } });
+    assert.equal(res.status, 200);
+    return (await res.json()) as WorkspaceEnvelope;
+  }
+  async command(baseVersion: number, action: WorkspaceCommand): Promise<WorkspaceEnvelope> {
+    const res = await fetch(`${this.origin}/api/commands`, {
+      method: 'POST',
+      headers: { Origin: this.origin, Cookie: this.cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: randomUUID(), baseVersion, action }),
+    });
+    assert.equal(res.status, 200);
+    return (await res.json()) as WorkspaceEnvelope;
+  }
+  async startLoginRaw(accountId: string, body: unknown = {}) {
     const res = await fetch(`${this.origin}/api/accounts/${encodeURIComponent(accountId)}/login/start`, {
       method: 'POST',
       headers: { Origin: this.origin, Cookie: this.cookie, 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };
   }
@@ -183,6 +208,7 @@ test('in-app Google sign-in spawns isolated agy acp --login, protects authUrl by
       assert.deepEqual(status.activeLogin, {
         accountId: 'personal',
         profileId: 'account-a',
+        provider: 'antigravity',
         phase: 'waiting-code',
       });
       assert.equal(JSON.stringify(status).includes(expectedUrl), false);
@@ -302,6 +328,268 @@ test('in-app Google sign-in supports cancel and redacts sensitive output on fail
       await service.close();
     }
   } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(stubDir, { recursive: true, force: true });
+  }
+});
+
+test('Claude and Codex URL & device-code extractors strictly accept official provider links', () => {
+  const claudeCodeUrl =
+    'https://claude.com/cai/oauth/authorize?code=true&client_id=test&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=claude_state_1';
+  assert.deepEqual(extractClaudeSignInUrl(`If the browser didn't open, visit: ${claudeCodeUrl}`), {
+    authUrl: claudeCodeUrl,
+    needsCodeInput: true,
+  });
+  const claudeLocalUrl =
+    'https://claude.ai/oauth/authorize?client_id=test&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Fcallback&state=local_state';
+  assert.deepEqual(extractClaudeSignInUrl(claudeLocalUrl), {
+    authUrl: claudeLocalUrl,
+    needsCodeInput: false,
+  });
+  assert.equal(
+    extractClaudeSignInUrl('https://evil.example.com/cai/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=x'),
+    null,
+  );
+  assert.equal(validateClaudeLoginAnswer('code_abc#state_xyz'), 'code_abc#state_xyz');
+  assert.equal(
+    validateClaudeLoginAnswer('https://platform.claude.com/oauth/code/callback?code=abc&state=xyz'),
+    'https://platform.claude.com/oauth/code/callback?code=abc&state=xyz',
+  );
+  assert.equal(validateClaudeLoginAnswer('https://evil.example.com/oauth/code/callback?code=abc'), null);
+
+  const codexBrowserUrl =
+    'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_test&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=codex_state_1';
+  assert.deepEqual(extractCodexSignInUrl(codexBrowserUrl), {
+    authUrl: codexBrowserUrl,
+    isDeviceAuth: false,
+  });
+  assert.deepEqual(extractCodexSignInUrl('   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m'), {
+    authUrl: 'https://auth.openai.com/codex/device',
+    isDeviceAuth: true,
+  });
+  assert.equal(extractCodexSignInUrl('https://evil.example.com/codex/device'), null);
+  assert.equal(extractCodexDeviceCode('   \x1b[94m7KVL-V63LP\x1b[0m\n'), '7KVL-V63LP');
+  assert.equal(extractCodexDeviceCode('not a device code'), null);
+});
+
+test('in-app Claude sign-in spawns isolated claude auth login, protects session, and stores zero OAuth secrets', async () => {
+  const root = makeTempRoot();
+  const stubDir = makeTempRoot('agentdeck-claude-login-stub-');
+  const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-host-secret-must-not-leak';
+
+  try {
+    const captureFile = join(stubDir, 'claude-captured.json');
+    const stubJs = join(stubDir, 'claude-login-stub.mjs');
+    const stubBin = join(stubDir, 'claude');
+    const expectedUrl =
+      'https://claude.com/cai/oauth/authorize?code=true&client_id=agentdeck&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=claude_secret_state';
+
+    writeFileSync(
+      stubJs,
+      `
+      import { writeFileSync } from 'node:fs';
+      import * as readline from 'node:readline';
+
+      const args = process.argv.slice(2);
+      if (args.includes('--version')) {
+        console.log('2.1.283 (Claude Code)');
+        process.exit(0);
+      }
+      if (args[0] === 'auth' && args[1] === 'login') {
+        console.log('Opening browser to sign in…');
+        console.log('If the browser did not open, visit: ' + ${JSON.stringify(expectedUrl)});
+        process.stdout.write('Paste code here if prompted > ');
+        const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+        rl.once('line', (line) => {
+          writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify({
+            args,
+            home: process.env.HOME,
+            claudeConfigDir: process.env.CLAUDE_CONFIG_DIR,
+            hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
+            answer: line,
+          }));
+          rl.close();
+          process.exit(0);
+        });
+      } else {
+        process.exit(0);
+      }
+      `,
+    );
+    writeFileSync(stubBin, `#!/bin/sh\nexec "${process.execPath}" "${stubJs}" "$@"\n`);
+    chmodSync(stubBin, 0o755);
+
+    const { service, origin } = await startService(root, { claudePath: stubBin });
+    try {
+      const client = new Client(origin);
+      await client.login();
+      let snap = await client.workspace();
+      snap = await client.command(snap.version, {
+        type: 'account.create',
+        id: 'claude-main',
+        name: 'Claude Pro',
+        provider: 'claude',
+      });
+      const created = snap.state.accounts.find((a) => a.id === 'claude-main');
+      assert.equal(created?.provider, 'claude');
+
+      const startRes = await client.startLoginRaw('claude-main', { provider: 'claude' });
+      assert.equal(startRes.status, 200);
+      const flow = startRes.body as LoginSessionState;
+      assert.equal(flow.provider, 'claude');
+      assert.equal(flow.phase, 'waiting-code');
+      assert.equal(flow.needsCodeInput, true);
+      assert.equal(flow.authUrl, expectedUrl);
+
+      const completeRes = await client.completeLoginRaw('claude-main', {
+        flowId: flow.flowId,
+        answer: 'auth_code_123#claude_secret_state',
+      });
+      assert.equal(completeRes.status, 200);
+      const doneFlow = completeRes.body as LoginSessionState;
+      assert.equal(doneFlow.phase, 'signed-in');
+      assert.equal(doneFlow.authUrl, undefined);
+
+      const captured = JSON.parse(readFileSync(captureFile, 'utf8')) as {
+        args: string[];
+        home: string;
+        claudeConfigDir: string;
+        hasAnthropicKey: boolean;
+        answer: string;
+      };
+      assert.deepEqual(captured.args, ['auth', 'login']);
+      assert.ok(captured.claudeConfigDir.endsWith(`/${created?.profileId}/.claude`));
+      assert.equal(captured.hasAnthropicKey, false);
+      assert.equal(captured.answer, 'auth_code_123#claude_secret_state');
+
+      const dbRaw = readFileSync(join(root, 'workspace.db'), 'latin1');
+      assert.equal(dbRaw.includes('claude_secret_state'), false);
+      assert.equal(dbRaw.includes('auth_code_123'), false);
+    } finally {
+      await service.close();
+    }
+  } finally {
+    if (prevAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevAnthropic;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(stubDir, { recursive: true, force: true });
+  }
+});
+
+test('in-app Codex sign-in supports browser OAuth, device-code ANSI parsing, and provider switching', async () => {
+  const root = makeTempRoot();
+  const stubDir = makeTempRoot('agentdeck-codex-login-stub-');
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'sk-proj-host-secret-must-not-leak';
+
+  try {
+    const captureFile = join(stubDir, 'codex-captured.json');
+    const stubJs = join(stubDir, 'codex-login-stub.mjs');
+    const stubBin = join(stubDir, 'codex');
+    const browserUrl =
+      'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_test&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=codex_secret_state';
+
+    writeFileSync(
+      stubJs,
+      `
+      import { existsSync, writeFileSync } from 'node:fs';
+      const args = process.argv.slice(2);
+      if (args.includes('--version')) {
+        console.log('codex-cli 0.168.0');
+        process.exit(0);
+      }
+      if (args[0] === 'login' && args[1] === '--device-auth') {
+        console.log('1. Open this link in your browser and sign in to your account');
+        console.log('   \\x1b[94mhttps://auth.openai.com/codex/device\\x1b[0m');
+        console.log('2. Enter this one-time code');
+        console.log('   \\x1b[94m7KVL-V63LP\\x1b[0m');
+        setTimeout(() => process.exit(0), 250);
+      } else if (args[0] === 'login') {
+        writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify({
+          args,
+          codexHome: process.env.CODEX_HOME,
+          codexHomeExists: existsSync(process.env.CODEX_HOME || ''),
+          hasOpenAiKey: Boolean(process.env.OPENAI_API_KEY),
+        }));
+        console.error(${JSON.stringify(browserUrl)});
+        setTimeout(() => process.exit(0), 250);
+      } else {
+        process.exit(0);
+      }
+      `,
+    );
+    writeFileSync(stubBin, `#!/bin/sh\nexec "${process.execPath}" "${stubJs}" "$@"\n`);
+    chmodSync(stubBin, 0o755);
+
+    const { service, origin } = await startService(root, { codexPath: stubBin });
+    try {
+      const client = new Client(origin);
+      await client.login();
+
+      // Switch existing account during login to codex browser OAuth
+      const startBrowser = await client.startLoginRaw('personal', { provider: 'codex', method: 'browser' });
+      assert.equal(startBrowser.status, 200);
+      const browserFlow = startBrowser.body as LoginSessionState;
+      assert.equal(browserFlow.provider, 'codex');
+      assert.equal(browserFlow.phase, 'waiting-browser');
+      assert.equal(browserFlow.needsCodeInput, false);
+      assert.equal(browserFlow.authUrl, browserUrl);
+
+      // Wait for child to finish and verify polling reports signed-in
+      await new Promise((r) => setTimeout(r, 400));
+      const afterBrowser = await client.getLoginStatus('personal');
+      assert.equal(afterBrowser.flow?.phase, 'signed-in');
+      assert.equal(afterBrowser.flow?.authUrl, undefined);
+
+      const captured = JSON.parse(readFileSync(captureFile, 'utf8')) as {
+        args: string[];
+        codexHome: string;
+        codexHomeExists: boolean;
+        hasOpenAiKey: boolean;
+      };
+      assert.deepEqual(captured.args, ['login']);
+      assert.ok(captured.codexHome.endsWith('/profiles/account-a/.codex'));
+      assert.equal(captured.codexHomeExists, true);
+      assert.equal(captured.hasOpenAiKey, false);
+
+      // Device-code flow captures deviceCode and auto-completes
+      const startDevice = await client.startLoginRaw('work', { provider: 'codex', method: 'device-code' });
+      assert.equal(startDevice.status, 200);
+      const deviceFlow = startDevice.body as LoginSessionState;
+      assert.equal(deviceFlow.provider, 'codex');
+      assert.equal(deviceFlow.method, 'device-code');
+      assert.equal(deviceFlow.phase, 'waiting-browser');
+      assert.equal(deviceFlow.authUrl, 'https://auth.openai.com/codex/device');
+      assert.equal(deviceFlow.deviceCode, '7KVL-V63LP');
+
+      await new Promise((r) => setTimeout(r, 400));
+      const afterDevice = await client.getLoginStatus('work');
+      assert.equal(afterDevice.flow?.phase, 'signed-in');
+      assert.equal(afterDevice.flow?.deviceCode, undefined);
+
+      // Confirm provider switch via account.auth.set
+      const snap = await client.workspace();
+      const updated = await client.command(snap.version, {
+        type: 'account.auth.set',
+        accountId: 'personal',
+        authState: 'user-confirmed',
+        provider: 'codex',
+        cliVersion: '0.168.0',
+      });
+      const personal = updated.state.accounts.find((a) => a.id === 'personal');
+      assert.equal(personal?.provider, 'codex');
+      assert.equal(personal?.cliVersion, '0.168.0');
+      assert.equal(personal?.authState, 'user-confirmed');
+
+      const dbRaw = readFileSync(join(root, 'workspace.db'), 'latin1');
+      assert.equal(dbRaw.includes('codex_secret_state'), false);
+    } finally {
+      await service.close();
+    }
+  } finally {
+    if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = prevOpenAi;
     rmSync(root, { recursive: true, force: true });
     rmSync(stubDir, { recursive: true, force: true });
   }
