@@ -390,7 +390,10 @@ export class WorkspaceStore {
     }
     const ids = state.tasks.map(t => t.id);
     for (const row of this.db.prepare('SELECT id FROM workspace_tasks').all() as { id: string }[]) {
-      if (!ids.includes(row.id)) this.db.prepare('DELETE FROM workspace_tasks WHERE id=?').run(row.id);
+      if (!ids.includes(row.id)) {
+        this.db.prepare('DELETE FROM workspace_dispatches WHERE task_id=?').run(row.id);
+        this.db.prepare('DELETE FROM workspace_tasks WHERE id=?').run(row.id);
+      }
     }
     for (const task of state.tasks) {
       const { messages, ...data } = task;

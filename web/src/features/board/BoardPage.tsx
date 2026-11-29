@@ -49,6 +49,7 @@ export function BoardPage({
   repoFilter,
   accountFilter,
   priorityFilter,
+  threadsOnly,
   onSetWorkflowBusy,
   onEditProject,
   onOpenPlan,
@@ -64,6 +65,7 @@ export function BoardPage({
   onRepoFilterChange,
   onAccountFilterChange,
   onPriorityFilterChange,
+  onToggleThreadsOnly,
   onClearFilters,
   onToast,
 }: {
@@ -87,6 +89,7 @@ export function BoardPage({
   repoFilter: string;
   accountFilter: string;
   priorityFilter: string;
+  threadsOnly: boolean;
   onSetWorkflowBusy: (busy: boolean) => void;
   onEditProject: () => void;
   onOpenPlan: () => void;
@@ -102,6 +105,7 @@ export function BoardPage({
   onRepoFilterChange: (value: string) => void;
   onAccountFilterChange: (value: string) => void;
   onPriorityFilterChange: (value: string) => void;
+  onToggleThreadsOnly: () => void;
   onClearFilters: () => void;
   onToast: (message: string) => void;
 }) {
@@ -145,6 +149,7 @@ export function BoardPage({
         repoFilter={repoFilter}
         accountFilter={accountFilter}
         priorityFilter={priorityFilter}
+        threadsOnly={threadsOnly}
         onEditProject={onEditProject}
         onChangeWorkflowMode={async (nextMode) => {
           if (nextMode !== "Automatic" && isSchedulerActive) {
@@ -196,6 +201,7 @@ export function BoardPage({
         onRepoFilterChange={onRepoFilterChange}
         onAccountFilterChange={onAccountFilterChange}
         onPriorityFilterChange={onPriorityFilterChange}
+        onToggleThreadsOnly={onToggleThreadsOnly}
         onClearFilters={onClearFilters}
       />
       <div className="board-scroll">

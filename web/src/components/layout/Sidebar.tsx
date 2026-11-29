@@ -12,11 +12,9 @@ import type { Page, Project, Task } from "../../model";
 const projectPages: Page[] = [
   "Team room",
   "Board",
-  "Conversations",
   "Context",
-  "Activity",
 ];
-const workspacePages: Page[] = ["Accounts", "Agent presets", "Settings"];
+const workspacePages: Page[] = ["Accounts", "Agent presets", "Activity", "Settings"];
 
 export function Sidebar({
   projects,
@@ -194,7 +192,6 @@ export function Sidebar({
             {item === "Team room" && projectActiveRoomTurnsCount > 0 && (
               <span className="nav-count">{projectActiveRoomTurnsCount}</span>
             )}
-            {item === "Activity" && <span className="nav-dot" />}
           </button>
         ))}
       </nav>

@@ -4,12 +4,12 @@ import {
   Activity as ActivityIcon,
   AlertCircle,
   BookOpen,
-  Box,
+  Bot,
   CircleCheck,
+  KeyRound,
   LayoutGrid,
-  MessageSquare,
+  MessagesSquare,
   Settings2,
-  Users,
   X,
 } from "lucide-react";
 import type {
@@ -52,7 +52,6 @@ import type { RepoInputRow } from "./features/projects/ProjectModals";
 import { TeamRoomPage } from "./features/room/TeamRoomPage";
 import { RoomDelegateModal } from "./features/room/RoomDelegateModal";
 import { ActivityPage } from "./features/workspace/ActivityPage";
-import { ConversationsPage } from "./features/workspace/ConversationsPage";
 import { SettingsPage } from "./features/workspace/SettingsPage";
 import { WorkspaceModals } from "./features/workspace/WorkspaceModals";
 
@@ -106,6 +105,7 @@ export function App() {
   const [repoFilter, setRepoFilter] = useState("all");
   const [accountFilter, setAccountFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
+  const [threadsOnly, setThreadsOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [dialog, setDialog] = useState<string | null>(null);
   const [toast, setToast] = useState("");
@@ -364,7 +364,8 @@ export function App() {
           .includes(search.toLowerCase())) &&
       (repoFilter === "all" || t.repo === repoFilter) &&
       (accountFilter === "all" || t.account === accountFilter) &&
-      (priorityFilter === "all" || t.priority === priorityFilter),
+      (priorityFilter === "all" || t.priority === priorityFilter) &&
+      (!threadsOnly || t.messages.length > 0),
   );
   const filterCount = [repoFilter, accountFilter, priorityFilter].filter(
     (v) => v !== "all",
@@ -626,6 +627,7 @@ export function App() {
     if (
       page === "Accounts" ||
       page === "Agent presets" ||
+      page === "Activity" ||
       page === "Settings"
     ) {
       setPage("Team room");
@@ -635,6 +637,7 @@ export function App() {
     setRepoFilter("all");
     setAccountFilter("all");
     setPriorityFilter("all");
+    setThreadsOnly(false);
     const target = state.projects.find((item) => item.id === next);
     if (target?.repos[0]) setNewRepo(target.repos[0]);
   }
@@ -815,12 +818,11 @@ export function App() {
 
   const navIcon: Record<Page, ReactNode> = {
     Board: <LayoutGrid size={16} />,
-    "Team room": <Users size={16} />,
-    Conversations: <MessageSquare size={16} />,
+    "Team room": <MessagesSquare size={16} />,
     Context: <BookOpen size={16} />,
     Activity: <ActivityIcon size={16} />,
-    Accounts: <Users size={16} />,
-    "Agent presets": <Box size={16} />,
+    Accounts: <KeyRound size={16} />,
+    "Agent presets": <Bot size={16} />,
     Settings: <Settings2 size={16} />,
   };
 
@@ -927,6 +929,7 @@ export function App() {
               repoFilter={repoFilter}
               accountFilter={accountFilter}
               priorityFilter={priorityFilter}
+              threadsOnly={threadsOnly}
               onSetWorkflowBusy={setWorkflowBusy}
               onEditProject={openEditProject}
               onOpenPlan={() => {
@@ -946,10 +949,12 @@ export function App() {
               onRepoFilterChange={setRepoFilter}
               onAccountFilterChange={setAccountFilter}
               onPriorityFilterChange={setPriorityFilter}
+              onToggleThreadsOnly={() => setThreadsOnly((prev) => !prev)}
               onClearFilters={() => {
                 setRepoFilter("all");
                 setAccountFilter("all");
                 setPriorityFilter("all");
+                setThreadsOnly(false);
               }}
               onToast={setToast}
             />
@@ -986,15 +991,6 @@ export function App() {
           )}
 
           {page === "Activity" && <ActivityPage activity={state.activity} />}
-
-          {page === "Conversations" && (
-            <ConversationsPage
-              tasks={tasks}
-              accounts={state.accounts}
-              onOpenTask={openTask}
-              onGoToBoard={() => navigate("Board")}
-            />
-          )}
 
           {page === "Team room" && (
             <TeamRoomPage
@@ -1199,12 +1195,26 @@ export function App() {
         paletteSearch={paletteSearch}
         saving={saving}
         error={error}
-        onClose={() => setDialog(null)}
+        onClose={() => {
+          setDialog(null);
+          setPaletteSearch("");
+        }}
         onPaletteSearchChange={setPaletteSearch}
         onSelectSearchTask={(t) => {
           switchProject(t.project);
           setDialog(null);
+          setPaletteSearch("");
           openTask(t.id);
+        }}
+        onSelectProject={(projectId) => {
+          switchProject(projectId);
+          setDialog(null);
+          setPaletteSearch("");
+        }}
+        onSelectPage={(nextPage) => {
+          navigate(nextPage);
+          setDialog(null);
+          setPaletteSearch("");
         }}
         onExecute={execute}
         onResetComplete={() => {

@@ -1,8 +1,18 @@
-import { AlertCircle, CornerDownLeft, Search } from "lucide-react";
-import type { Project, Task } from "../../model";
+import { AlertCircle, Compass, CornerDownLeft, FolderGit2, Search } from "lucide-react";
+import type { Page, Project, Task } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { Modal, StatusIcon } from "../../components/common/ui";
+
+const PALETTE_PAGES: Array<{ page: Page; label: string; scope: string }> = [
+  { page: "Team room", label: "Team room", scope: "Project" },
+  { page: "Board", label: "Board", scope: "Project" },
+  { page: "Context", label: "Context", scope: "Project" },
+  { page: "Accounts", label: "Accounts", scope: "Workspace" },
+  { page: "Agent presets", label: "Agents", scope: "Workspace" },
+  { page: "Activity", label: "Activity", scope: "Workspace" },
+  { page: "Settings", label: "Settings", scope: "Workspace" },
+];
 
 export function WorkspaceModals({
   dialog,
@@ -14,6 +24,8 @@ export function WorkspaceModals({
   onClose,
   onPaletteSearchChange,
   onSelectSearchTask,
+  onSelectProject,
+  onSelectPage,
   onExecute,
   onResetComplete,
   onToast,
@@ -27,10 +39,25 @@ export function WorkspaceModals({
   onClose: () => void;
   onPaletteSearchChange: (value: string) => void;
   onSelectSearchTask: (task: Task) => void;
+  onSelectProject: (projectId: string) => void;
+  onSelectPage: (page: Page) => void;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onResetComplete: () => void;
   onToast: (message: string) => void;
 }) {
+  const q = paletteSearch.trim().toLowerCase();
+  const matchingProjects = projects
+    .filter((proj) => !q || `${proj.name} ${proj.id} ${proj.repos.join(" ")}`.toLowerCase().includes(q))
+    .slice(0, 4);
+  const matchingPages = PALETTE_PAGES.filter(
+    (item) => !q || `${item.label} ${item.page} ${item.scope}`.toLowerCase().includes(q),
+  ).slice(0, 5);
+  const matchingTasks = tasks
+    .filter((t) => !q || `${t.title} ${t.id} ${t.repo}`.toLowerCase().includes(q))
+    .slice(0, 8);
+  const hasAnyMatch =
+    matchingProjects.length > 0 || matchingPages.length > 0 || matchingTasks.length > 0;
+
   return (
     <>
       <Modal
@@ -42,40 +69,70 @@ export function WorkspaceModals({
           <Search size={18} />
           <input
             autoFocus
-            placeholder="Search tasks, projects…"
+            placeholder="Search tasks, projects, pages…"
             value={paletteSearch}
             onChange={(e) => onPaletteSearchChange(e.target.value)}
           />
           <kbd>ESC</kbd>
         </label>
         <div className="command-results">
-          {tasks
-            .filter((t) =>
-              `${t.title} ${t.id}`
-                .toLowerCase()
-                .includes(paletteSearch.toLowerCase()),
-            )
-            .slice(0, 8)
-            .map((t) => (
-              <button
-                key={t.id}
-                onClick={() => onSelectSearchTask(t)}
-              >
-                <StatusIcon status={t.status} />
-                <span>
-                  {t.title}
-                  <small>
-                    {projects.find((proj) => proj.id === t.project)?.name} · {t.id}
-                  </small>
-                </span>
-                <CornerDownLeft size={14} />
-              </button>
-            ))}
-          {!tasks.some((t) =>
-            `${t.title} ${t.id}`
-              .toLowerCase()
-              .includes(paletteSearch.toLowerCase()),
-          ) && <p className="muted">No matching tasks.</p>}
+          {matchingProjects.length > 0 && (
+            <>
+              <div className="command-section-label">Projects</div>
+              {matchingProjects.map((proj) => (
+                <button
+                  key={`proj-${proj.id}`}
+                  onClick={() => onSelectProject(proj.id)}
+                >
+                  <FolderGit2 size={14} />
+                  <span>
+                    {proj.name}
+                    <small>{proj.repos.join(" · ")}</small>
+                  </span>
+                  <CornerDownLeft size={14} />
+                </button>
+              ))}
+            </>
+          )}
+          {matchingPages.length > 0 && (
+            <>
+              <div className="command-section-label">Pages</div>
+              {matchingPages.map((item) => (
+                <button
+                  key={`page-${item.page}`}
+                  onClick={() => onSelectPage(item.page)}
+                >
+                  <Compass size={14} />
+                  <span>
+                    {item.label}
+                    <small>{item.scope}</small>
+                  </span>
+                  <CornerDownLeft size={14} />
+                </button>
+              ))}
+            </>
+          )}
+          {matchingTasks.length > 0 && (
+            <>
+              <div className="command-section-label">Tasks</div>
+              {matchingTasks.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => onSelectSearchTask(t)}
+                >
+                  <StatusIcon status={t.status} />
+                  <span>
+                    {t.title}
+                    <small>
+                      {projects.find((proj) => proj.id === t.project)?.name} · {t.id}
+                    </small>
+                  </span>
+                  <CornerDownLeft size={14} />
+                </button>
+              ))}
+            </>
+          )}
+          {!hasAnyMatch && <p className="muted">No matching tasks, projects, or pages.</p>}
         </div>
       </Modal>
       <Modal

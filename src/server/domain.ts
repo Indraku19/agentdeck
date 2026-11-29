@@ -256,6 +256,30 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       activity('Account limit cleared', `${acc.name} (${acc.profileId})`);
       break;
     }
+    case 'account.delete': {
+      const acc = requireAccount(command.accountId);
+      if (state.accounts.length <= 1) {
+        throw new DeckError('LAST_ACCOUNT', 'At least one account must remain in the workspace.');
+      }
+      if (state.agents.some(ag => ag.accountId === acc.id)) {
+        throw new DeckError('ACCOUNT_IN_USE', 'Reassign or remove agents hosted on this account before deleting it.');
+      }
+      if (
+        state.tasks.some(
+          t =>
+            t.account === acc.id &&
+            (t.status === 'In progress' || t.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')),
+        )
+      ) {
+        throw new DeckError('ACCOUNT_BUSY', 'Finish or hand off active tasks on this account before deleting it.');
+      }
+      state.accounts = state.accounts.filter(a => a.id !== acc.id);
+      for (const t of state.tasks) {
+        if (t.account === acc.id) t.account = null;
+      }
+      activity('Account removed', `${acc.name} (${acc.profileId})`);
+      break;
+    }
     case 'agent.create': {
       const acc = requireAccount(command.accountId);
       if (state.agents.some(a => a.handle === command.handle)) {
@@ -444,6 +468,29 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (error) throw new DeckError('TRANSITION_REJECTED', error);
       task.status = command.status;
       activity('Task status updated', `${task.id} · ${command.status}`);
+      break;
+    }
+    case 'task.delete': {
+      const task = requireTask(command.taskId);
+      if (
+        task.status === 'In progress' ||
+        task.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')
+      ) {
+        throw new DeckError(
+          'TASK_BUSY',
+          'Move the task out of In progress and cancel queued instructions before deleting it.',
+        );
+      }
+      if (task.worktree?.path) {
+        throw new DeckError('WORKTREE_ACTIVE', 'Remove the task worktree before deleting this task.');
+      }
+      state.tasks = state.tasks.filter(t => t.id !== task.id);
+      for (const other of state.tasks) {
+        if (other.dependencies.includes(task.id)) {
+          other.dependencies = other.dependencies.filter(dep => dep !== task.id);
+        }
+      }
+      activity('Task removed', `${task.id} · ${task.title}`);
       break;
     }
     case 'task.blocker': {

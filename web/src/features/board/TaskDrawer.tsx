@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import {
   AlertCircle,
@@ -17,6 +18,7 @@ import {
   Play,
   Square,
   Terminal,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -126,6 +128,18 @@ export function TaskDrawer({
   onOpenContextPacket: (contextId: string) => Promise<void>;
   onToast: (message: string) => void;
 }) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [current.id]);
+
+  const canDeleteTask =
+    !saving &&
+    current.status !== "In progress" &&
+    !current.worktree?.path &&
+    !current.messages.some((m) => m.delivery === "queued" || m.delivery === "running");
+
   return (
     <aside
       className={`task-panel ${fullTask ? "full-task" : ""}`}
@@ -421,6 +435,54 @@ export function TaskDrawer({
                 <Users size={14} />
                 Hand off task
               </button>
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  className="button subtle"
+                  disabled={!canDeleteTask}
+                  title={
+                    current.status === "In progress"
+                      ? "Move out of In progress before deleting"
+                      : current.worktree?.path
+                        ? "Remove worktree before deleting"
+                        : "Delete task"
+                  }
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="button danger"
+                    disabled={!canDeleteTask}
+                    onClick={async () => {
+                      const deletedId = current.id;
+                      const res = await onExecute({
+                        type: "task.delete",
+                        taskId: deletedId,
+                      });
+                      if (res.ok) {
+                        setConfirmDelete(false);
+                        onClose();
+                        onToast(`Deleted ${deletedId}.`);
+                      }
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    type="button"
+                    className="button subtle"
+                    disabled={saving}
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
             </div>
             <details className="demo-controls">
               <summary>Demo scenarios</summary>
