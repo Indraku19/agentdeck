@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -7,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Trash2,
 } from "lucide-react";
 import { providerDisplayName } from "../../model";
 import type { AccountProfile } from "../../model";
@@ -43,6 +45,7 @@ export function AccountsPage({
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const anyCliAvailable = Object.values(runtime.providers).some((p) => p.available);
 
   return (
@@ -359,6 +362,47 @@ export function AccountsPage({
                     </button>
                   </>
                 )}
+                {accounts.length > 1 &&
+                  (confirmDeleteId === a.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="button danger sm"
+                        disabled={saving || Boolean(runningSlot) || isSigningIn}
+                        onClick={async () => {
+                          const res = await onExecute({
+                            type: "account.delete",
+                            accountId: a.id,
+                          });
+                          if (res.ok) {
+                            setConfirmDeleteId(null);
+                            onToast(`Removed ${a.name}.`);
+                          }
+                        }}
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        className="button subtle sm"
+                        disabled={saving}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button subtle sm"
+                      disabled={saving || Boolean(runningSlot) || isSigningIn}
+                      title="Remove account"
+                      onClick={() => setConfirmDeleteId(a.id)}
+                    >
+                      <Trash2 size={13} />
+                      Remove
+                    </button>
+                  ))}
               </div>
             </section>
           );

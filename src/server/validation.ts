@@ -327,6 +327,9 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'account.quota.clear':
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
+    case 'account.delete':
+      keys(data, ['type', 'accountId']);
+      return { type, accountId: account(data.accountId)! };
     case 'agent.create': {
       keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'specialty', 'systemPrompt', 'color', 'active']);
       const color = data.color;
@@ -448,6 +451,9 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'taskId', 'status']);
       if (!columns.includes(data.status as never)) invalid();
       return { type, taskId: text(data.taskId, 80), status: data.status as import('../../shared/types/workspace.ts').Status };
+    case 'task.delete':
+      keys(data, ['type', 'taskId']);
+      return { type, taskId: text(data.taskId, 80) };
     case 'task.blocker':
       keys(data, ['type', 'taskId', 'blocked']);
       if (typeof data.blocked !== 'boolean') invalid();

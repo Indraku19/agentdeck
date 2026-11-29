@@ -1,5 +1,6 @@
 import {
   ListFilter,
+  MessageSquare,
   Pause,
   Play,
   Plus,
@@ -33,6 +34,7 @@ export function BoardHeader({
   repoFilter,
   accountFilter,
   priorityFilter,
+  threadsOnly,
   onEditProject,
   onChangeWorkflowMode,
   onRunWorkflowStep,
@@ -45,6 +47,7 @@ export function BoardHeader({
   onRepoFilterChange,
   onAccountFilterChange,
   onPriorityFilterChange,
+  onToggleThreadsOnly,
   onClearFilters,
 }: {
   project: Project;
@@ -64,6 +67,7 @@ export function BoardHeader({
   repoFilter: string;
   accountFilter: string;
   priorityFilter: string;
+  threadsOnly: boolean;
   onEditProject: () => void;
   onChangeWorkflowMode: (mode: WorkflowMode) => void;
   onRunWorkflowStep: () => void;
@@ -76,6 +80,7 @@ export function BoardHeader({
   onRepoFilterChange: (value: string) => void;
   onAccountFilterChange: (value: string) => void;
   onPriorityFilterChange: (value: string) => void;
+  onToggleThreadsOnly: () => void;
   onClearFilters: () => void;
 }) {
   const inlineParts = [`${readyCount} ready`];
@@ -182,6 +187,16 @@ export function BoardHeader({
           <ListFilter size={14} />
           Filter
           {filterCount > 0 && <span className="tiny-count">{filterCount}</span>}
+        </button>
+        <button
+          type="button"
+          className={`button sm subtle ${threadsOnly ? "chosen" : ""}`}
+          onClick={onToggleThreadsOnly}
+          aria-pressed={threadsOnly}
+          title="Show only tasks with conversation threads"
+        >
+          <MessageSquare size={14} />
+          Has threads
         </button>
         <button
           className={`button sm subtle ${compact ? "chosen" : ""}`}

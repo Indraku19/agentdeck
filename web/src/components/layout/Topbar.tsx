@@ -32,6 +32,11 @@ export function Topbar({
   onOpenAgentsModal: () => void;
 }) {
   const pageTitle = page === "Agent presets" ? "Agents" : page;
+  const isWorkspacePage =
+    page === "Accounts" ||
+    page === "Agent presets" ||
+    page === "Activity" ||
+    page === "Settings";
   return (
     <header className="topbar">
       <div className="breadcrumbs">
@@ -47,12 +52,22 @@ export function Topbar({
             <PanelLeftClose size={16} />
           )}
         </button>
-        <span className={`project-symbol ${project.color}`}>
-          {project.short}
-        </span>
-        <span>{project.name}</span>
-        <ChevronRight size={13} />
-        <strong>{pageTitle}</strong>
+        {isWorkspacePage ? (
+          <>
+            <span>Workspace</span>
+            <ChevronRight size={13} />
+            <strong>{pageTitle}</strong>
+          </>
+        ) : (
+          <>
+            <span className={`project-symbol ${project.color}`}>
+              {project.short}
+            </span>
+            <span>{project.name}</span>
+            <ChevronRight size={13} />
+            <strong>{pageTitle}</strong>
+          </>
+        )}
       </div>
 
       <div className="topbar-actions">

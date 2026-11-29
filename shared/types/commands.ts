@@ -6,6 +6,7 @@ export type ProjectRepoInput = { name: string; path: string | null; checkCommand
 export type WorkspaceCommand =
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.delete'; accountId: string }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
   | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
@@ -17,6 +18,7 @@ export type WorkspaceCommand =
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
   | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
+  | { type: 'task.delete'; taskId: string }
   | { type: 'task.move'; taskId: string; status: Status }
   | { type: 'task.blocker'; taskId: string; blocked: boolean }
   | { type: 'task.worktree.create'; taskId: string }

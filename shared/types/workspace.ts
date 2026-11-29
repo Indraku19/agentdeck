@@ -17,7 +17,6 @@ export type WorkflowMode = (typeof workflowModes)[number];
 export type Page =
   | "Board"
   | "Team room"
-  | "Conversations"
   | "Context"
   | "Activity"
   | "Accounts"
