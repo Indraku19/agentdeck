@@ -55,7 +55,11 @@ export function Conversation({
       <div className="message-list">
         {task.messages.map((m) => {
           const msgAcc = m.account ? accountsList.find((a) => a.id === m.account) : undefined;
-          const msgProviderLabel = providerDisplayName(msgAcc?.provider);
+          const msgAuthorLabel = msgAcc
+            ? `${providerDisplayName(msgAcc.provider)} · ${msgAcc.name}`
+            : m.account
+              ? `Removed account (${m.account})`
+              : null;
           return (
           <div className={`message ${m.role}`} key={m.id}>
             <div className="message-heading">
@@ -63,7 +67,7 @@ export function Conversation({
                 <>
                   <GeminiMark />
                   <strong>
-                    {msgProviderLabel} · {msgAcc?.name ?? "Unassigned"}
+                    {msgAuthorLabel ?? "Gemini · Unassigned"}
                   </strong>
                 </>
               ) : m.role === "user" ? (
@@ -71,9 +75,7 @@ export function Conversation({
                   <span className="user-avatar small">AD</span>
                   <strong>
                     You
-                    {m.account
-                      ? ` → ${msgProviderLabel} · ${msgAcc?.name ?? m.account}`
-                      : ""}
+                    {msgAuthorLabel ? ` → ${msgAuthorLabel}` : ""}
                   </strong>
                 </>
               ) : (
@@ -83,9 +85,7 @@ export function Conversation({
                     {m.delivery === "context-approved"
                       ? "Handoff checkpoint"
                       : "Runtime event"}
-                    {m.account
-                      ? ` · ${msgProviderLabel} · ${msgAcc?.name ?? m.account}`
-                      : ""}
+                    {msgAuthorLabel ? ` · ${msgAuthorLabel}` : ""}
                   </strong>
                 </>
               )}

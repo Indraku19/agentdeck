@@ -276,6 +276,9 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       state.accounts = state.accounts.filter(a => a.id !== acc.id);
       for (const t of state.tasks) {
         if (t.account === acc.id) t.account = null;
+        for (const m of t.messages) {
+          if (m.account === acc.id) m.account = null;
+        }
       }
       activity('Account removed', `${acc.name} (${acc.profileId})`);
       break;

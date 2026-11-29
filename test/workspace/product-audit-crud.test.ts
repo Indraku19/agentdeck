@@ -181,11 +181,18 @@ test('account.delete enforces LAST_ACCOUNT, ACCOUNT_IN_USE, ACCOUNT_BUSY, clears
     assert.equal(busyRes.status, 409);
     assert.equal(busyRes.body.code, 'ACCOUNT_BUSY');
 
-    // Pause task back to Ready -> account.delete succeeds and unassigns task
+    // Pause task back to Ready, add & cancel a historical message on temp-codex -> account.delete still succeeds
     snap = await client.command(snap.version, { type: 'task.move', taskId: tempTask.id, status: 'Ready' });
+    snap = await client.command(snap.version, { type: 'instruction.queue', taskId: tempTask.id, text: 'Historical run before removal' });
+    const histMsg = snap.state.tasks.find((t) => t.id === tempTask.id)!.messages[0];
+    assert.equal(histMsg.account, 'temp-codex');
+    snap = await client.command(snap.version, { type: 'instruction.cancel', instructionId: histMsg.id });
+
     snap = await client.command(snap.version, { type: 'account.delete', accountId: 'temp-codex' });
     assert.equal(snap.state.accounts.some((a) => a.id === 'temp-codex'), false);
-    assert.equal(snap.state.tasks.find((t) => t.id === tempTask.id)!.account, null);
+    const afterDeleteTask = snap.state.tasks.find((t) => t.id === tempTask.id)!;
+    assert.equal(afterDeleteTask.account, null);
+    assert.equal(afterDeleteTask.messages[0].account, null);
 
     // Confirm LAST_ACCOUNT guard when only 1 account remains
     for (const ag of snap.state.agents.filter((a) => a.accountId === 'work')) {
