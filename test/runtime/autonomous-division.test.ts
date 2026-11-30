@@ -1,0 +1,229 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { WorkspaceStore } from '../../src/server/store.ts';
+import { WorkspaceRuntime } from '../../src/runtime/runtime.ts';
+import { parseAgentPlan, ACTION_FILE } from '../../src/runtime/agent-protocol.ts';
+import { integrateReviewedTask } from '../../src/runtime/integrate.ts';
+import type { RuntimeAdapter, StartTurnInput } from '../../src/runtime/providers/agy-adapter.ts';
+import type { WorkspaceCommand } from '../../shared/types/commands.ts';
+
+class DivisionAdapter implements RuntimeAdapter {
+  readonly mode = 'agy-print' as const;
+  turns: Array<{ input: StartTurnInput; finish: (text?: string, code?: number) => void }> = [];
+  capabilities() { return { agyAvailable: true, agyVersion: 'test', acpSupported: true, printSupported: true, cmuxAvailable: false, cmuxSocketReachable: false }; }
+  startTurn(input: StartTurnInput) {
+    let ended = false;
+    const turn = { input, finish: (text = '', code = 0) => { if (ended) return; ended = true; if (text) input.onEvent({ type: 'assistant', text }); input.onEvent({ type: 'exit', code, signal: null }); } };
+    this.turns.push(turn);
+    return { stop: () => turn.finish('', 1) };
+  }
+}
+const envelope = (value: unknown) => 'Plan\n```agentdeck\n' + JSON.stringify(value) + '\n```';
+async function until(check: () => boolean, label: string) {
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) { if (check()) return; await new Promise(r => setTimeout(r, 20)); }
+  assert.fail(`Timed out: ${label}`);
+}
+function setup() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'division-test-')));
+  const repo = join(root, 'repo'); mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-b', 'main');
+  writeFileSync(join(repo, 'package.json'), '{"type":"module","scripts":{"test":"node --test"}}');
+  git('add', '.'); git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init');
+  const store = new WorkspaceStore(join(root, 'data'));
+  const command = (action: WorkspaceCommand) => store.command({ id: randomUUID(), baseVersion: store.snapshot().version, action });
+  command({ type: 'account.auth.set', accountId: 'personal', authState: 'user-confirmed' });
+  command({ type: 'account.auth.set', accountId: 'work', authState: 'user-confirmed' });
+  command({ type: 'project.create', name: 'Division', workflowMode: 'Automatic', description: 'Real test repo', repositories: [{ name: 'app', path: repo, checkCommand: 'npm test' }] });
+  const adapter = new DivisionAdapter();
+  const runtime = new WorkspaceRuntime({ store, adapter });
+  const spec = { key: 'a', title: 'Implement greeting', agent: 'backend', repo: 'app', description: 'Write greet.js and real tests.', acceptance: ['greeting is tested'], dependsOn: [] };
+  function plan() { runtime.delegateViaPmInRoom('division', 'Build the greeting', true); const pm = adapter.turns.at(-1)!; pm.finish(envelope({ tasks: [spec] })); return store.snapshot().state.tasks.find(t => t.project === 'division')!; }
+  function decision(turn: DivisionAdapter['turns'][number], action: string, summary = 'Verified actual changes') {
+    const generation = Number(/"generation":(\d+)/.exec(turn.input.prompt)?.[1]);
+    writeFileSync(join(turn.input.cwd, ACTION_FILE), JSON.stringify({ action, generation, summary }));
+    turn.finish(summary);
+  }
+  function implement(turn: DivisionAdapter['turns'][number]) {
+    writeFileSync(join(turn.input.cwd, 'greet.js'), 'export const greet = () => "hello";\n');
+    writeFileSync(join(turn.input.cwd, 'greet.test.js'), 'import {test} from "node:test"; import assert from "node:assert/strict"; import {greet} from "./greet.js"; test("greeting",()=>assert.equal(greet(),"hello"));\n');
+  }
+  return { root, repo, store, command, adapter, runtime, spec, plan, decision, implement, git, async close() { await runtime.close(); store.close(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+test('PM plan validation rejects cycles, missing dependencies and incomplete implementation prompts', () => {
+  const spec = { key: 'a', title: 'A', agent: 'backend', repo: 'app', description: 'Implement A', acceptance: ['tested'], dependsOn: [] };
+  assert.equal(parseAgentPlan('No new plan'), null);
+  assert.throws(() => parseAgentPlan(envelope({ tasks: [{ ...spec, dependsOn: ['a'] }] })), /cycle/);
+  assert.throws(() => parseAgentPlan(envelope({ tasks: [{ ...spec, dependsOn: ['missing'] }] })), /does not exist/);
+  assert.throws(() => parseAgentPlan(envelope({ tasks: [{ ...spec, acceptance: [] }] })), /acceptance/);
+});
+
+test('PM owns complete task instructions; developer submission hands to reviewer; only reviewed, checked and integrated work becomes Done', async () => {
+  const t = setup();
+  try {
+    const task = t.plan();
+    assert.equal(task.description, t.spec.description);
+    assert.deepEqual(task.acceptance, t.spec.acceptance);
+    await until(() => t.adapter.turns.length === 2, 'developer dispatched');
+    const developer = t.adapter.turns[1];
+    assert.equal(developer.input.taskId, task.id);
+    assert.match(developer.input.prompt, /assigned developer/);
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)!.messages[0].authorAgentId, 'pm', JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
+    t.implement(developer); t.decision(developer, 'review');
+    await until(() => t.adapter.turns.length === 3, 'automatic review handoff');
+    let fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.status, 'Review'); assert.equal(fresh.agentId, 'reviewer');
+    assert.equal(t.adapter.turns[2].input.cwd, developer.input.cwd);
+    assert.match(t.adapter.turns[2].input.prompt, /independent reviewer/);
+    t.decision(t.adapter.turns[2], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status === 'Done', 'accepted integration');
+    fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.automation?.phase, 'approved'); assert.ok(fresh.automation?.integratedCommit);
+    assert.match(readFileSync(join(t.repo, 'greet.js'), 'utf8'), /hello/);
+    assert.equal(t.git('status', '--porcelain'), '');
+    assert.equal(t.store.taskChanges(task.id).merged, true);
+    assert.equal(t.store.taskChecks(task.id).filter(c => c.status === 'passed').length, 2);
+  } finally { await t.close(); }
+});
+
+test('reviewer requests revisions and the developer receives feedback before a second independent review', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'reviewer');
+    t.decision(t.adapter.turns[2], 'revise', 'Add an explanatory comment.');
+    await until(() => t.adapter.turns.length === 4, 'revision developer');
+    assert.match(t.adapter.turns[3].input.prompt, /Add an explanatory comment/);
+    writeFileSync(join(t.adapter.turns[3].input.cwd, 'greet.js'), '// A friendly greeting.\nexport const greet = () => "hello";\n');
+    t.decision(t.adapter.turns[3], 'review');
+    await until(() => t.adapter.turns.length === 5, 'second reviewer');
+    t.decision(t.adapter.turns[4], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status === 'Done', 'revision approved');
+  } finally { await t.close(); }
+});
+
+test('a developer cannot self-approve and empty/no-output runs never complete autonomously', async () => {
+  for (const action of ['approve', 'none', 'review']) {
+    const t = setup();
+    try {
+      const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+      if (action === 'approve') t.implement(t.adapter.turns[1]);
+      if (action === 'none') t.adapter.turns[1].finish(); else t.decision(t.adapter.turns[1], action);
+      const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+      assert.equal(fresh.automation?.phase, 'blocked'); assert.notEqual(fresh.status, 'Done');
+      assert.equal(t.adapter.turns.length, 2);
+    } finally { await t.close(); }
+  }
+});
+
+test('human interruption supersedes an active developer and the new instruction is dispatched without approving stale work', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const old = t.adapter.turns[1]; t.implement(old);
+    t.runtime.interruptTask(task.id, 'Use a clear explanatory comment before review.');
+    await until(() => t.adapter.turns.length === 3, 'replacement run');
+    assert.match(t.adapter.turns[2].input.prompt, /Use a clear explanatory comment/);
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.generation, 2, JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
+    old.finish(envelope({ action: 'approve', generation: 1, summary: 'stale' }));
+    assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');
+    t.decision(t.adapter.turns[2], 'review');
+    await until(() => t.adapter.turns.length === 4, 'review after replacement');
+    t.decision(t.adapter.turns[3], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status === 'Done', 'replacement accepted');
+  } finally { await t.close(); }
+});
+
+test('invalid PM plan is atomic and a second conversion of the same PM message does not duplicate tasks', async () => {
+  const t = setup();
+  try {
+    t.runtime.delegateViaPmInRoom('division', 'Build', true);
+    t.adapter.turns[0].finish(envelope({ tasks: [t.spec, { ...t.spec, key: 'b', agent: 'reviewer' }] }));
+    assert.equal(t.store.snapshot().state.tasks.filter(x => x.project === 'division').length, 0);
+    assert.match(t.store.roomMessages('division').at(-1)!.text, /PM plan needs attention/);
+    t.plan(); await until(() => t.adapter.turns.length >= 3, 'valid plan');
+    const message = t.store.roomMessages('division').find(m => m.senderRole === 'orchestrator' && m.delegatedTaskIds?.length)!;
+    const first = t.store.createAgentPlan('division', message.id, [t.spec], 'reviewer');
+    const second = t.store.createAgentPlan('division', message.id, [t.spec], 'reviewer');
+    assert.deepEqual(second.map(x => x.id), first.map(x => x.id));
+    assert.equal(t.store.snapshot().state.tasks.filter(x => x.project === 'division').length, 1);
+  } finally { await t.close(); }
+});
+
+test('PM can interrupt existing work from Kanban and issue scoped replacement prompts without duplicating tasks', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.runtime.interruptTask(task.id, '@pm Make this task the top priority and request a useful comment.');
+    await until(() => t.adapter.turns.length === 3, 'PM direction');
+    assert.match(t.adapter.turns[2].input.taskId, /^room:/);
+    t.adapter.turns[2].finish(envelope({ updates: [{ taskId: task.id, instruction: 'Add a useful comment and complete the greeting tests.', priority: 'High' }] }));
+    await until(() => t.adapter.turns.length === 4, 'PM replacement instruction');
+    const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.priority, 'High'); assert.equal(fresh.automation?.generation, 2);
+    assert.match(t.adapter.turns[3].input.prompt, /Add a useful comment/);
+    assert.equal(t.store.snapshot().state.tasks.filter(x => x.project === 'division').length, 1);
+    const replacement = fresh.messages.find(m => m.text === 'Add a useful comment and complete the greeting tests.')!;
+    assert.equal(replacement.authorAgentId, 'pm');
+  } finally { await t.close(); }
+});
+
+test('multiple PM tasks retain their full prompts and dependency keys are resolved against actual task IDs', async () => {
+  const t = setup();
+  try {
+    t.runtime.delegateViaPmInRoom('division', 'Build independent modules then integrate', true);
+    t.adapter.turns[0].finish(envelope({ tasks: [{ ...t.spec, dependsOn: ['b'] }, { ...t.spec, key: 'b', title: 'Dependency first' }] }));
+    const tasks = t.store.snapshot().state.tasks.filter(x => x.project === 'division');
+    assert.equal(tasks.length, 2);
+    assert.deepEqual(tasks[0].dependencies, [tasks[1].id]);
+    assert.equal(tasks[0].description, t.spec.description);
+    assert.equal(tasks[1].description, t.spec.description);
+    await until(() => t.adapter.turns.length === 2, 'dependency starts');
+    assert.equal(t.adapter.turns[1].input.taskId, tasks[1].id);
+  } finally { await t.close(); }
+});
+
+test('integration refuses a dirty linked repository and preserves its local changes', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'reviewer');
+    writeFileSync(join(t.repo, 'personal.txt'), 'Keep this local work.');
+    t.decision(t.adapter.turns[2], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase === 'blocked', 'integration blocked');
+    assert.equal(readFileSync(join(t.repo, 'personal.txt'), 'utf8'), 'Keep this local work.');
+    assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');
+    assert.throws(() => integrateReviewedTask(t.store.snapshot().state.tasks.find(x => x.id === task.id)!), /local changes/);
+  } finally { await t.close(); }
+});
+
+test('a reviewer cannot edit implementation and approve those edits as an independent review', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'reviewer');
+    writeFileSync(join(t.adapter.turns[2].input.cwd, 'greet.js'), 'export const greet = () => "changed by reviewer";');
+    t.decision(t.adapter.turns[2], 'approve');
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase, 'blocked');
+    assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');
+  } finally { await t.close(); }
+});
+
+test('an Automatic-mode goal addressed to PM does not trigger mentioned specialists directly in Team room', async () => {
+  const t = setup();
+  try {
+    t.runtime.postRoomMessage('division', '@pm Divide this between @backend and @frontend.', true);
+    assert.equal(t.adapter.turns.length, 1);
+    assert.match(t.adapter.turns[0].input.prompt, /PM Orchestrator/);
+  } finally { await t.close(); }
+});

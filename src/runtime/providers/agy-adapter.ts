@@ -150,6 +150,10 @@ export function parseAgyStreamLine(line: string): TurnEvent[] {
         const usageEvent = extractUsage(res.usage as Record<string, unknown>, { ...obj, ...res });
         if (usageEvent) events.push(usageEvent);
       }
+      if (Array.isArray(res.denied_actions) && res.denied_actions.length > 0) {
+        events.push({ type: 'error', message: 'Provider denied required tool permissions. Run coding tasks in the supported CLI sandbox or configure explicit provider permissions.' });
+        return events;
+      }
       const statusUpper = typeof res.status === 'string' ? res.status.toUpperCase() : '';
       const hasErrorStatus = statusUpper !== '' && statusUpper !== 'SUCCESS' && statusUpper !== 'OK';
       if (hasErrorStatus || Boolean(res.error) || res.finished_reason === 'error') {
@@ -173,6 +177,17 @@ export function parseAgyStreamLine(line: string): TurnEvent[] {
         events.push({ type: 'assistant', text: redactSecrets(res.response.trim()) });
       }
       return events;
+    }
+
+    if (eventName === 'step_update' && obj.step_update && typeof obj.step_update === 'object') {
+      const step = obj.step_update as Record<string, unknown>;
+      if (step.step_type === 'tool') {
+        const tool = step.tool_info as Record<string, unknown> | undefined;
+        const error = tool?.error as Record<string, unknown> | undefined;
+        if (step.state === 'ERROR' && typeof error?.message === 'string' && /permission|denied|not authorized/i.test(error.message)) events.push({ type: 'error', message: redactSecrets(error.message).slice(0, 1000) });
+        else events.push({ type: 'progress', summary: `tool: ${String(step.tool_name ?? 'working').slice(0, 120)}` });
+        return events;
+      }
     }
 
     if (eventName === 'error') {
@@ -354,6 +369,9 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
     const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
+    // Coding dispatch authorizes terminal work for this task only. Keep the CLI sandbox
+    // enabled and use a session-only grant rather than mutating account settings.
+    if (input.workflowMode !== 'plan') args.push('--sandbox', '--settings', JSON.stringify({ permissions: { allow: ['command(*)'] } }));
     if (input.model?.trim()) {
       args.push('--model', input.model.trim());
     }

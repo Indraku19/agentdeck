@@ -19,6 +19,7 @@ import type { QuotaFetcher } from './providers/agy-quota.ts';
 import { fetchAccountModels, fetchHttpProviderModels } from './providers/provider-models.ts';
 import type { ModelFetcher } from './providers/provider-models.ts';
 import { GroupRoomCoordinator } from './room.ts';
+import { AutonomyCoordinator } from './autonomy.ts';
 import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from '../server/store.ts';
 
@@ -43,6 +44,8 @@ export class WorkspaceRuntime {
   private readonly loginManager: OfficialLoginManager;
   private readonly checkRunner: CheckRunner;
   private readonly room: GroupRoomCoordinator;
+  private readonly autonomy: AutonomyCoordinator;
+  private readonly interruptedTasks = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
   private readonly liveQuota = new Map<string, LiveAccountQuota>();
   private readonly quotaInFlight = new Map<string, Promise<LiveAccountQuota>>();
@@ -50,6 +53,7 @@ export class WorkspaceRuntime {
   private readonly activeSchedulerProjects = new Set<string>();
   private readonly schedulerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly ticking = new Set<string>();
+  private closed = false;
   private lastTickAt: string | null = null;
   private lastSummary: string | null = null;
 
@@ -88,6 +92,16 @@ export class WorkspaceRuntime {
       deadlineMs: options.loginDeadlineMs,
       onStateChange: options.onRuntimeChange,
     });
+    this.autonomy = new AutonomyCoordinator({
+      store: this.store,
+      changed: version => this.onStateChange?.(version),
+      start: projectId => { this.startScheduler(projectId); },
+      dispatch: taskId => { this.dispatch({ taskId }); },
+      check: taskId => { this.runTaskCheck(taskId); },
+      interrupt: (taskId, text, authorAgentId) => { this.interruptTask(taskId, text, authorAgentId); },
+      accountBusy: accountId => this.room.isAccountBusy(accountId) || [...this.activeRuns.values()].some(r => r.summary.accountId === accountId),
+      slotsFree: () => this.activeRuns.size + this.room.runningCount() < 2,
+    });
     this.room = new GroupRoomCoordinator({
       store: this.store,
       adapter: this.adapter,
@@ -96,7 +110,15 @@ export class WorkspaceRuntime {
       isAccountBusyInTaskRun: (accountId) =>
         Array.from(this.activeRuns.values()).some((r) => r.summary.accountId === accountId),
       onStateChange: options.onStateChange,
-      onRuntimeChange: options.onRuntimeChange,
+      onRuntimeChange: () => { options.onRuntimeChange?.(); this.onWorkspaceChanged(); },
+      onAfterAgentReply: input => this.autonomy.onPlan(input),
+    });
+    queueMicrotask(() => {
+      if (this.closed) return;
+      const projects = this.store.snapshot().state.projects.filter(p => p.workflowMode === 'Automatic' && this.store.snapshot().state.tasks.some(t => t.project === p.id && t.automation && t.status !== 'Done'));
+      for (const project of projects) this.activeSchedulerProjects.add(project.id);
+      this.autonomy.resume();
+      this.onWorkspaceChanged();
     });
   }
 
@@ -618,7 +640,10 @@ export class WorkspaceRuntime {
     };
     this.activeRuns.set(runId, record);
 
-    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction);
+    const generation = prepared.task.automation?.generation;
+    const assignedAgent = this.store.snapshot().state.agents.find(a => a.id === prepared.task.agentId);
+    const agentInstructions = assignedAgent ? `\n\n## Assigned agent\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
+    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + this.autonomy.beforeTurn(prepared.task, prepared.cwd);
     try {
       record.handle = this.adapter.startTurn({
         runId,
@@ -694,7 +719,9 @@ export class WorkspaceRuntime {
               });
               this.onStateChange?.(nextVersion);
               this.onRuntimeChange?.();
-              if (outcome === 'completed' && this.activeSchedulerProjects.has(prepared.task.project)) {
+              if (!this.closed && outcome === 'completed' && prepared.task.automation) {
+                this.autonomy.onCompleted(prepared.task.id, generation, prepared.cwd, assistantText ?? '');
+              } else if (!this.closed && outcome === 'completed' && this.activeSchedulerProjects.has(prepared.task.project)) {
                 const freshSnap = this.store.snapshot();
                 const freshProj = freshSnap.state.projects.find((p) => p.id === prepared.task.project);
                 const freshRepo = freshProj?.repositories.find((r) => r.name === prepared.task.repo);
@@ -705,6 +732,10 @@ export class WorkspaceRuntime {
                     // Leave manual check available if check slots are busy.
                   }
                 }
+              }
+              if (!this.closed && ['failed', 'rate-limited'].includes(outcome) && prepared.task.automation) {
+                const task = this.store.snapshot().state.tasks.find(t => t.id === prepared.task.id);
+                if (task && task.automation?.generation === generation) this.autonomy.block(task, rateLimit?.message ?? errorMessage ?? 'Provider run failed.');
               }
               this.onWorkspaceChanged();
               this.room.pumpQueue();
@@ -733,6 +764,7 @@ export class WorkspaceRuntime {
   }
 
   dispatch(input: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): ActiveRunSummary {
+    if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
     if (this.activeRuns.size + this.room.runningCount() >= 2) {
       throw new DeckError('CAPACITY', 'Both agent slots (2/2) are currently running. Wait for a run to finish or stop one first.');
     }
@@ -752,6 +784,7 @@ export class WorkspaceRuntime {
   }
 
   dispatchParallel(items: Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }>): ActiveRunSummary[] {
+    if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
     if (!Array.isArray(items) || items.length < 1 || items.length > 2) {
       throw new DeckError('INVALID_COMMAND', 'Parallel dispatch accepts 1 or 2 instructions.');
     }
@@ -794,6 +827,7 @@ export class WorkspaceRuntime {
   }
 
   runTaskCheck(taskId: string, command?: string): CheckRun {
+    if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
     const snap = this.store.snapshot();
     const task = snap.state.tasks.find((t) => t.id === taskId);
     if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
@@ -813,6 +847,7 @@ export class WorkspaceRuntime {
       throw new DeckError('INVALID_COMMAND', 'Provide a check command or configure a default check command on the repository.');
     }
 
+    const generation = task.automation?.generation;
     const check = this.checkRunner.startCheck({
       taskId: task.id,
       projectId: proj.id,
@@ -823,6 +858,7 @@ export class WorkspaceRuntime {
         try {
           const nextVersion = this.store.finishCheckRun(result);
           this.onStateChange?.(nextVersion);
+          if (!this.closed) this.autonomy.onChecked(task.id, generation, result.status === 'passed');
         } catch {
           // Ignore DB errors during shutdown.
         }
@@ -834,6 +870,47 @@ export class WorkspaceRuntime {
     this.onStateChange?.(version);
     this.onRuntimeChange?.();
     return check;
+  }
+
+  interruptTask(taskId: string, text: string, authorAgentId?: string) {
+    if (!text.trim() || text.length > 16000) throw new DeckError('INVALID_COMMAND', 'Provide an instruction of at most 16000 characters.');
+    let task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
+    if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+    const pm = this.store.snapshot().state.agents.find(a => a.active && a.role === 'orchestrator');
+    if (pm && new RegExp(`^@${pm.handle}\\b`, 'i').test(text.trim())) {
+      this.room.stopAgentTurns(task.project, pm.id);
+      return this.room.postUserMessage({ projectId: task.project, text: `@${pm.handle} Human direction for ${task.id}: ${text.replace(/^@[^ ]+\s*/, '')}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
+    }
+    const command = (action: WorkspaceCommand) => {
+      const result = this.store.command({ id: randomUUID(), baseVersion: this.store.snapshot().version, action });
+      this.onStateChange?.(result.version);
+    };
+    if (task.status === 'Done') {
+      command({ type: 'task.move', taskId, status: 'Backlog' });
+      if (task.automation && task.agentId !== task.automation.developerAgentId) command({ type: 'handoff.approve', taskId, agentId: task.automation.developerAgentId, text: 'Human reopened the task for new implementation work.' });
+      task = this.store.snapshot().state.tasks.find(t => t.id === taskId)!;
+    }
+    if (task.automation) {
+      const reviewing = task.agentId === task.automation.reviewerAgentId;
+      const next = { ...task.automation, generation: task.automation.generation + 1, round: 0, verdict: undefined, integratedCommit: undefined, worktreeFingerprint: reviewing ? task.automation.worktreeFingerprint : undefined, summary: text.trim().slice(0, 4000), phase: reviewing ? 'reviewing' as const : 'implementing' as const };
+      const version = this.store.updateAutomation(task.id, next, 'Human interrupted this task. Earlier results are superseded.', { resetChecks: true, resetConversation: true });
+      this.onStateChange?.(version);
+    }
+    for (const message of task.messages.filter(m => m.delivery === 'queued')) command({ type: 'instruction.cancel', instructionId: message.id });
+    if (task.status === 'Done') command({ type: 'task.move', taskId, status: 'Backlog' });
+    command({ type: 'instruction.queue', taskId, text: text.trim() });
+    if (authorAgentId) {
+      const message = this.store.snapshot().state.tasks.find(t => t.id === taskId)?.messages.at(-1);
+      if (message) { const version = this.store.attributeInstruction(taskId, message.id, authorAgentId); this.onStateChange?.(version); }
+    }
+    this.interruptedTasks.add(taskId);
+    for (const check of this.checkRunner.activeSummaries().filter(c => c.taskId === taskId)) this.checkRunner.stopCheck(check.checkId);
+    for (const run of [...this.activeRuns.values()].filter(r => r.summary.taskId === taskId)) this.stopRun(run.summary.runId);
+    task = this.store.snapshot().state.tasks.find(t => t.id === taskId)!;
+    if (task.automation && task.status === 'Review' && task.automation.phase !== 'reviewing') command({ type: 'task.move', taskId, status: 'Ready' });
+    this.autonomy.announce(task.project, `${authorAgentId ? 'PM' : 'Human'} direction for ${task.id}: ${text.trim()}`, [task.id]);
+    this.onWorkspaceChanged();
+    return { queued: true, interrupted: true };
   }
 
   stopCheck(checkId: string): { stopped: boolean; checkId: string } {
@@ -861,7 +938,8 @@ export class WorkspaceRuntime {
 
     const usedAccounts = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.accountId));
     const usedCwds = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.cwd));
-    let freeSlots = Math.max(0, 2 - this.activeRuns.size);
+    for (const turn of this.room.activeSummaries().filter(t => t.state === 'running')) usedAccounts.add(turn.accountId);
+    let freeSlots = Math.max(0, 2 - this.activeRuns.size - this.room.runningCount());
 
     const runStoreCommand = (action: WorkspaceCommand) => {
       const baseVersion = this.store.snapshot().version;
@@ -958,6 +1036,11 @@ export class WorkspaceRuntime {
         }
         const autoPrompt = `Execute task ${refreshedTask.id}: ${refreshedTask.title}\n\n${refreshedTask.description}\n\nAcceptance criteria:\n${refreshedTask.acceptance.map((a) => `- ${a}`).join('\n')}`;
         const queuedRes = runStoreCommand({ type: 'instruction.queue', taskId: refreshedTask.id, text: autoPrompt });
+        if (refreshedTask.automation) {
+          const pm = latestSnap.state.agents.find(a => a.active && a.role === 'orchestrator');
+          const message = queuedRes.state.tasks.find(t => t.id === task.id)?.messages.at(-1);
+          if (pm && message) { const version = this.store.attributeInstruction(task.id, message.id, pm.id); this.onStateChange?.(version); }
+        }
         const afterQueue = queuedRes.state.tasks.find((t) => t.id === refreshedTask.id)!;
         queuedMsg = [...afterQueue.messages].reverse().find((m) => m.delivery === 'queued');
         if (queuedMsg) queuedTaskIds.push(refreshedTask.id);
@@ -1004,6 +1087,7 @@ export class WorkspaceRuntime {
   }
 
   startScheduler(projectId: string): WorkflowStepResult {
+    if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
@@ -1011,6 +1095,7 @@ export class WorkspaceRuntime {
       throw new DeckError('INVALID_COMMAND', 'Set the project workflow mode to Automatic before starting the scheduler.');
     }
     this.activeSchedulerProjects.add(projectId);
+    this.autonomy.resume();
     const result = this.runWorkflowStep(projectId);
     return result;
   }
@@ -1026,6 +1111,13 @@ export class WorkspaceRuntime {
   }
 
   onWorkspaceChanged() {
+    if (this.closed) return;
+    this.autonomy.pumpReviews();
+    for (const taskId of this.interruptedTasks) {
+      const task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
+      if (!task || !task.messages.some(m => m.delivery === 'queued')) { this.interruptedTasks.delete(taskId); continue; }
+      try { this.dispatch({ taskId }); this.interruptedTasks.delete(taskId); } catch { /* Wait for the stopped process/account slot. */ }
+    }
     if (this.activeSchedulerProjects.size === 0) return;
     const snap = this.store.snapshot();
     let changed = false;
@@ -1102,7 +1194,8 @@ export class WorkspaceRuntime {
     return version;
   }
 
-  close() {
+  async close() {
+    this.closed = true;
     this.loginManager.close();
     this.checkRunner.close();
     this.room.close();
@@ -1115,6 +1208,8 @@ export class WorkspaceRuntime {
       active.stopping = true;
       active.handle.stop();
     }
+    const deadline = Date.now() + 5000;
+    while (this.activeRuns.size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
     this.activeRuns.clear();
   }
 }

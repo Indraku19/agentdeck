@@ -160,6 +160,7 @@ export function BoardHeader({
         </div>
       </div>
 
+      {currentWorkflowMode === "Automatic" && <p className="hint-inline">PM delegates · Developers implement · Reviewers approve · Approved changes merge locally</p>}
       <div className="board-toolbar">
         <label className="board-search">
           <Search size={13} />

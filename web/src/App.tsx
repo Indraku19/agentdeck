@@ -82,6 +82,7 @@ export function App() {
     completeAccountLogin,
     cancelAccountLogin,
     dispatchInstruction,
+    interruptTask,
     dispatchParallel,
     stopRun,
     fetchRoomMessages,
@@ -783,11 +784,10 @@ export function App() {
       setToast("Assign an account in Overview first.");
       return false;
     }
-    if (current.blocked) {
-      setToast(
-        "This task is blocked. Review a handoff or clear the blocker first.",
-      );
-      return false;
+    if (current.automation || runtime.activeRuns.some(r => r.taskId === current.id) || /^@pm\b/i.test(text.trim())) {
+      const ok = await interruptTask(current.id, text);
+      if (ok) setToast(/^@pm\b/i.test(text.trim()) ? "Direction sent to PM." : "Human instruction sent. Earlier work is superseded.");
+      return ok;
     }
     const res = await execute({
       type: "instruction.queue",
@@ -869,7 +869,7 @@ export function App() {
           connection={connection}
           saving={saving}
           runtimeConnected={runtime.connected}
-          activeRunsCount={runtime.activeRuns.length}
+          activeRunsCount={runtime.activeRuns.length + runtime.activeRoomTurns.filter(t => t.state === "running").length}
           maxConcurrency={runtime.maxConcurrency}
           onReconnect={reconnect}
           onOpenAgentsModal={() => setDialog("agents")}

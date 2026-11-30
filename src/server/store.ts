@@ -8,6 +8,7 @@ import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initia
 import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, RoomMessage, TaskChanges, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 import { applyCommand } from './domain.ts';
+import type { AgentTaskSpec } from '../runtime/agent-protocol.ts';
 import type { RuntimeContext } from './domain.ts';
 import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from '../fs/git.ts';
 import { indexProjectRepositories } from '../fs/indexer.ts';
@@ -209,6 +210,30 @@ export class WorkspaceStore {
         try { this.db.exec('ROLLBACK'); } catch {}
         throw error;
       }
+    }
+
+    // A crashed service must not leave fake busy tasks or silently replay uncertain work.
+    const staleDispatches = this.db.prepare("SELECT id,data FROM workspace_dispatches WHERE state IN ('running','dispatching')").all() as { id: string; data: string }[];
+    if (staleDispatches.length) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const snap = this.readSnapshot();
+        for (const row of staleDispatches) {
+          const dispatch = JSON.parse(row.data) as Dispatch;
+          this.db.prepare("UPDATE workspace_dispatches SET state='unknown',data=? WHERE id=?").run(JSON.stringify({ ...dispatch, state: 'unknown', reason: 'unknown', finishedAt: new Date().toISOString() }), row.id);
+          const task = snap.state.tasks.find(t => t.id === dispatch.taskId);
+          if (!task) continue;
+          const message = task.messages.find(m => m.id === row.id);
+          if (message) message.delivery = 'unknown';
+          if (task.status === 'In progress') task.status = 'Ready';
+          if (task.automation) {
+            task.automation = { ...task.automation, generation: task.automation.generation + 1, phase: 'blocked', verdict: undefined, summary: 'Service restarted during agent work. Inspect and send a new instruction to resume.' };
+            task.blocked = task.automation.summary;
+          }
+        }
+        this.write(snap.state, snap.version + 1);
+        this.db.exec('COMMIT');
+      } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
     }
 
     this.db.exec(`CREATE TRIGGER IF NOT EXISTS prevent_context_packet_update
@@ -505,6 +530,90 @@ export class WorkspaceStore {
     }
   }
 
+  createAgentPlan(projectId: string, messageId: string, specs: AgentTaskSpec[], reviewerId: string): Task[] {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const row = this.db.prepare('SELECT data FROM workspace_room_messages WHERE id=? AND project_id=?').get(messageId, projectId) as { data: string } | undefined;
+      if (!row) throw new DeckError('NOT_FOUND', 'PM message not found.');
+      const message = JSON.parse(row.data) as RoomMessage;
+      if (message.senderRole !== 'orchestrator' || message.delivery !== 'completed') throw new DeckError('INVALID_COMMAND', 'Only a completed PM plan can create autonomous tasks.');
+      if (message.delegatedTaskIds?.length) { this.db.exec('COMMIT'); return snap.state.tasks.filter(t => message.delegatedTaskIds!.includes(t.id)); }
+      let state = snap.state;
+      const created = new Map<string, Task>();
+      for (const spec of specs) {
+        const agent = state.agents.find(a => a.handle === spec.agent && a.active && ['developer', 'custom'].includes(a.role));
+        if (!agent) throw new DeckError('AGENT_NOT_FOUND', `Assign implementation to an active developer: @${spec.agent}.`);
+        const prior = new Set(state.tasks.map(t => t.id));
+        state = applyCommand(state, { type: 'task.create', project: projectId, title: spec.title, repo: spec.repo, account: agent.accountId, agentId: agent.id }, randomUUID()).state;
+        const task = state.tasks.find(t => !prior.has(t.id))!;
+        task.description = spec.description;
+        task.acceptance = [...spec.acceptance];
+        task.tags = ['PM delegated'];
+        task.automation = { developerAgentId: agent.id, reviewerAgentId: reviewerId, generation: 1, round: 0, phase: 'implementing' };
+        created.set(spec.key, task);
+      }
+      for (const spec of specs) {
+        const task = state.tasks.find(t => t.id === created.get(spec.key)!.id)!;
+        task.dependencies = spec.dependsOn.map(key => created.get(key)!.id);
+      }
+      const ids = [...created.values()].map(t => t.id);
+      message.delegatedTaskIds = ids;
+      this.db.prepare('UPDATE workspace_room_messages SET data=? WHERE id=?').run(JSON.stringify(message), messageId);
+      const now = new Date().toISOString();
+      state.activity.unshift({ id: randomUUID(), title: 'PM delegated work', detail: `${projectId} · ${ids.length} autonomous tasks`, time: now });
+      state.activity.length = Math.min(state.activity.length, 200);
+      this.write(state, snap.version + 1);
+      this.db.exec('COMMIT');
+      return state.tasks.filter(t => ids.includes(t.id));
+    } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+
+  attributeInstruction(taskId: string, instructionId: string, agentId: string): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const message = snap.state.tasks.find(t => t.id === taskId)?.messages.find(m => m.id === instructionId);
+      if (!message || !snap.state.agents.some(a => a.id === agentId)) throw new DeckError('INVALID_COMMAND', 'Instruction author not found.');
+      message.authorAgentId = agentId;
+      message.role = 'system';
+      const version = snap.version + 1;
+      this.write(snap.state, version);
+      this.db.exec('COMMIT');
+      return version;
+    } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+
+  /** Internal coordinator state; never accepted as a public command patch. */
+  updateAutomation(taskId: string, automation: Task['automation'], detail: string, options: { resetChecks?: boolean; resetConversation?: boolean; reviewAssignment?: string } = {}): number {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot();
+      const task = snap.state.tasks.find(t => t.id === taskId);
+      if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+      task.automation = automation;
+      if (options.resetChecks) task.checks = 0;
+      if (options.resetConversation) task.conversationId = undefined;
+      if (options.reviewAssignment) {
+        const reviewer = snap.state.agents.find(a => a.id === options.reviewAssignment && a.active && a.role === 'reviewer');
+        if (!reviewer || task.status !== 'Review') throw new DeckError('INVALID_COMMAND', 'Review handoff requires a reviewer and a task in Review.');
+        task.agentId = reviewer.id;
+        task.account = reviewer.accountId;
+        task.conversationId = undefined;
+      }
+      if (automation?.phase === 'blocked') task.blocked = detail;
+      else task.blocked = undefined;
+      const now = new Date().toISOString();
+      task.messages.push({ id: randomUUID(), role: 'system', text: detail, revision: task.contextRevision, time: now });
+      snap.state.activity.unshift({ id: randomUUID(), title: 'Agent coordination', detail: `${task.id} · ${detail}`, time: now });
+      snap.state.activity.length = Math.min(snap.state.activity.length, 200);
+      const version = snap.version + 1;
+      this.write(snap.state, version);
+      this.db.exec('COMMIT');
+      return version;
+    } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+
   markDispatchRunning(dispatchId: string, taskId: string, startedAt: string): number {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -604,6 +713,7 @@ export class WorkspaceStore {
           task.messages.push({
             id: randomUUID(),
             role: 'agent',
+            authorAgentId: task.agentId ?? undefined,
             account: params.accountId,
             text: redactSecrets(params.assistantText),
             revision: params.revision,
@@ -966,12 +1076,13 @@ export class WorkspaceStore {
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
     const repoEntry = proj.repositories.find(r => r.name === task.repo);
     if (task.worktree) {
-      return inspectWorktreeChanges({
+      const changes = inspectWorktreeChanges({
         taskId: task.id,
         worktreePath: task.worktree.path,
         repoPath: task.worktree.repoPath,
         baseBranch: repoEntry?.defaultBranch,
       });
+      return { ...changes, merged: Boolean(task.automation?.integratedCommit) };
     }
     return {
       taskId: task.id,

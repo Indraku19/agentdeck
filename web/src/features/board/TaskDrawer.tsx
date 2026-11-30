@@ -328,6 +328,7 @@ export function TaskDrawer({
                   Account changes on active conversations require an explicit handoff.
                 </p>
               )}
+            {current.automation && <p className="hint-inline">Division workflow · {current.automation.phase} · review round {current.automation.round}</p>}
             <div className="brief-heading">
               <h3>Description</h3>
               <button
@@ -600,7 +601,7 @@ export function TaskDrawer({
               <>
                 <div className="unmerged">
                   <GitBranch size={15} />
-                  {taskChanges.branch} · Not merged · isolated worktree
+                  {taskChanges.branch} · {taskChanges.merged ? "Integrated" : "Not merged"} · isolated worktree
                   {taskChanges.commitsAhead > 0
                     ? ` · ${taskChanges.commitsAhead} commit${taskChanges.commitsAhead === 1 ? "" : "s"} ahead`
                     : ""}

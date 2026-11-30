@@ -32,6 +32,7 @@ export function RoomDelegateModal({
       description="@pm splits this goal and tags developers in Team room."
     >
       <form
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           void onSubmit();
