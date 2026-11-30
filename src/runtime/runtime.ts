@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { Cmux } from '../cli/cmux.ts';
 import { executable } from '../core/doctor.ts';
 import { DeckError } from '../core/errors.ts';
@@ -456,7 +457,7 @@ export class WorkspaceRuntime {
     const paths = prepareProfile(this.store.root, account.profileId);
     let command: string;
     if (provider === 'claude') {
-      const claudeBinary = this.claudePath ?? executable('claude') ?? `${process.env.HOME ?? '/Users/indra'}/.local/bin/claude`;
+      const claudeBinary = this.claudePath ?? executable('claude') ?? `${process.env.HOME ?? homedir()}/.local/bin/claude`;
       command = providerLoginCommand(this.store.root, account.profileId, claudeBinary, ['auth', 'login'], { cwd: paths.workspace });
     } else if (provider === 'codex') {
       const codexBinary = this.codexPath ?? executable('codex') ?? '/opt/homebrew/bin/codex';
