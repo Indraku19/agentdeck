@@ -175,7 +175,7 @@ export function App() {
   const [loginModalError, setLoginModalError] = useState("");
   const [loginLaunch, setLoginLaunch] = useState<LoginLaunchResult | null>(null);
 
-  const [handoffAccount, setHandoffAccount] = useState<AccountId>("work");
+  const [handoffAgentId, setHandoffAgentId] = useState("");
   const [handoffText, setHandoffText] = useState("");
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [contextPacket, setContextPacket] = useState<ContextPacket | null>(null);
@@ -744,9 +744,16 @@ export function App() {
   function openHandoff(task: Task) {
     const rev = state.contextRevisions[task.project] ?? 1;
     const proj = state.projects.find((item) => item.id === task.project) ?? p;
-    const nextAcc =
-      state.accounts.find((a) => a.id !== task.account)?.id ?? defaultPrimaryAccount;
-    setHandoffAccount(nextAcc);
+    const eligible = state.agents.filter((ag) => ag.id !== task.agentId);
+    const nextAgent =
+      (task.blocked === "Account limit"
+        ? eligible.find((ag) => ag.active && ag.accountId !== task.account) ??
+          eligible.find((ag) => ag.accountId !== task.account)
+        : undefined) ??
+      eligible.find((ag) => ag.active && ag.accountId !== task.account) ??
+      eligible.find((ag) => ag.active) ??
+      eligible[0];
+    setHandoffAgentId(nextAgent?.id ?? "");
     setHandoffText(
       `Goal: ${task.title}\n\nProject: ${proj.name}\nRepository: ${task.repo}\nContext revision: ${rev}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
     );
@@ -754,17 +761,20 @@ export function App() {
   }
 
   async function confirmHandoff() {
-    if (!current || saving || !handoffText.trim()) return;
+    if (!current || saving || !handoffAgentId || !handoffText.trim()) return;
+    const destAgent = state.agents.find((ag) => ag.id === handoffAgentId);
+    if (!destAgent) return;
     const res = await execute({
       type: "handoff.approve",
       taskId: current.id,
-      account: handoffAccount,
+      agentId: destAgent.id,
+      account: destAgent.accountId,
       text: handoffText.trim(),
     });
     if (!res.ok) return;
     setDialog(null);
     setTab("Conversation");
-    setToast("Handoff approved.");
+    setToast(`Handoff approved for @${destAgent.handle}.`);
   }
 
   async function sendMessage(text: string): Promise<boolean> {
@@ -1148,6 +1158,7 @@ export function App() {
         currentProject={currentProject}
         project={p}
         accounts={state.accounts}
+        agents={state.agents}
         tasks={state.tasks}
         taskProjectRevision={taskProjectRevision}
         runtime={runtime}
@@ -1164,7 +1175,7 @@ export function App() {
         effectivePlannerAccount={effectivePlannerAccount}
         drafts={drafts}
         defaultPrimaryAccount={defaultPrimaryAccount}
-        handoffAccount={handoffAccount}
+        handoffAgentId={handoffAgentId}
         handoffText={handoffText}
         onClose={() => setDialog(null)}
         onEditDescriptionChange={setEditDescription}
@@ -1180,7 +1191,7 @@ export function App() {
         onGeneratePlan={generatePlan}
         onDraftsChange={setDrafts}
         onApprovePlan={approvePlan}
-        onHandoffAccountChange={setHandoffAccount}
+        onHandoffAgentChange={setHandoffAgentId}
         onHandoffTextChange={setHandoffText}
         onConfirmHandoff={confirmHandoff}
         onExecute={execute}

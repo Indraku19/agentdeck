@@ -25,7 +25,7 @@ export type WorkspaceCommand =
   | { type: 'task.worktree.remove'; taskId: string; force?: boolean }
   | { type: 'instruction.cancel'; instructionId: string }
   | { type: 'instruction.queue'; taskId: string; text: string }
-  | { type: 'handoff.approve'; taskId: string; account: AccountId; text: string }
+  | { type: 'handoff.approve'; taskId: string; account?: AccountId; agentId?: string; text: string }
   | { type: 'context.publish'; project: string }
   | {
       type: 'context.update';

@@ -553,24 +553,48 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'handoff.approve': {
       const task = requireTask(command.taskId);
-      const destAcc = requireAccount(command.account);
-      if (task.account === command.account) throw new DeckError('SAME_ACCOUNT', 'Choose a different account for this handoff.');
       if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen the task before preparing a handoff.');
       if (task.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')) {
-        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel or wait for this task’s active/queued instructions before changing its account.');
+        throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel or wait for this task’s active/queued instructions before handing off.');
       }
+
+      const destAgent = command.agentId ? requireAgent(command.agentId) : null;
+      const destAccId = destAgent ? destAgent.accountId : command.account;
+      if (!destAccId) throw new DeckError('ACCOUNT_REQUIRED', 'Destination agent or account is required.');
+      const destAcc = requireAccount(destAccId);
+
+      if (destAgent) {
+        if (task.agentId === destAgent.id) {
+          throw new DeckError('SAME_ACCOUNT', 'Choose a different agent for this handoff.');
+        }
+      } else if (task.account === destAcc.id) {
+        throw new DeckError('SAME_ACCOUNT', 'Choose a different account for this handoff.');
+      }
+
       const context = buildContext(state, task, runtimeContext?.indexedSources);
       effects.contexts.push(context);
-      task.messages.push({ id: commandId, role: 'system', account: command.account, text: `Handoff context approved for ${providerDisplayName(destAcc.provider)} · ${destAcc.name}. A fresh conversation will start on this account without copying native history.\n\n${command.text}`, revision: context.revision, time: now, delivery: 'context-approved', contextId: context.id });
-      task.account = command.account;
-      task.agentId = null;
+      const targetLabel = destAgent
+        ? `@${destAgent.handle} (${destAgent.name} · ${providerDisplayName(destAcc.provider)} · ${destAcc.name})`
+        : `${providerDisplayName(destAcc.provider)} · ${destAcc.name}`;
+      task.messages.push({
+        id: commandId,
+        role: 'system',
+        account: destAcc.id,
+        text: `Handoff context approved for ${targetLabel}. A fresh conversation will start on this ${destAgent ? 'agent' : 'account'} without copying native history.\n\n${command.text}`,
+        revision: context.revision,
+        time: now,
+        delivery: 'context-approved',
+        contextId: context.id,
+      });
+      task.account = destAcc.id;
+      task.agentId = destAgent ? destAgent.id : null;
       task.blocked = undefined;
       task.conversationId = undefined;
       task.contextRevision = context.revision;
       if (task.status !== 'Backlog') {
         task.status = task.dependencies.some(id => state.tasks.find(t => t.id === id)?.status !== 'Done') ? 'Backlog' : 'Ready';
       }
-      activity('Handoff context approved', `${task.id} · ${destAcc.name}`);
+      activity('Handoff context approved', `${task.id} · ${destAgent ? `@${destAgent.handle}` : destAcc.name}`);
       break;
     }
     case 'context.publish': {

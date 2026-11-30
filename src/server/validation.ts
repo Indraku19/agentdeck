@@ -591,9 +591,19 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'instruction.queue':
       keys(data, ['type', 'taskId', 'text']);
       return { type, taskId: text(data.taskId, 80), text: text(data.text, 32000) };
-    case 'handoff.approve':
-      keys(data, ['type', 'taskId', 'text', 'account']);
-      return { type, taskId: text(data.taskId, 80), text: text(data.text, 32000), account: account(data.account)! };
+    case 'handoff.approve': {
+      keys(data, ['type', 'taskId', 'text', 'account', 'agentId']);
+      const destAccount = data.account !== undefined && data.account !== null ? account(data.account)! : undefined;
+      const destAgentId = data.agentId !== undefined && data.agentId !== null ? parseAgentId(data.agentId)! : undefined;
+      if (!destAccount && !destAgentId) invalid('Provide a destination agent or account for handoff.');
+      return {
+        type,
+        taskId: text(data.taskId, 80),
+        text: text(data.text, 32000),
+        ...(destAccount ? { account: destAccount } : {}),
+        ...(destAgentId ? { agentId: destAgentId } : {}),
+      };
+    }
     case 'context.publish':
       keys(data, ['type', 'project']);
       return { type, project: projectId(data.project) };
