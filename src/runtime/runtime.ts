@@ -5,8 +5,9 @@ import { executable } from '../core/doctor.ts';
 import { DeckError } from '../core/errors.ts';
 import { candidateCommand, providerLoginCommand, shellQuote } from '../cli/poc.ts';
 import { prepareProfile, profilePaths } from '../core/profiles.ts';
-import type { AccountModelsResponse, ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginMethod, LoginSessionState, ProviderCapability, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/types/commands.ts';
-import { providerDisplayName } from '../../shared/types/workspace.ts';
+import { readAccountApiKey, saveAccountApiKey } from '../core/secrets.ts';
+import type { AccountModelsResponse, ActiveRunSummary, CheckRun, LiveAccountQuota, LoginLaunchResult, LoginMethod, LoginSessionState, ProviderCapability, ProviderModelOption, RoomMessage, RuntimeStatus, WorkspaceCommand, WorkflowStepResult } from '../../shared/types/commands.ts';
+import { isApiKeyProvider, providerDisplayName } from '../../shared/types/workspace.ts';
 import type { AccountProvider, Project, Task, WorkflowMode } from '../../shared/types/workspace.ts';
 import { formatTurnPrompt } from './providers/agy-adapter.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
@@ -14,7 +15,7 @@ import { CheckRunner } from './checks.ts';
 import { OfficialLoginManager } from './providers/agy-login.ts';
 import { fetchLiveAccountQuota } from './providers/agy-quota.ts';
 import type { QuotaFetcher } from './providers/agy-quota.ts';
-import { fetchAccountModels } from './providers/provider-models.ts';
+import { fetchAccountModels, fetchHttpProviderModels } from './providers/provider-models.ts';
 import type { ModelFetcher } from './providers/provider-models.ts';
 import { GroupRoomCoordinator } from './room.ts';
 import type { QueuedAgentInfo } from './room.ts';
@@ -34,6 +35,7 @@ export class WorkspaceRuntime {
   private readonly codexPath?: string | null;
   private readonly quotaFetcher: QuotaFetcher;
   private readonly modelFetcher: ModelFetcher;
+  private readonly fetchFn?: typeof fetch;
   private readonly cmuxFactory?: (binary: string) => Cmux;
   private readonly onStateChange?: (version: number) => void;
   private readonly onRuntimeChange?: () => void;
@@ -58,6 +60,7 @@ export class WorkspaceRuntime {
     codexPath?: string | null;
     quotaFetcher?: QuotaFetcher;
     modelFetcher?: ModelFetcher;
+    fetchFn?: typeof fetch;
     loginDeadlineMs?: number;
     checkTimeoutMs?: number;
     cmuxFactory?: (binary: string) => Cmux;
@@ -71,6 +74,7 @@ export class WorkspaceRuntime {
     this.codexPath = options.codexPath;
     this.quotaFetcher = options.quotaFetcher ?? fetchLiveAccountQuota;
     this.modelFetcher = options.modelFetcher ?? fetchAccountModels;
+    this.fetchFn = options.fetchFn;
     this.cmuxFactory = options.cmuxFactory;
     this.onStateChange = options.onStateChange;
     this.onRuntimeChange = options.onRuntimeChange;
@@ -125,6 +129,22 @@ export class WorkspaceRuntime {
         loginSupported: false,
         execSupported: false,
       },
+      'openai-compat': {
+        provider: 'openai-compat',
+        available: true,
+        version: null,
+        cli: 'http',
+        loginSupported: false,
+        execSupported: true,
+      },
+      'anthropic-compat': {
+        provider: 'anthropic-compat',
+        available: true,
+        version: null,
+        cli: 'http',
+        loginSupported: false,
+        execSupported: true,
+      },
     };
   }
 
@@ -137,15 +157,15 @@ export class WorkspaceRuntime {
     const readyAccounts = confirmedAccounts.filter((a) => providers[a.provider]?.available);
     const anyCliAvailable = providers.antigravity.available || providers.claude.available || providers.codex.available;
     const connected = readyAccounts.length > 0;
-    const mode = connected ? (this.adapter.mode === 'claude-print' || this.adapter.mode === 'codex-exec' ? 'multi-provider' : this.adapter.mode) : 'standby';
+    const mode = connected ? (this.adapter.mode === 'claude-print' || this.adapter.mode === 'codex-exec' || this.adapter.mode === 'http-api' ? 'multi-provider' : this.adapter.mode) : 'standby';
 
     let reason: string;
-    if (!anyCliAvailable) {
-      reason = 'No supported provider CLI (agy, claude, or codex) was detected on this machine. Instructions remain queued.';
+    if (!anyCliAvailable && confirmedAccounts.length === 0) {
+      reason = 'No CLI detected and no API key account confirmed yet. Sign in or add an API key in Accounts.';
     } else if (confirmedAccounts.length === 0) {
-      reason = 'Provider CLI detected, but no account login is confirmed yet. Sign in with Gemini, Claude, or Codex in Accounts.';
+      reason = 'Provider CLI detected, but no account login or API key is confirmed yet in Accounts.';
     } else if (readyAccounts.length === 0) {
-      reason = 'Confirmed accounts are waiting for their matching provider CLI to become available on this machine.';
+      reason = 'Confirmed accounts are waiting for their matching provider runtime to become available.';
     } else {
       reason = `Runtime ready (${mode}) · ${readyAccounts.length} ready account${readyAccounts.length === 1 ? '' : 's'} · max 2 concurrent slots.`;
     }
@@ -237,21 +257,140 @@ export class WorkspaceRuntime {
 
   async listAccountModels(accountId: string): Promise<AccountModelsResponse> {
     const account = this.resolveAccount(accountId);
-    const cacheKey = `${account.id}:${account.provider}:${account.authState}`;
+    const modelsSig = (account.availableModels ?? []).join(',');
+    const cacheKey = `${account.id}:${account.provider}:${account.authState}:${account.baseUrl ?? ''}:${modelsSig}`;
     const cached = this.modelsCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.value;
     }
+    const storedApiKey = isApiKeyProvider(account.provider)
+      ? readAccountApiKey(this.store.root, account.id)
+      : null;
     const value = await this.modelFetcher({
       dataRoot: this.store.root,
       accountId: account.id,
       profileId: account.profileId,
       provider: account.provider,
+      baseUrl: account.baseUrl,
+      apiKey: storedApiKey,
+      availableModels: account.availableModels,
       agyPath: this.agyPath,
       codexPath: this.codexPath,
+      fetchFn: this.fetchFn,
     });
     this.modelsCache.set(cacheKey, { value, expiresAt: Date.now() + 5 * 60_000 });
     return value;
+  }
+
+  async configureAccountApiKey(
+    accountId: string,
+    input: { apiKey?: string; baseUrl?: string | null; availableModels?: string[]; verify?: boolean },
+  ) {
+    const existing = this.resolveAccount(accountId);
+    if (!isApiKeyProvider(existing.provider)) {
+      throw new DeckError('INVALID_COMMAND', 'API key configuration is only supported on API key providers.');
+    }
+    const nextBaseUrl = input.baseUrl !== undefined ? input.baseUrl : (existing.baseUrl ?? null);
+    const effectiveKey = input.apiKey ?? readAccountApiKey(this.store.root, existing.id);
+
+    let probedModels: ProviderModelOption[] | undefined;
+    if (input.verify && nextBaseUrl) {
+      try {
+        probedModels = await fetchHttpProviderModels({
+          provider: existing.provider,
+          baseUrl: nextBaseUrl,
+          apiKey: effectiveKey,
+          fetchFn: this.fetchFn,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new DeckError('INVALID_COMMAND', `Could not connect to provider endpoint: ${msg}`);
+      }
+    }
+
+    const hint = input.apiKey
+      ? saveAccountApiKey(this.store.root, existing.id, input.apiKey)
+      : (existing.apiKeyHint ?? null);
+
+    const nextModels =
+      input.availableModels !== undefined
+        ? input.availableModels
+        : existing.availableModels && existing.availableModels.length > 0
+          ? existing.availableModels
+          : probedModels?.map((m) => m.id);
+
+    let snap = this.store.snapshot();
+    const labelNeedsUpdate =
+      existing.email.includes('(unverified profile)') || existing.email.includes('(API key pending)');
+    const patchAction: WorkspaceCommand = {
+      type: 'account.update',
+      accountId: existing.id,
+      authMode: 'api-key',
+      ...(nextBaseUrl !== undefined ? { baseUrl: nextBaseUrl } : {}),
+      ...(hint !== undefined ? { apiKeyHint: hint } : {}),
+      ...(nextModels !== undefined ? { availableModels: nextModels } : {}),
+      ...(labelNeedsUpdate && nextBaseUrl ? { label: nextBaseUrl } : {}),
+    };
+    snap = this.store.command({ id: randomUUID(), baseVersion: snap.version, action: patchAction });
+
+    if (hint || (nextBaseUrl && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/i.test(nextBaseUrl))) {
+      snap = this.store.command({
+        id: randomUUID(),
+        baseVersion: snap.version,
+        action: {
+          type: 'account.auth.set',
+          accountId: existing.id,
+          authState: 'user-confirmed',
+          provider: existing.provider,
+          cliVersion: 'http-api',
+          note: hint ? `API key configured (${hint})` : 'Local HTTP endpoint configured',
+        },
+      });
+    }
+
+    for (const key of Array.from(this.modelsCache.keys())) {
+      if (key.startsWith(`${existing.id}:`)) {
+        this.modelsCache.delete(key);
+      }
+    }
+    this.onStateChange?.(snap.version);
+    this.onRuntimeChange?.();
+    return {
+      account: snap.state.accounts.find((a) => a.id === existing.id)!,
+      workspace: { ...snap, runtime: this.status() },
+      ...(probedModels ? { probedModels } : {}),
+    };
+  }
+
+  async probeProviderModels(input: {
+    provider: AccountProvider;
+    baseUrl: string;
+    apiKey?: string;
+    accountId?: string;
+  }) {
+    if (!isApiKeyProvider(input.provider)) {
+      throw new DeckError('INVALID_COMMAND', 'Model probing via URL is only supported for API key providers.');
+    }
+    const apiKey =
+      input.apiKey ??
+      (input.accountId ? readAccountApiKey(this.store.root, input.accountId) ?? undefined : undefined);
+    try {
+      const models = await fetchHttpProviderModels({
+        provider: input.provider,
+        baseUrl: input.baseUrl,
+        apiKey,
+        fetchFn: this.fetchFn,
+      });
+      return {
+        provider: input.provider,
+        baseUrl: input.baseUrl,
+        models,
+        fetchedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new DeckError('INVALID_COMMAND', `Failed to fetch models: ${msg}`);
+    }
   }
 
   async startOfficialLogin(
@@ -438,11 +577,13 @@ export class WorkspaceRuntime {
     const runId = randomUUID();
     const startedAt = new Date().toISOString();
     const runMode: ActiveRunSummary['mode'] =
-      prepared.account.provider === 'claude'
-        ? 'claude-print'
-        : prepared.account.provider === 'codex'
-          ? 'codex-exec'
-          : 'agy-print';
+      prepared.account.provider === 'openai-compat' || prepared.account.provider === 'anthropic-compat'
+        ? 'http-api'
+        : prepared.account.provider === 'claude'
+          ? 'claude-print'
+          : prepared.account.provider === 'codex'
+            ? 'codex-exec'
+            : 'agy-print';
     const summary: ActiveRunSummary = {
       runId,
       dispatchId: prepared.dispatch.id,
@@ -485,6 +626,7 @@ export class WorkspaceRuntime {
         accountId: prepared.account.id,
         profileId: prepared.account.profileId,
         provider: prepared.account.provider,
+        ...(prepared.account.baseUrl ? { baseUrl: prepared.account.baseUrl } : {}),
         ...(prepared.model ? { model: prepared.model } : {}),
         cwd: prepared.cwd,
         prompt,

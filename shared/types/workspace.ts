@@ -46,8 +46,18 @@ export type WorkspaceAgent = {
   active: boolean;
 };
 
-export const accountProviders = ["antigravity", "claude", "codex"] as const;
+export const accountProviders = [
+  "antigravity",
+  "claude",
+  "codex",
+  "openai-compat",
+  "anthropic-compat",
+] as const;
 export type AccountProvider = (typeof accountProviders)[number];
+
+export function isApiKeyProvider(provider?: AccountProvider | null): boolean {
+  return provider === "openai-compat" || provider === "anthropic-compat";
+}
 
 export function providerDisplayName(provider?: AccountProvider | null): string {
   switch (provider) {
@@ -55,12 +65,17 @@ export function providerDisplayName(provider?: AccountProvider | null): string {
       return "Claude";
     case "codex":
       return "Codex";
+    case "openai-compat":
+      return "OpenAI-compat API";
+    case "anthropic-compat":
+      return "Anthropic-compat API";
     case "antigravity":
     default:
       return "Gemini";
   }
 }
 
+export type AuthMode = "subscription" | "api-key";
 export type AuthGateState = "unverified" | "user-confirmed" | "collision-detected";
 export type QuotaStatus = "ok" | "warning" | "limited" | "unknown";
 
@@ -72,6 +87,10 @@ export type AccountProfile = {
   letter: string;
   color: "mint" | "blue" | "purple";
   provider: AccountProvider;
+  authMode?: AuthMode;
+  baseUrl?: string | null;
+  apiKeyHint?: string | null;
+  availableModels?: string[];
   authState: AuthGateState;
   verifiedAt?: string;
   agyVersion?: string;

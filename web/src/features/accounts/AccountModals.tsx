@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -7,19 +7,85 @@ import {
   ExternalLink,
   LoaderCircle,
   Plus,
+  RefreshCw,
   Terminal,
 } from "lucide-react";
-import { accountProviders, providerDisplayName } from "../../model";
+import { accountProviders, isApiKeyProvider, providerDisplayName } from "../../model";
 import type { AccountProfile, AccountProvider } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type {
   LoginLaunchResult,
   LoginMethod,
   LoginSessionState,
+  ProviderModelOption,
   RuntimeStatus,
   WorkspaceCommand,
+  WorkspaceEnvelope,
 } from "../../../../shared/types/commands.ts";
 import { Modal } from "../../components/common/ui";
+
+const API_PRESETS: Array<{
+  label: string;
+  provider: AccountProvider;
+  baseUrl: string;
+  models: string[];
+}> = [
+  {
+    label: "OpenRouter",
+    provider: "openai-compat",
+    baseUrl: "https://openrouter.ai/api/v1",
+    models: ["anthropic/claude-sonnet-4", "google/gemini-2.5-pro", "openai/gpt-4o"],
+  },
+  {
+    label: "DeepSeek",
+    provider: "openai-compat",
+    baseUrl: "https://api.deepseek.com/v1",
+    models: ["deepseek-chat", "deepseek-reasoner"],
+  },
+  {
+    label: "Groq",
+    provider: "openai-compat",
+    baseUrl: "https://api.groq.com/openai/v1",
+    models: ["llama-3.3-70b-versatile", "qwen-qwq-32b"],
+  },
+  {
+    label: "OpenAI API",
+    provider: "openai-compat",
+    baseUrl: "https://api.openai.com/v1",
+    models: ["gpt-4o", "gpt-4o-mini", "o3-mini"],
+  },
+  {
+    label: "Anthropic API",
+    provider: "anthropic-compat",
+    baseUrl: "https://api.anthropic.com",
+    models: ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-3-5"],
+  },
+  {
+    label: "Gemini API",
+    provider: "openai-compat",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+  },
+  {
+    label: "Ollama (Local)",
+    provider: "openai-compat",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    models: ["qwen2.5-coder:32b", "llama3.3"],
+  },
+];
+
+function parseModelsInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
 
 const PROVIDER_META: Record<
   AccountProvider,
@@ -42,6 +108,18 @@ const PROVIDER_META: Record<
     subtitle: "OpenAI Codex · codex CLI",
     cta: "Continue with Codex",
     browserHint: "Continue with OpenAI",
+  },
+  "openai-compat": {
+    label: "OpenAI-compat API",
+    subtitle: "HTTP API Key",
+    cta: "Save API Key",
+    browserHint: "API Key",
+  },
+  "anthropic-compat": {
+    label: "Anthropic-compat API",
+    subtitle: "HTTP API Key",
+    cta: "Save API Key",
+    browserHint: "API Key",
   },
 };
 
@@ -92,6 +170,8 @@ export function AccountModals({
   onCancelAccountLogin,
   onLaunchAccountLogin,
   onTriggerQuotaRefresh,
+  onSaveAccountApiKey,
+  onProbeProviderModels,
   onExecute,
   onToast,
 }: {
@@ -151,10 +231,80 @@ export function AccountModals({
     options?: { provider?: AccountProvider; method?: LoginMethod },
   ) => Promise<LoginLaunchResult | null>;
   onTriggerQuotaRefresh: (accountId?: string) => Promise<void>;
+  onSaveAccountApiKey: (
+    accountId: string,
+    body: { apiKey?: string; baseUrl?: string | null; availableModels?: string[]; verify?: boolean },
+  ) => Promise<{ ok: true; workspace: WorkspaceEnvelope } | { ok: false; message: string }>;
+  onProbeProviderModels: (body: {
+    provider: AccountProvider;
+    baseUrl: string;
+    apiKey?: string;
+    accountId?: string;
+  }) => Promise<{ ok: true; models: ProviderModelOption[] } | { ok: false; message: string }>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
   const [copiedDeviceCode, setCopiedDeviceCode] = useState(false);
+  const [newApiBaseUrl, setNewApiBaseUrl] = useState("https://openrouter.ai/api/v1");
+  const [newApiKey, setNewApiKey] = useState("");
+  const [newModelsText, setNewModelsText] = useState("anthropic/claude-sonnet-4\ngoogle/gemini-2.5-pro");
+  const [editApiBaseUrl, setEditApiBaseUrl] = useState("");
+  const [editApiKey, setEditApiKey] = useState("");
+  const [editModelsText, setEditModelsText] = useState("");
+  const [probingModels, setProbingModels] = useState(false);
+  const [probeMessage, setProbeMessage] = useState("");
+
+  useEffect(() => {
+    if (dialog !== "edit-account" || !editAccountId) return;
+    const acc = accounts.find((item) => item.id === editAccountId);
+    if (!acc) return;
+    setEditApiBaseUrl(
+      acc.baseUrl ??
+        (acc.provider === "anthropic-compat" ? "https://api.anthropic.com" : "https://api.openai.com/v1"),
+    );
+    setEditApiKey("");
+    setEditModelsText((acc.availableModels ?? []).join("\n"));
+    setProbeMessage("");
+  }, [dialog, editAccountId, accounts]);
+
+  useEffect(() => {
+    if (dialog !== "new-account") return;
+    setProbeMessage("");
+  }, [dialog]);
+
+  const handleProbeModels = async (mode: "new" | "edit", targetAccount?: AccountProfile) => {
+    const provider = mode === "new" ? newAccountProvider : (targetAccount?.provider ?? "openai-compat");
+    const baseUrl = (mode === "new" ? newApiBaseUrl : editApiBaseUrl).trim();
+    const apiKey = (mode === "new" ? newApiKey : editApiKey).trim();
+    if (!baseUrl) {
+      setProbeMessage("Enter a Base URL first.");
+      return;
+    }
+    setProbingModels(true);
+    setProbeMessage("");
+    const res = await onProbeProviderModels({
+      provider,
+      baseUrl,
+      ...(apiKey ? { apiKey } : {}),
+      ...(mode === "edit" && targetAccount ? { accountId: targetAccount.id } : {}),
+    });
+    setProbingModels(false);
+    if (!res.ok) {
+      setProbeMessage(res.message);
+      return;
+    }
+    const ids = res.models.map((m) => m.id);
+    if (ids.length === 0) {
+      setProbeMessage("Connected, but endpoint returned 0 models. Add model IDs manually.");
+      return;
+    }
+    if (mode === "new") {
+      setNewModelsText(ids.join("\n"));
+    } else {
+      setEditModelsText(ids.join("\n"));
+    }
+    setProbeMessage(`Fetched ${ids.length} model${ids.length === 1 ? "" : "s"}.`);
+  };
 
   const resetLoginModalState = () => {
     onCloseDialog();
@@ -641,6 +791,7 @@ export function AccountModals({
           const editingAccount = accounts.find((item) => item.id === editAccountId);
           if (!editingAccount) return null;
           const versionText = editingAccount.cliVersion ?? editingAccount.agyVersion;
+          const apiKeyMode = isApiKeyProvider(editingAccount.provider);
           return (
             <div className="dialog-form">
               <form
@@ -648,17 +799,34 @@ export function AccountModals({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!editAccountName.trim() || saving) return;
+                  const parsedModels = parseModelsInput(editModelsText);
                   const res = await onExecute({
                     type: "account.update",
                     accountId: editingAccount.id,
                     name: editAccountName.trim(),
                     ...(editAccountLabel.trim() ? { label: editAccountLabel.trim() } : {}),
                     color: editAccountColor,
-                    proExpiresAt: editAccountProExpires.trim() || null,
+                    ...(apiKeyMode
+                      ? {
+                          baseUrl: editApiBaseUrl.trim() || null,
+                          availableModels: parsedModels,
+                        }
+                      : {
+                          proExpiresAt: editAccountProExpires.trim() || null,
+                        }),
                   });
                   if (!res.ok) return;
+                  if (apiKeyMode && (editApiKey.trim() || editApiBaseUrl.trim() || parsedModels.length > 0)) {
+                    const keyRes = await onSaveAccountApiKey(editingAccount.id, {
+                      ...(editApiKey.trim() ? { apiKey: editApiKey.trim() } : {}),
+                      baseUrl: editApiBaseUrl.trim() || null,
+                      availableModels: parsedModels,
+                    });
+                    if (!keyRes.ok) return;
+                  }
                   onCloseDialog();
                   onSetEditAccountId(null);
+                  setEditApiKey("");
                   onToast(`Updated ${editAccountName.trim()}.`);
                 }}
               >
@@ -694,25 +862,78 @@ export function AccountModals({
                     </select>
                   </label>
                 </div>
-                <div className="form-grid">
-                  <label>
-                    Account note / email
-                    <input
-                      placeholder="e.g. personal@gmail.com"
-                      value={editAccountLabel}
-                      onChange={(e) => onSetEditAccountLabel(e.target.value)}
-                      maxLength={120}
-                    />
-                  </label>
-                  <label>
-                    Pro subscription until
-                    <input
-                      type="date"
-                      value={editAccountProExpires}
-                      onChange={(e) => onSetEditAccountProExpires(e.target.value)}
-                    />
-                  </label>
-                </div>
+                {apiKeyMode ? (
+                  <>
+                    <div className="form-grid">
+                      <label>
+                        Base URL
+                        <input
+                          placeholder="https://openrouter.ai/api/v1"
+                          value={editApiBaseUrl}
+                          onChange={(e) => setEditApiBaseUrl(e.target.value)}
+                          required
+                          maxLength={240}
+                        />
+                      </label>
+                      <label>
+                        API Key
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          placeholder={
+                            editingAccount.apiKeyHint
+                              ? `Saved (${editingAccount.apiKeyHint}) — replace…`
+                              : "sk-..."
+                          }
+                          value={editApiKey}
+                          onChange={(e) => setEditApiKey(e.target.value)}
+                          maxLength={512}
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      <span className="api-models-label-row">
+                        <span>Available models (one per line)</span>
+                        <button
+                          type="button"
+                          className="button sm"
+                          disabled={probingModels || saving}
+                          onClick={() => void handleProbeModels("edit", editingAccount)}
+                        >
+                          <RefreshCw size={12} className={probingModels ? "spin" : ""} />
+                          {probingModels ? "Fetching…" : "Fetch models"}
+                        </button>
+                      </span>
+                      <textarea
+                        rows={4}
+                        placeholder={"deepseek-chat\nanthropic/claude-sonnet-4"}
+                        value={editModelsText}
+                        onChange={(e) => setEditModelsText(e.target.value)}
+                      />
+                    </label>
+                    {probeMessage && <p className="muted-sm">{probeMessage}</p>}
+                  </>
+                ) : (
+                  <div className="form-grid">
+                    <label>
+                      Account note / email
+                      <input
+                        placeholder="e.g. personal@gmail.com"
+                        value={editAccountLabel}
+                        onChange={(e) => onSetEditAccountLabel(e.target.value)}
+                        maxLength={120}
+                      />
+                    </label>
+                    <label>
+                      Pro subscription until
+                      <input
+                        type="date"
+                        value={editAccountProExpires}
+                        onChange={(e) => onSetEditAccountProExpires(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
                 <div className="dialog-footer">
                   <span>
                     Profile: {editingAccount.profileId} · {providerDisplayName(editingAccount.provider)}
@@ -739,51 +960,53 @@ export function AccountModals({
                   </div>
                 </div>
               </form>
-              <div className="account-session-box">
-                <div>
-                  <strong>Authentication session ({providerDisplayName(editingAccount.provider)})</strong>
-                  <p>
-                    {editingAccount.authState === "user-confirmed"
-                      ? `Confirmed${versionText ? ` (${versionText})` : ""}`
-                      : editingAccount.authState === "collision-detected"
-                        ? "Collision reported — re-sign in or verify identity."
-                        : "Unverified — sign in with Gemini, Claude, or Codex before dispatching."}
-                  </p>
-                </div>
-                <div className="account-session-actions">
-                  <button
-                    type="button"
-                    className="button subtle"
-                    disabled={saving}
-                    onClick={() => {
-                      onSetEditAccountId(null);
-                      onOpenAccountLogin(editingAccount.id);
-                    }}
-                  >
-                    <ExternalLink size={13} />
-                    Sign in / switch provider
-                  </button>
-                  {editingAccount.authState === "user-confirmed" && (
+              {!apiKeyMode && (
+                <div className="account-session-box">
+                  <div>
+                    <strong>Authentication session ({providerDisplayName(editingAccount.provider)})</strong>
+                    <p>
+                      {editingAccount.authState === "user-confirmed"
+                        ? `Confirmed${versionText ? ` (${versionText})` : ""}`
+                        : editingAccount.authState === "collision-detected"
+                          ? "Collision reported — re-sign in or verify identity."
+                          : "Unverified — sign in with Gemini, Claude, or Codex before dispatching."}
+                    </p>
+                  </div>
+                  <div className="account-session-actions">
                     <button
                       type="button"
                       className="button subtle"
                       disabled={saving}
-                      onClick={async () => {
-                        const res = await onExecute({
-                          type: "account.auth.set",
-                          accountId: editingAccount.id,
-                          authState: "unverified",
-                        });
-                        if (res.ok) {
-                          onToast(`${editingAccount.name} marked unverified.`);
-                        }
+                      onClick={() => {
+                        onSetEditAccountId(null);
+                        onOpenAccountLogin(editingAccount.id);
                       }}
                     >
-                      Mark unverified
+                      <ExternalLink size={13} />
+                      Sign in / switch provider
                     </button>
-                  )}
+                    {editingAccount.authState === "user-confirmed" && (
+                      <button
+                        type="button"
+                        className="button subtle"
+                        disabled={saving}
+                        onClick={async () => {
+                          const res = await onExecute({
+                            type: "account.auth.set",
+                            accountId: editingAccount.id,
+                            authState: "unverified",
+                          });
+                          if (res.ok) {
+                            onToast(`${editingAccount.name} marked unverified.`);
+                          }
+                        }}
+                      >
+                        Mark unverified
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           );
         })()}
@@ -798,20 +1021,46 @@ export function AccountModals({
           onSubmit={async (e) => {
             e.preventDefault();
             if (!newAccountName.trim() || saving) return;
+            const apiKeyMode = isApiKeyProvider(newAccountProvider);
+            const parsedModels = apiKeyMode ? parseModelsInput(newModelsText) : undefined;
+            const beforeIds = new Set(accounts.map((a) => a.id));
             const res = await onExecute({
               type: "account.create",
               name: newAccountName.trim(),
               provider: newAccountProvider,
+              ...(apiKeyMode
+                ? {
+                    authMode: "api-key" as const,
+                    baseUrl: newApiBaseUrl.trim() || null,
+                    availableModels: parsedModels,
+                  }
+                : {}),
               ...(newAccountLabel.trim() ? { label: newAccountLabel.trim() } : {}),
-              ...(newAccountProExpires.trim() ? { proExpiresAt: newAccountProExpires.trim() } : {}),
+              ...(!apiKeyMode && newAccountProExpires.trim()
+                ? { proExpiresAt: newAccountProExpires.trim() }
+                : {}),
             });
             if (!res.ok) return;
+            const created = res.envelope.state.accounts.find((a) => !beforeIds.has(a.id));
+            if (apiKeyMode && created && (newApiKey.trim() || newApiBaseUrl.trim())) {
+              const keyRes = await onSaveAccountApiKey(created.id, {
+                ...(newApiKey.trim() ? { apiKey: newApiKey.trim() } : {}),
+                baseUrl: newApiBaseUrl.trim() || null,
+                availableModels: parsedModels,
+              });
+              if (!keyRes.ok) return;
+            }
             onCloseDialog();
             onSetNewAccountName("");
             onSetNewAccountLabel("");
             onSetNewAccountProvider("antigravity");
             onSetNewAccountProExpires("");
-            onToast("Account profile created. Sign in with Gemini, Claude, or Codex to authenticate.");
+            setNewApiKey("");
+            onToast(
+              apiKeyMode
+                ? "API key account added and ready for agents."
+                : "Account profile created. Sign in with Gemini, Claude, or Codex to authenticate.",
+            );
           }}
         >
           {error && (
@@ -825,7 +1074,7 @@ export function AccountModals({
               Display name
               <input
                 autoFocus
-                placeholder="e.g. Client B"
+                placeholder={isApiKeyProvider(newAccountProvider) ? "e.g. OpenRouter Key" : "e.g. Client B"}
                 value={newAccountName}
                 onChange={(e) => onSetNewAccountName(e.target.value)}
                 required
@@ -836,33 +1085,117 @@ export function AccountModals({
               Provider
               <select
                 value={newAccountProvider}
-                onChange={(e) => onSetNewAccountProvider(e.target.value as AccountProvider)}
+                onChange={(e) => {
+                  const next = e.target.value as AccountProvider;
+                  onSetNewAccountProvider(next);
+                  setProbeMessage("");
+                  if (next === "anthropic-compat") {
+                    setNewApiBaseUrl("https://api.anthropic.com");
+                    setNewModelsText("claude-sonnet-4-5\nclaude-opus-4-1\nclaude-haiku-3-5");
+                  } else if (next === "openai-compat") {
+                    setNewApiBaseUrl("https://openrouter.ai/api/v1");
+                    setNewModelsText("anthropic/claude-sonnet-4\ngoogle/gemini-2.5-pro");
+                  }
+                }}
               >
-                <option value="antigravity">Gemini (Antigravity)</option>
-                <option value="claude">Claude (Claude Code)</option>
-                <option value="codex">Codex (OpenAI)</option>
+                <option value="antigravity">Gemini (Antigravity CLI)</option>
+                <option value="claude">Claude (Claude Code CLI)</option>
+                <option value="codex">Codex (OpenAI CLI)</option>
+                <option value="openai-compat">OpenAI-compatible API Key (3rd-party)</option>
+                <option value="anthropic-compat">Anthropic-compatible API Key (3rd-party)</option>
               </select>
             </label>
           </div>
-          <div className="form-grid">
-            <label>
-              Email / profile note (optional)
-              <input
-                placeholder="e.g. account@gmail.com"
-                value={newAccountLabel}
-                onChange={(e) => onSetNewAccountLabel(e.target.value)}
-                maxLength={120}
-              />
-            </label>
-            <label>
-              Pro subscription until (optional)
-              <input
-                type="date"
-                value={newAccountProExpires}
-                onChange={(e) => onSetNewAccountProExpires(e.target.value)}
-              />
-            </label>
-          </div>
+          {isApiKeyProvider(newAccountProvider) ? (
+            <>
+              <div className="api-preset-row">
+                {API_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`button sm ${newApiBaseUrl.trim() === preset.baseUrl ? "chosen" : "subtle"}`}
+                    onClick={() => {
+                      onSetNewAccountProvider(preset.provider);
+                      setNewApiBaseUrl(preset.baseUrl);
+                      setNewModelsText(preset.models.join("\n"));
+                      setProbeMessage("");
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <div className="form-grid">
+                <label>
+                  Base URL
+                  <input
+                    placeholder="https://openrouter.ai/api/v1"
+                    value={newApiBaseUrl}
+                    onChange={(e) => setNewApiBaseUrl(e.target.value)}
+                    required
+                    maxLength={240}
+                  />
+                </label>
+                <label>
+                  API Key
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    placeholder={
+                      /^https?:\/\/(127\.0\.0\.1|localhost)/i.test(newApiBaseUrl)
+                        ? "Optional for localhost"
+                        : "sk-..."
+                    }
+                    value={newApiKey}
+                    onChange={(e) => setNewApiKey(e.target.value)}
+                    required={!/^https?:\/\/(127\.0\.0\.1|localhost)/i.test(newApiBaseUrl)}
+                    maxLength={512}
+                  />
+                </label>
+              </div>
+              <label>
+                <span className="api-models-label-row">
+                  <span>Available models (one per line)</span>
+                  <button
+                    type="button"
+                    className="button sm"
+                    disabled={probingModels || saving}
+                    onClick={() => void handleProbeModels("new")}
+                  >
+                    <RefreshCw size={12} className={probingModels ? "spin" : ""} />
+                    {probingModels ? "Fetching…" : "Fetch models"}
+                  </button>
+                </span>
+                <textarea
+                  rows={4}
+                  placeholder={"anthropic/claude-sonnet-4\ndeepseek-chat"}
+                  value={newModelsText}
+                  onChange={(e) => setNewModelsText(e.target.value)}
+                />
+              </label>
+              {probeMessage && <p className="muted-sm">{probeMessage}</p>}
+            </>
+          ) : (
+            <div className="form-grid">
+              <label>
+                Email / profile note (optional)
+                <input
+                  placeholder="e.g. account@gmail.com"
+                  value={newAccountLabel}
+                  onChange={(e) => onSetNewAccountLabel(e.target.value)}
+                  maxLength={120}
+                />
+              </label>
+              <label>
+                Pro subscription until (optional)
+                <input
+                  type="date"
+                  value={newAccountProExpires}
+                  onChange={(e) => onSetNewAccountProExpires(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
           <div className="dialog-footer">
             <div className="dialog-footer-actions ml-auto">
               <button type="button" className="button" onClick={onCloseDialog}>

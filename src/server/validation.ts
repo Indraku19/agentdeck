@@ -1,6 +1,6 @@
 import { DeckError } from '../core/errors.ts';
 import { accountProviders, agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
-import type { AccountId, AccountProvider, AgentRole, AuthGateState, WorkflowMode } from '../../shared/types/workspace.ts';
+import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, WorkflowMode } from '../../shared/types/workspace.ts';
 import type { LoginMethod, ProjectRepoInput, TaskPatch, WorkspaceCommand } from '../../shared/types/commands.ts';
 
 export function invalid(message = 'Invalid workspace command.'): never { throw new DeckError('INVALID_COMMAND', message); }
@@ -222,9 +222,118 @@ export function parseDispatchParallelBody(input: unknown): Array<{ taskId?: stri
 }
 export function parseProvider(value: unknown): AccountProvider {
   if (typeof value !== 'string' || !accountProviders.includes(value as AccountProvider)) {
-    invalid('Unknown account provider. Choose antigravity, claude, or codex.');
+    invalid('Unknown account provider. Choose antigravity, claude, codex, openai-compat, or anthropic-compat.');
   }
   return value as AccountProvider;
+}
+function parseAuthMode(value: unknown): AuthMode {
+  if (value !== 'subscription' && value !== 'api-key') {
+    invalid('Auth mode must be subscription or api-key.');
+  }
+  return value;
+}
+export function parseBaseUrl(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') invalid('Base URL must be a string or null.');
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (trimmed.length > 240 || /[\0\r\n\s]/.test(trimmed)) {
+    invalid('Base URL must be a valid URL up to 240 characters without spaces.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    invalid('Base URL must be a valid http:// or https:// URL.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    invalid('Base URL must use http:// or https://.');
+  }
+  if (parsed.username || parsed.password) {
+    invalid('Base URL cannot embed credentials.');
+  }
+  return trimmed;
+}
+export function parseAvailableModels(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 100) {
+    invalid('Available models must be an array of up to 100 model IDs.');
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') invalid('Model ID must be a string.');
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(trimmed)) {
+      invalid('Model ID must be 1–120 valid model characters.');
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+export function parseApiKey(value: unknown): string {
+  if (typeof value !== 'string') invalid('API key must be a string.');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512 || /[\0\r\n]/.test(trimmed)) {
+    invalid('API key must be 1–512 characters without newlines or control characters.');
+  }
+  return trimmed;
+}
+export function parseAccountApiKeyBody(input: unknown): {
+  apiKey?: string;
+  baseUrl?: string | null;
+  availableModels?: string[];
+  verify?: boolean;
+} {
+  const data = object(input);
+  keys(data, ['apiKey', 'baseUrl', 'availableModels', 'verify']);
+  const out: {
+    apiKey?: string;
+    baseUrl?: string | null;
+    availableModels?: string[];
+    verify?: boolean;
+  } = {};
+  if ('apiKey' in data && data.apiKey !== undefined && data.apiKey !== null && String(data.apiKey).trim() !== '') {
+    out.apiKey = parseApiKey(data.apiKey);
+  }
+  if ('baseUrl' in data) out.baseUrl = parseBaseUrl(data.baseUrl);
+  if ('availableModels' in data && data.availableModels !== undefined) {
+    out.availableModels = parseAvailableModels(data.availableModels);
+  }
+  if ('verify' in data) {
+    if (typeof data.verify !== 'boolean') invalid('Invalid verify flag.');
+    out.verify = data.verify;
+  }
+  if (!out.apiKey && out.baseUrl === undefined && out.availableModels === undefined) {
+    invalid('Provide an API key, base URL, or models to update.');
+  }
+  return out;
+}
+export function parseProbeModelsBody(input: unknown): {
+  provider: AccountProvider;
+  baseUrl: string;
+  apiKey?: string;
+  accountId?: string;
+} {
+  const data = object(input);
+  keys(data, ['provider', 'baseUrl', 'apiKey', 'accountId']);
+  const provider = parseProvider(data.provider);
+  const baseUrl = parseBaseUrl(data.baseUrl);
+  if (!baseUrl) invalid('Base URL is required to fetch models.');
+  const out: { provider: AccountProvider; baseUrl: string; apiKey?: string; accountId?: string } = {
+    provider,
+    baseUrl,
+  };
+  if ('apiKey' in data && typeof data.apiKey === 'string' && data.apiKey.trim()) {
+    out.apiKey = parseApiKey(data.apiKey);
+  }
+  if ('accountId' in data && data.accountId !== undefined && data.accountId !== null) {
+    out.accountId = account(data.accountId)!;
+  }
+  return out;
 }
 function parseLoginMethod(value: unknown): LoginMethod {
   if (value !== 'browser' && value !== 'device-code') {
@@ -275,7 +384,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
   const type = data.type;
   switch (type) {
     case 'account.create': {
-      keys(data, ['type', 'id', 'name', 'label', 'color', 'provider', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
+      keys(data, ['type', 'id', 'name', 'label', 'color', 'provider', 'authMode', 'baseUrl', 'apiKeyHint', 'availableModels', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown account color.');
       return {
@@ -285,6 +394,10 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         ...(data.label !== undefined ? { label: text(data.label, 120) } : {}),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
         ...(data.provider !== undefined ? { provider: parseProvider(data.provider) } : {}),
+        ...(data.authMode !== undefined ? { authMode: parseAuthMode(data.authMode) } : {}),
+        ...(data.baseUrl !== undefined ? { baseUrl: parseBaseUrl(data.baseUrl) } : {}),
+        ...(data.apiKeyHint !== undefined ? { apiKeyHint: data.apiKeyHint === null ? null : text(data.apiKeyHint, 40) } : {}),
+        ...(data.availableModels !== undefined ? { availableModels: parseAvailableModels(data.availableModels) } : {}),
         ...(data.tokenBudget !== undefined ? { tokenBudget: parseTokenBudget(data.tokenBudget) } : {}),
         ...(data.limit5hTokens !== undefined ? { limit5hTokens: parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit') } : {}),
         ...(data.limitWeeklyTokens !== undefined ? { limitWeeklyTokens: parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit') } : {}),
@@ -292,7 +405,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'account.update': {
-      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'provider', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
+      keys(data, ['type', 'accountId', 'name', 'label', 'color', 'provider', 'authMode', 'baseUrl', 'apiKeyHint', 'availableModels', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const result: Extract<WorkspaceCommand, { type: 'account.update' }> = {
         type,
         accountId: account(data.accountId)!,
@@ -304,6 +417,12 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         result.color = data.color as 'mint' | 'blue' | 'purple';
       }
       if ('provider' in data && data.provider !== undefined) result.provider = parseProvider(data.provider);
+      if ('authMode' in data && data.authMode !== undefined) result.authMode = parseAuthMode(data.authMode);
+      if ('baseUrl' in data) result.baseUrl = parseBaseUrl(data.baseUrl);
+      if ('apiKeyHint' in data) result.apiKeyHint = data.apiKeyHint === null ? null : text(data.apiKeyHint, 40);
+      if ('availableModels' in data && data.availableModels !== undefined) {
+        result.availableModels = parseAvailableModels(data.availableModels);
+      }
       if ('tokenBudget' in data) result.tokenBudget = parseTokenBudget(data.tokenBudget);
       if ('limit5hTokens' in data) result.limit5hTokens = parseWindowLimit(data.limit5hTokens, 100_000_000, '5-hour token limit');
       if ('limitWeeklyTokens' in data) result.limitWeeklyTokens = parseWindowLimit(data.limitWeeklyTokens, 1_000_000_000, 'Weekly token limit');

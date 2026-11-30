@@ -186,6 +186,17 @@ export const fetchLiveAccountQuota: QuotaFetcher = async (input) => {
   const provider = input.provider ?? 'antigravity';
   const timeoutMs = input.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 
+  if (provider === 'openai-compat' || provider === 'anthropic-compat') {
+    return {
+      accountId: input.accountId,
+      profileId: input.profileId,
+      status: 'unsupported',
+      fetchedAt,
+      groups: [],
+      error: 'API key account; token usage is tracked locally per request.',
+    };
+  }
+
   if (provider === 'claude') {
     const claudeBinary = input.claudePath === undefined ? executable('claude') : input.claudePath;
     if (!claudeBinary) {

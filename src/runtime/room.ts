@@ -490,6 +490,7 @@ export class GroupRoomCoordinator {
           accountId: account.id,
           profileId: account.profileId,
           provider: account.provider,
+          ...(account.baseUrl ? { baseUrl: account.baseUrl } : {}),
           ...(model ? { model } : {}),
           cwd,
           prompt,

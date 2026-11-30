@@ -31,6 +31,7 @@ export type StartTurnInput = {
   accountId: string;
   profileId: string;
   provider?: AccountProvider;
+  baseUrl?: string | null;
   model?: string;
   cwd: string;
   prompt: string;
@@ -44,7 +45,7 @@ export type RunningTurnHandle = {
 };
 
 export interface RuntimeAdapter {
-  readonly mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'multi-provider' | 'cmux';
+  readonly mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'http-api' | 'multi-provider' | 'cmux';
   capabilities(): AgyCapabilities;
   providerCapabilities?(): Record<AccountProvider, ProviderCapability>;
   startTurn(input: StartTurnInput): RunningTurnHandle;

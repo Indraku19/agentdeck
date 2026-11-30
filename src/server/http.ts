@@ -5,6 +5,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import type { Cmux } from '../cli/cmux.ts';
 import { DeckError } from '../core/errors.ts';
+import { deleteAccountApiKey } from '../core/secrets.ts';
 import { MultiProviderAdapter } from '../runtime/providers/multi-adapter.ts';
 import type { RuntimeAdapter } from '../runtime/providers/agy-adapter.ts';
 import { WorkspaceRuntime } from '../runtime/runtime.ts';
@@ -14,6 +15,7 @@ import { pickFolderFromFinder } from '../fs/picker.ts';
 import type { FolderPicker } from '../fs/picker.ts';
 import { WorkspaceStore } from './store.ts';
 import {
+  parseAccountApiKeyBody,
   parseCheckRunBody,
   parseDispatchItem,
   parseDispatchParallelBody,
@@ -22,6 +24,7 @@ import {
   parseLoginLaunchBody,
   parseLoginStartBody,
   parsePickFolderBody,
+  parseProbeModelsBody,
   parseRoomDelegateBody,
   parseRoomMessageBody,
 } from './validation.ts';
@@ -82,6 +85,7 @@ export function createWorkspaceService(options: {
   codexPath?: string | null;
   quotaFetcher?: QuotaFetcher;
   modelFetcher?: ModelFetcher;
+  fetchFn?: typeof fetch;
   folderPicker?: FolderPicker;
   loginDeadlineMs?: number;
   checkTimeoutMs?: number;
@@ -123,6 +127,7 @@ export function createWorkspaceService(options: {
       agyPath: options.agyPath,
       claudePath: options.claudePath,
       codexPath: options.codexPath,
+      fetchFn: options.fetchFn,
     });
   const runtime = new WorkspaceRuntime({
     store,
@@ -132,6 +137,7 @@ export function createWorkspaceService(options: {
     codexPath: options.codexPath,
     quotaFetcher: options.quotaFetcher,
     modelFetcher: options.modelFetcher,
+    fetchFn: options.fetchFn,
     loginDeadlineMs: options.loginDeadlineMs,
     checkTimeoutMs: options.checkTimeoutMs,
     cmuxFactory: options.cmuxFactory,
@@ -230,9 +236,22 @@ export function createWorkspaceService(options: {
           }
           return;
         }
+        if (url.pathname === '/api/providers/probe-models' && req.method === 'POST') {
+          const body = parseProbeModelsBody(await readJsonBody(req));
+          json(res, 200, await runtime.probeProviderModels(body));
+          return;
+        }
         if (url.pathname === '/api/accounts/quota/refresh' && req.method === 'POST') {
           const liveQuotaByAccount = await runtime.refreshAccountQuota();
           json(res, 200, { liveQuotaByAccount, runtime: runtime.status() });
+          return;
+        }
+        const accountApiKeyMatch = /^\/api\/accounts\/([^/]+)\/api-key$/.exec(url.pathname);
+        if (accountApiKeyMatch && req.method === 'POST') {
+          const accountId = decodePathSegment(accountApiKeyMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(accountId)) throw new DeckError('INVALID_COMMAND', 'Invalid account ID.');
+          const body = parseAccountApiKeyBody(await readJsonBody(req));
+          json(res, 200, await runtime.configureAccountApiKey(accountId, body));
           return;
         }
         const accountModelsMatch = /^\/api\/accounts\/([^/]+)\/models$/.exec(url.pathname);
@@ -455,7 +474,10 @@ export function createWorkspaceService(options: {
           const beforeTaskIds = new Set(store.snapshot().state.tasks.map(t => t.id));
           let snapshot = store.command(input);
           if (!snapshot.duplicate) {
-            const actionObj = (input as { action?: { type?: unknown; project?: unknown; goal?: unknown } })?.action;
+            const actionObj = (input as { action?: { type?: unknown; project?: unknown; goal?: unknown; accountId?: unknown } })?.action;
+            if (actionObj?.type === 'account.delete' && typeof actionObj.accountId === 'string') {
+              deleteAccountApiKey(store.root, actionObj.accountId);
+            }
             if (
               actionObj?.type === 'plan.approve' &&
               typeof actionObj.project === 'string' &&
