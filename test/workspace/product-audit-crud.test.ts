@@ -224,3 +224,52 @@ test('account.delete enforces LAST_ACCOUNT, ACCOUNT_IN_USE, ACCOUNT_BUSY, clears
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('handoff.approve accepts destination agentId, updates task agentId and account, and guards same agent', async () => {
+  const root = makeTempRoot('agentdeck-handoff-agent-');
+  const { service, origin } = await startService(root);
+  try {
+    const client = new Client(origin);
+    await client.login();
+    let snap = await client.workspace();
+
+    const agentA = snap.state.agents[0];
+    const agentB = snap.state.agents.find((ag) => ag.id !== agentA.id)!;
+
+    snap = await client.command(snap.version, {
+      type: 'task.create',
+      project: 'commerce',
+      title: 'Handoff to specific agent',
+      repo: 'storefront',
+      account: agentA.accountId,
+      agentId: agentA.id,
+    });
+    const task = snap.state.tasks.find((t) => t.title === 'Handoff to specific agent')!;
+    assert.equal(task.agentId, agentA.id);
+
+    // Same agent handoff must reject with 409 SAME_ACCOUNT
+    const sameRes = await client.commandRaw(snap.version, {
+      type: 'handoff.approve',
+      taskId: task.id,
+      agentId: agentA.id,
+      text: 'Same agent check',
+    });
+    assert.equal(sameRes.status, 409);
+    assert.equal(sameRes.body.code, 'SAME_ACCOUNT');
+
+    // Handoff to agentB updates both agentId and account
+    snap = await client.command(snap.version, {
+      type: 'handoff.approve',
+      taskId: task.id,
+      agentId: agentB.id,
+      text: 'Please continue from here.',
+    });
+    const updated = snap.state.tasks.find((t) => t.id === task.id)!;
+    assert.equal(updated.agentId, agentB.id);
+    assert.equal(updated.account, agentB.accountId);
+    assert.match(updated.messages.at(-1)!.text, new RegExp(`@${agentB.handle}`));
+  } finally {
+    await service.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

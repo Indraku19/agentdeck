@@ -19,6 +19,7 @@ import type {
   RuntimeStatus,
   Task,
   WorkflowMode,
+  WorkspaceAgent,
 } from "./boardTypes";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
@@ -30,6 +31,7 @@ export function BoardModals({
   currentProject,
   project,
   accounts,
+  agents,
   tasks,
   taskProjectRevision,
   runtime,
@@ -46,7 +48,7 @@ export function BoardModals({
   effectivePlannerAccount,
   drafts,
   defaultPrimaryAccount,
-  handoffAccount,
+  handoffAgentId,
   handoffText,
   onClose,
   onEditDescriptionChange,
@@ -62,7 +64,7 @@ export function BoardModals({
   onGeneratePlan,
   onDraftsChange,
   onApprovePlan,
-  onHandoffAccountChange,
+  onHandoffAgentChange,
   onHandoffTextChange,
   onConfirmHandoff,
   onExecute,
@@ -76,6 +78,7 @@ export function BoardModals({
   currentProject: Project;
   project: Project;
   accounts: AccountProfile[];
+  agents: WorkspaceAgent[];
   tasks: Task[];
   taskProjectRevision: number;
   runtime: RuntimeStatus;
@@ -92,7 +95,7 @@ export function BoardModals({
   effectivePlannerAccount: AccountId;
   drafts: Draft[];
   defaultPrimaryAccount: AccountId;
-  handoffAccount: AccountId;
+  handoffAgentId: string;
   handoffText: string;
   onClose: () => void;
   onEditDescriptionChange: (value: string) => void;
@@ -108,7 +111,7 @@ export function BoardModals({
   onGeneratePlan: (e: FormEvent) => void;
   onDraftsChange: (updater: (prev: Draft[]) => Draft[]) => void;
   onApprovePlan: () => Promise<void>;
-  onHandoffAccountChange: (value: AccountId) => void;
+  onHandoffAgentChange: (value: string) => void;
   onHandoffTextChange: (value: string) => void;
   onConfirmHandoff: () => Promise<void>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
@@ -518,18 +521,24 @@ export function BoardModals({
             </div>
           )}
           <label>
-            Destination account
+            Destination agent
             <select
-              value={handoffAccount}
-              onChange={(e) => onHandoffAccountChange(e.target.value as AccountId)}
+              value={handoffAgentId}
+              onChange={(e) => onHandoffAgentChange(e.target.value)}
             >
-              {accounts
-                .filter((a) => a.id !== current?.account)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {providerDisplayName(a.provider)} · {a.name}
-                  </option>
-                ))}
+              {agents
+                .filter((ag) => ag.id !== current?.agentId)
+                .map((ag) => {
+                  const hostAcc = accounts.find((a) => a.id === ag.accountId);
+                  return (
+                    <option key={ag.id} value={ag.id}>
+                      @{ag.handle} · {ag.name} ({providerDisplayName(hostAcc?.provider)} ·{" "}
+                      {hostAcc?.name ?? ag.accountId}
+                      {ag.model ? ` · ${ag.model}` : ""}
+                      {ag.active ? "" : " · Paused"})
+                    </option>
+                  );
+                })}
             </select>
           </label>
           <label>
@@ -548,7 +557,7 @@ export function BoardModals({
             <button
               className="button primary"
               onClick={() => void onConfirmHandoff()}
-              disabled={saving || !handoffText.trim()}
+              disabled={saving || !handoffAgentId || !handoffText.trim()}
             >
               {saving ? "Saving…" : "Approve handoff context"}
             </button>
