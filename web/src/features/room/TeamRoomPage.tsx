@@ -353,10 +353,11 @@ export function TeamRoomPage({
             value={roomInput}
             onChange={(e) => onSetRoomInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Tab" && mentionSuggestions.length > 0) {
                 e.preventDefault();
                 onInsertMention(mentionSuggestions[0].handle);
-              } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              } else if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void onSendRoomMessage();
               }
@@ -365,8 +366,8 @@ export function TeamRoomPage({
           <div className="composer-footer">
             <span>
               {mentionSuggestions.length > 0
-                ? "Tab to complete · ⌘↵ send"
-                : "⌘↵ send · @ to mention"}
+                ? "Tab to complete · Enter to send · Shift+↵ new line"
+                : "Enter to send · Shift+↵ new line · @ to mention"}
             </span>
             <button
               type="button"

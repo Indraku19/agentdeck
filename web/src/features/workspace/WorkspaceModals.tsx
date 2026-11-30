@@ -157,8 +157,12 @@ export function WorkspaceModals({
           <kbd>ESC</kbd>
         </div>
         <div className="shortcut-row">
-          <span>Send or queue instruction</span>
-          <kbd>⌘ Enter</kbd>
+          <span>Send message or queue instruction</span>
+          <kbd>Enter</kbd>
+        </div>
+        <div className="shortcut-row">
+          <span>Insert new line in composer</span>
+          <kbd>⇧ Enter</kbd>
         </div>
       </Modal>
       <Modal
