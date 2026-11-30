@@ -11,6 +11,7 @@ import type {
   LoginMethod,
   LoginSessionState,
   ProjectIndexReport,
+  ProviderModelOption,
   RoomMessage,
   TaskChanges,
   WorkflowStepResult,
@@ -43,6 +44,8 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
       antigravity: { provider: 'antigravity', available: false, version: null, cli: 'agy', loginSupported: false, execSupported: false },
       claude: { provider: 'claude', available: false, version: null, cli: 'claude', loginSupported: false, execSupported: false },
       codex: { provider: 'codex', available: false, version: null, cli: 'codex', loginSupported: false, execSupported: false },
+      'openai-compat': { provider: 'openai-compat', available: true, version: null, cli: 'http', loginSupported: false, execSupported: true },
+      'anthropic-compat': { provider: 'anthropic-compat', available: true, version: null, cli: 'http', loginSupported: false, execSupported: true },
     },
     maxConcurrency: 2,
     activeRuns: [],
@@ -959,6 +962,70 @@ export function useWorkspace() {
     [],
   );
 
+  const saveAccountApiKey = useCallback(
+    async (
+      accountId: string,
+      body: { apiKey?: string; baseUrl?: string | null; availableModels?: string[]; verify?: boolean },
+    ): Promise<{ ok: true; workspace: WorkspaceEnvelope } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/api-key`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          workspace?: WorkspaceEnvelope;
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.workspace) {
+          const msg = payload?.message ?? 'Could not save API key configuration.';
+          setError(msg);
+          updateStatusKind('error');
+          return { ok: false, message: msg };
+        }
+        apply(payload.workspace, true);
+        clearError();
+        return { ok: true, workspace: payload.workspace };
+      } catch {
+        const msg = 'Could not reach local service to save API key.';
+        setError(msg);
+        updateStatusKind('error');
+        return { ok: false, message: msg };
+      }
+    },
+    [apply, clearError, updateStatusKind],
+  );
+
+  const probeProviderModels = useCallback(
+    async (body: {
+      provider: AccountProvider;
+      baseUrl: string;
+      apiKey?: string;
+      accountId?: string;
+    }): Promise<{ ok: true; models: ProviderModelOption[] } | { ok: false; message: string }> => {
+      try {
+        const response = await fetch('/api/providers/probe-models', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          models?: ProviderModelOption[];
+          message?: string;
+        } | null;
+        if (!response.ok || !payload?.models) {
+          return { ok: false, message: payload?.message ?? 'Could not fetch models from provider.' };
+        }
+        return { ok: true, models: payload.models };
+      } catch {
+        return { ok: false, message: 'Could not reach local service to fetch models.' };
+      }
+    },
+    [],
+  );
+
   const pickLocalFolder = useCallback(
     async (defaultPath?: string): Promise<FolderPickResult | null> => {
       try {
@@ -1027,6 +1094,8 @@ export function useWorkspace() {
     clearRoomMessages,
     refreshAccountQuota,
     fetchAccountModels,
+    saveAccountApiKey,
+    probeProviderModels,
     pickLocalFolder,
   };
 }

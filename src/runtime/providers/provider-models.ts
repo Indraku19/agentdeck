@@ -38,6 +38,19 @@ export const PRESET_MODELS_BY_PROVIDER: Record<AccountProvider, ProviderModelOpt
     { id: 'gpt-5.6-terra', label: 'GPT-5.6-Terra', source: 'preset' },
     { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', source: 'preset' },
   ],
+  'openai-compat': [
+    { id: 'gpt-4o', label: 'GPT-4o', source: 'preset' },
+    { id: 'gpt-4o-mini', label: 'GPT-4o mini', source: 'preset' },
+    { id: 'deepseek-chat', label: 'DeepSeek Chat', source: 'preset' },
+    { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', source: 'preset' },
+    { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4 (OpenRouter)', source: 'preset' },
+    { id: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro (OpenRouter)', source: 'preset' },
+  ],
+  'anthropic-compat': [
+    { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', source: 'preset' },
+    { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', source: 'preset' },
+    { id: 'claude-haiku-3-5', label: 'Claude Haiku 3.5', source: 'preset' },
+  ],
 };
 
 function stripAnsi(raw: string): string {
@@ -225,14 +238,116 @@ export type ModelFetcher = (input: {
   accountId: string;
   profileId: string;
   provider: AccountProvider;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  availableModels?: string[];
   agyPath?: string | null;
   codexPath?: string | null;
   timeoutMs?: number;
+  fetchFn?: typeof fetch;
 }) => Promise<AccountModelsResponse>;
+
+/** Fetches available model IDs from an OpenAI-compatible or Anthropic-compatible HTTP endpoint. */
+export async function fetchHttpProviderModels(input: {
+  provider: AccountProvider;
+  baseUrl: string;
+  apiKey?: string | null;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+}): Promise<ProviderModelOption[]> {
+  const fetchImpl = input.fetchFn ?? fetch;
+  const clean = input.baseUrl.trim().replace(/\/+$/, '');
+  const url =
+    input.provider === 'anthropic-compat'
+      ? (/\/v\d+$/.test(clean) ? `${clean}/models` : `${clean}/v1/models`)
+      : (clean.endsWith('/models') ? clean : `${clean}/models`);
+
+  const headers: Record<string, string> = {};
+  if (input.apiKey) {
+    if (input.provider === 'anthropic-compat') {
+      headers['x-api-key'] = input.apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else {
+      headers.Authorization = `Bearer ${input.apiKey}`;
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? DEFAULT_MODELS_TIMEOUT_MS);
+  timer.unref();
+  try {
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ''}`);
+    }
+    const parsed = (await res.json()) as { data?: unknown; models?: unknown };
+    const list = Array.isArray(parsed.data) ? parsed.data : Array.isArray(parsed.models) ? parsed.models : [];
+    const seen = new Set<string>();
+    const out: ProviderModelOption[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      const rawId = typeof obj.id === 'string' ? obj.id : typeof obj.name === 'string' ? obj.name : '';
+      const id = rawId.trim().replace(/^models\//, '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const display =
+        typeof obj.display_name === 'string' && obj.display_name.trim()
+          ? obj.display_name.trim()
+          : typeof obj.name === 'string' && obj.name.trim() && obj.name.trim() !== id
+            ? obj.name.trim()
+            : id;
+      out.push({ id, label: display, source: 'api' });
+      if (out.length >= 100) break;
+    }
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const fetchAccountModels: ModelFetcher = async (input) => {
   const fetchedAt = new Date().toISOString();
   const timeoutMs = input.timeoutMs ?? DEFAULT_MODELS_TIMEOUT_MS;
+
+  if (input.provider === 'openai-compat' || input.provider === 'anthropic-compat') {
+    if (input.availableModels && input.availableModels.length > 0) {
+      return {
+        accountId: input.accountId,
+        provider: input.provider,
+        models: input.availableModels.map((id) => ({ id, label: id, source: 'custom' as const })),
+        fetchedAt,
+      };
+    }
+    if (input.baseUrl) {
+      try {
+        const fetched = await fetchHttpProviderModels({
+          provider: input.provider,
+          baseUrl: input.baseUrl,
+          apiKey: input.apiKey,
+          timeoutMs,
+          fetchFn: input.fetchFn,
+        });
+        if (fetched.length > 0) {
+          return {
+            accountId: input.accountId,
+            provider: input.provider,
+            models: fetched,
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+      } catch {
+        // Fall back to provider presets when /models is unreachable or unsupported.
+      }
+    }
+    return {
+      accountId: input.accountId,
+      provider: input.provider,
+      models: PRESET_MODELS_BY_PROVIDER[input.provider],
+      fetchedAt,
+    };
+  }
 
   if (input.provider === 'claude') {
     return {

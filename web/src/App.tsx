@@ -92,6 +92,8 @@ export function App() {
     clearRoomMessages,
     refreshAccountQuota,
     fetchAccountModels,
+    saveAccountApiKey,
+    probeProviderModels,
     pickLocalFolder,
   } = useWorkspace();
 
@@ -1271,6 +1273,8 @@ export function App() {
         onCancelAccountLogin={cancelAccountLogin}
         onLaunchAccountLogin={launchAccountLogin}
         onTriggerQuotaRefresh={triggerQuotaRefresh}
+        onSaveAccountApiKey={saveAccountApiKey}
+        onProbeProviderModels={probeProviderModels}
         onExecute={execute}
         onToast={setToast}
       />

@@ -311,6 +311,19 @@
   padding: 6px 10px 2px;
 }
 
+.api-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.api-models-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .command-results > button {
   display: flex;
   align-items: center;

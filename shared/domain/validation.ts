@@ -34,6 +34,17 @@ export function isState(value: unknown): value is State {
         typeof a.letter === "string" &&
         ["mint", "blue", "purple"].includes(a.color) &&
         accountProviders.includes(a.provider) &&
+        (a.authMode === undefined ||
+          ["subscription", "api-key"].includes(a.authMode)) &&
+        (a.baseUrl === undefined ||
+          a.baseUrl === null ||
+          typeof a.baseUrl === "string") &&
+        (a.apiKeyHint === undefined ||
+          a.apiKeyHint === null ||
+          typeof a.apiKeyHint === "string") &&
+        (a.availableModels === undefined ||
+          (Array.isArray(a.availableModels) &&
+            a.availableModels.every((m) => typeof m === "string"))) &&
         ["unverified", "user-confirmed", "collision-detected"].includes(
           a.authState,
         ) &&

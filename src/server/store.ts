@@ -27,6 +27,8 @@ const STANDBY_RUNTIME = {
     antigravity: { provider: 'antigravity' as const, available: false, version: null, cli: 'agy' as const, loginSupported: true, execSupported: true },
     claude: { provider: 'claude' as const, available: false, version: null, cli: 'claude' as const, loginSupported: true, execSupported: true },
     codex: { provider: 'codex' as const, available: false, version: null, cli: 'codex' as const, loginSupported: true, execSupported: true },
+    'openai-compat': { provider: 'openai-compat' as const, available: true, version: null, cli: 'http' as const, loginSupported: false, execSupported: true },
+    'anthropic-compat': { provider: 'anthropic-compat' as const, available: true, version: null, cli: 'http' as const, loginSupported: false, execSupported: true },
   },
   maxConcurrency: 2 as const,
   activeRuns: [],

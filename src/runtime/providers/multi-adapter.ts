@@ -5,12 +5,14 @@ import { AgyPrintAdapter } from './agy-adapter.ts';
 import type { AgyCapabilities, RunningTurnHandle, RuntimeAdapter, StartTurnInput } from './agy-adapter.ts';
 import { ClaudePrintAdapter } from './claude-adapter.ts';
 import { CodexExecAdapter } from './codex-adapter.ts';
+import { HttpApiAdapter } from './http-api-adapter.ts';
 
 export class MultiProviderAdapter implements RuntimeAdapter {
   readonly mode = 'multi-provider' as const;
   private readonly agy: AgyPrintAdapter;
   private readonly claude: ClaudePrintAdapter;
   private readonly codex: CodexExecAdapter;
+  private readonly httpApi: HttpApiAdapter;
   private readonly agyPath?: string | null;
   private readonly claudePath?: string | null;
   private readonly codexPath?: string | null;
@@ -24,6 +26,7 @@ export class MultiProviderAdapter implements RuntimeAdapter {
     codexPath?: string | null;
     timeoutMs?: number;
     doctorFn?: typeof doctor;
+    fetchFn?: typeof fetch;
   }) {
     this.agyPath = options.agyPath;
     this.claudePath = options.claudePath;
@@ -46,6 +49,11 @@ export class MultiProviderAdapter implements RuntimeAdapter {
       codexPath: options.codexPath,
       timeoutMs: options.timeoutMs,
       doctorFn: options.doctorFn,
+    });
+    this.httpApi = new HttpApiAdapter({
+      dataRoot: options.dataRoot,
+      timeoutMs: options.timeoutMs,
+      fetchFn: options.fetchFn,
     });
   }
 
@@ -86,12 +94,31 @@ export class MultiProviderAdapter implements RuntimeAdapter {
         loginSupported: Boolean(codexResolved),
         execSupported: Boolean(codexResolved),
       },
+      'openai-compat': {
+        provider: 'openai-compat',
+        available: true,
+        version: null,
+        cli: 'http',
+        loginSupported: false,
+        execSupported: true,
+      },
+      'anthropic-compat': {
+        provider: 'anthropic-compat',
+        available: true,
+        version: null,
+        cli: 'http',
+        loginSupported: false,
+        execSupported: true,
+      },
     };
     this.cachedProviders = { value, expiresAt: Date.now() + 30_000 };
     return value;
   }
 
   startTurn(input: StartTurnInput): RunningTurnHandle {
+    if (input.provider === 'openai-compat' || input.provider === 'anthropic-compat') {
+      return this.httpApi.startTurn(input);
+    }
     if (input.provider === 'claude') {
       return this.claude.startTurn(input);
     }

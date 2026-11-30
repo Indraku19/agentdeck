@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
+import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/types/commands.ts';
 import { DeckError } from '../core/errors.ts';
@@ -158,14 +158,20 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const { id, profileId } = generateAccountIds(command.name, state.accounts, command.id);
       const colors: Array<'mint' | 'blue' | 'purple'> = ['mint', 'blue', 'purple'];
       const letter = command.name.trim()[0]?.toUpperCase() || String.fromCharCode(65 + (state.accounts.length % 26));
+      const provider = command.provider ?? 'antigravity';
+      const authMode = command.authMode ?? (isApiKeyProvider(provider) ? 'api-key' : 'subscription');
       const newAccount: AccountProfile = {
         id,
         profileId,
         name: command.name,
-        email: command.label ?? `${profileId} (unverified profile)`,
+        email: command.label ?? (authMode === 'api-key' ? `${command.baseUrl ?? 'Custom API'} (API key pending)` : `${profileId} (unverified profile)`),
         letter,
         color: command.color ?? colors[state.accounts.length % colors.length],
-        provider: command.provider ?? 'antigravity',
+        provider,
+        authMode,
+        ...(command.baseUrl !== undefined ? { baseUrl: command.baseUrl } : {}),
+        ...(command.apiKeyHint !== undefined ? { apiKeyHint: command.apiKeyHint } : {}),
+        ...(command.availableModels !== undefined ? { availableModels: command.availableModels } : {}),
         authState: 'unverified',
         tokenBudget: command.tokenBudget ?? null,
         limit5hTokens: command.limit5hTokens ?? null,
@@ -190,13 +196,19 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (command.color !== undefined) acc.color = command.color;
       if (command.provider !== undefined && command.provider !== acc.provider) {
         acc.provider = command.provider;
+        acc.authMode = command.authMode ?? (isApiKeyProvider(command.provider) ? 'api-key' : 'subscription');
         acc.authState = 'unverified';
         acc.verifiedAt = undefined;
         acc.cliVersion = undefined;
         acc.quotaStatus = 'unknown';
         acc.quotaResetAt = null;
         acc.quotaNote = null;
+      } else if (command.authMode !== undefined) {
+        acc.authMode = command.authMode;
       }
+      if (command.baseUrl !== undefined) acc.baseUrl = command.baseUrl;
+      if (command.apiKeyHint !== undefined) acc.apiKeyHint = command.apiKeyHint;
+      if (command.availableModels !== undefined) acc.availableModels = command.availableModels;
       if (command.tokenBudget !== undefined) acc.tokenBudget = command.tokenBudget;
       if (command.limit5hTokens !== undefined) acc.limit5hTokens = command.limit5hTokens;
       if (command.limitWeeklyTokens !== undefined) acc.limitWeeklyTokens = command.limitWeeklyTokens;

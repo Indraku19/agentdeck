@@ -22,7 +22,7 @@ export function StatusBar({
   onOpenShortcuts: () => void;
 }) {
   const readyClis = Object.values(runtime.providers)
-    .filter((p) => p.available)
+    .filter((p) => p.available && p.cli !== "http")
     .map((p) => p.cli)
     .join(" · ");
 

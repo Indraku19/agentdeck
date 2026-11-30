@@ -10,7 +10,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import { providerDisplayName } from "../../model";
+import { isApiKeyProvider, providerDisplayName } from "../../model";
 import type { AccountProfile } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { RuntimeStatus, WorkspaceCommand } from "../../../../shared/types/commands.ts";
@@ -102,6 +102,7 @@ export function AccountsPage({
                     : { label: "Unverified", tone: "neutral" as const };
 
           const pro = formatProExpiry(a.proExpiresAt);
+          const apiKeyMode = isApiKeyProvider(a.provider);
           const live = runtime.liveQuotaByAccount?.[a.id];
           const usage = runtime.usageByAccount?.[a.id];
           const primaryGroup =
@@ -128,8 +129,14 @@ export function AccountsPage({
                     <span className="badge neutral account-provider-pill">{providerLabel}</span>
                   </div>
                   <p className="account-card-sub">
-                    {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
-                    <code>{a.profileId}</code>
+                    {apiKeyMode
+                      ? `${a.baseUrl ?? "Default endpoint"}${a.apiKeyHint ? ` · ${a.apiKeyHint}` : ""}`
+                      : (
+                        <>
+                          {a.email && a.email !== a.profileId ? `${a.email} · ` : ""}
+                          <code>{a.profileId}</code>
+                        </>
+                      )}
                   </p>
                 </div>
                 <span className={`badge ${statusBadge.tone}`}>
@@ -137,26 +144,36 @@ export function AccountsPage({
                 </span>
               </div>
 
-              <div className="account-pro-row">
-                <Calendar size={13} />
-                {pro.isSet ? (
-                  <>
-                    <span>{pro.label}</span>
-                    <span className={`badge ${pro.tone}`}>{pro.countdown}</span>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="account-pro-trigger"
-                    onClick={() => onOpenEditAccount(a)}
-                  >
-                    <span>{pro.label}</span>
-                    <span className="badge neutral">{pro.countdown}</span>
-                  </button>
-                )}
-              </div>
+              {!apiKeyMode && (
+                <div className="account-pro-row">
+                  <Calendar size={13} />
+                  {pro.isSet ? (
+                    <>
+                      <span>{pro.label}</span>
+                      <span className={`badge ${pro.tone}`}>{pro.countdown}</span>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="account-pro-trigger"
+                      onClick={() => onOpenEditAccount(a)}
+                    >
+                      <span>{pro.label}</span>
+                      <span className="badge neutral">{pro.countdown}</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
-              {a.authState !== "user-confirmed" ? (
+              {apiKeyMode ? (
+                <div className="account-quota-empty">
+                  <span>
+                    {a.authState === "user-confirmed"
+                      ? `${a.availableModels?.length ? `${a.availableModels.length} model${a.availableModels.length === 1 ? "" : "s"}` : "Default models"} · ${(usage?.totalTokens ?? 0).toLocaleString()} tokens · ${usage?.turnsCompleted ?? 0} turns`
+                      : "Configure API key to activate this provider."}
+                  </span>
+                </div>
+              ) : a.authState !== "user-confirmed" ? (
                 <div className="account-quota-empty">
                   <span>Confirm login to sync live quota.</span>
                 </div>
@@ -281,7 +298,32 @@ export function AccountsPage({
               )}
 
               <div className="account-actions">
-                {a.authState !== "user-confirmed" ? (
+                {apiKeyMode ? (
+                  <>
+                    <button
+                      className={`button ${a.authState !== "user-confirmed" ? "primary" : ""} sm`}
+                      disabled={saving}
+                      onClick={() => onOpenEditAccount(a)}
+                    >
+                      <Settings2 size={13} />
+                      {a.authState !== "user-confirmed" ? "Configure API key" : "Edit / API key"}
+                    </button>
+                    {a.quotaStatus === "limited" && (
+                      <button
+                        className="button sm"
+                        disabled={saving}
+                        onClick={() =>
+                          void onExecute({
+                            type: "account.quota.clear",
+                            accountId: a.id,
+                          })
+                        }
+                      >
+                        Clear limit
+                      </button>
+                    )}
+                  </>
+                ) : a.authState !== "user-confirmed" ? (
                   <>
                     <button
                       className="button primary sm"

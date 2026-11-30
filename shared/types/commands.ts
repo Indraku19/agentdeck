@@ -1,11 +1,11 @@
-import type { AccountId, AccountProvider, AgentRole, AuthGateState, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
+import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
 export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
 export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
 
 export type WorkspaceCommand =
-  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
-  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
+  | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.delete'; accountId: string }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
@@ -158,7 +158,7 @@ export type ActiveRunSummary = {
   profileId: string;
   provider?: AccountProvider;
   model?: string;
-  mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'cmux';
+  mode: 'agy-print' | 'claude-print' | 'codex-exec' | 'http-api' | 'cmux';
   state: 'dispatching' | 'running' | 'unknown';
   cwd: string;
   startedAt: string;
@@ -290,7 +290,7 @@ export type ActiveRoomTurnSummary = {
 export type ProviderModelOption = {
   id: string;
   label: string;
-  source: 'cli' | 'preset';
+  source: 'cli' | 'preset' | 'api' | 'custom';
 };
 
 export type AccountModelsResponse = {
@@ -329,7 +329,7 @@ export type ProviderCapability = {
   provider: AccountProvider;
   available: boolean;
   version: string | null;
-  cli: 'agy' | 'claude' | 'codex';
+  cli: 'agy' | 'claude' | 'codex' | 'http';
   loginSupported: boolean;
   execSupported: boolean;
 };

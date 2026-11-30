@@ -12,11 +12,13 @@ import { Modal } from "../../components/common/ui";
 
 function ModelField({
   accountId,
+  account,
   value,
   onChange,
   onFetchAccountModels,
 }: {
   accountId: AccountId;
+  account?: AccountProfile;
   value: string;
   onChange: (next: string) => void;
   onFetchAccountModels: (accountId: string) => Promise<AccountModelsResponse | null>;
@@ -26,12 +28,16 @@ function ModelField({
   const [loading, setLoading] = useState(false);
   const [customMode, setCustomMode] = useState(false);
 
+  const cacheKey = accountId
+    ? `${accountId}:${account?.provider ?? ""}:${account?.baseUrl ?? ""}:${(account?.availableModels ?? []).join(",")}`
+    : "";
+
   useEffect(() => {
     if (!accountId) {
       setModels([]);
       return;
     }
-    const cached = cacheRef.current[accountId];
+    const cached = cacheRef.current[cacheKey];
     if (cached) {
       setModels(cached);
       setCustomMode(Boolean(value && !cached.some((m) => m.id === value)));
@@ -43,14 +49,14 @@ function ModelField({
       if (cancelled) return;
       setLoading(false);
       const list = res?.models ?? [];
-      cacheRef.current[accountId] = list;
+      cacheRef.current[cacheKey] = list;
       setModels(list);
       setCustomMode(Boolean(value && !list.some((m) => m.id === value)));
     });
     return () => {
       cancelled = true;
     };
-  }, [accountId, onFetchAccountModels]);
+  }, [accountId, cacheKey, onFetchAccountModels]);
 
   const inList = Boolean(value && models.some((m) => m.id === value));
   const selectValue = customMode || (Boolean(value) && !inList) ? "__custom__" : value;
@@ -267,7 +273,7 @@ export function AgentModals({
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {providerDisplayName(a.provider)} · {a.name} ({a.profileId})
+                    {providerDisplayName(a.provider)} · {a.name} ({a.apiKeyHint ? a.apiKeyHint : a.profileId})
                   </option>
                 ))}
               </select>
@@ -276,6 +282,7 @@ export function AgentModals({
           {dialog === "new-agent" && (
             <ModelField
               accountId={newAgentAccountId}
+              account={accounts.find((a) => a.id === newAgentAccountId)}
               value={newAgentModel}
               onChange={onSetNewAgentModel}
               onFetchAccountModels={onFetchAccountModels}
@@ -419,7 +426,7 @@ export function AgentModals({
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {providerDisplayName(a.provider)} · {a.name} ({a.profileId})
+                    {providerDisplayName(a.provider)} · {a.name} ({a.apiKeyHint ? a.apiKeyHint : a.profileId})
                   </option>
                 ))}
               </select>
@@ -428,6 +435,7 @@ export function AgentModals({
           {dialog === "edit-agent" && editAgentId !== null && (
             <ModelField
               accountId={editAgentAccountId}
+              account={accounts.find((a) => a.id === editAgentAccountId)}
               value={editAgentModel}
               onChange={onSetEditAgentModel}
               onFetchAccountModels={onFetchAccountModels}
