@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { parseAgyUsageOutput } from '../../src/runtime/providers/agy-quota.ts';
+import { parseAgyUsageOutput, parseCodexRateLimits } from '../../src/runtime/providers/agy-quota.ts';
 import type { QuotaFetcher } from '../../src/runtime/providers/agy-quota.ts';
 import { createWorkspaceService } from '../../src/server/http.ts';
 import type { RuntimeAdapter, StartTurnInput } from '../../src/runtime/providers/agy-adapter.ts';
@@ -108,6 +108,47 @@ test('parseAgyUsageOutput falls back to tab-separated response and rejects malfo
   assert.equal(fallback[0].buckets[0].remainingPercent, 81);
   assert.equal(parseAgyUsageOutput('not json'), null);
   assert.equal(parseAgyUsageOutput('{}'), null);
+});
+
+test('parseCodexRateLimits parses app-server account/rateLimits/read and session rollout rate_limits into 5h and weekly buckets', () => {
+  const rpcResult = {
+    ordinaryUsageAllowed: true,
+    rateLimits: {
+      limitId: 'codex',
+      limitName: null,
+      primary: {
+        usedPercent: 15,
+        windowDurationMins: 300,
+        resetsAt: 1796021984,
+      },
+      secondary: {
+        usedPercent: 12,
+        windowDurationMins: 10080,
+        resetsAt: 1796394590,
+      },
+      planType: 'plus',
+    },
+  };
+  const groups = parseCodexRateLimits(rpcResult);
+  assert.ok(groups);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].name, 'Codex (plus)');
+  const b5 = groups[0].buckets.find((b) => b.window === '5h')!;
+  const bw = groups[0].buckets.find((b) => b.window === 'weekly')!;
+  assert.equal(b5.remainingPercent, 85);
+  assert.equal(b5.resetTime, new Date(1796021984 * 1000).toISOString());
+  assert.equal(bw.remainingPercent, 88);
+  assert.equal(bw.resetTime, new Date(1796394590 * 1000).toISOString());
+
+  // Session rollout snake_case format
+  const rolloutGroups = parseCodexRateLimits({
+    limit_id: 'codex',
+    primary: { used_percent: 22.4, window_minutes: 300, resets_at: 1796021984 },
+    secondary: { used_percent: 40.1, window_minutes: 10080, resets_at: 1796394590 },
+  });
+  assert.ok(rolloutGroups);
+  assert.equal(rolloutGroups[0].buckets[0].remainingPercent, 78);
+  assert.equal(rolloutGroups[0].buckets[1].remainingPercent, 60);
 });
 
 test('HTTP quota refresh endpoints query only user-confirmed accounts and update runtime status', async () => {

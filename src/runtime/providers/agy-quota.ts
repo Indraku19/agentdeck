@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { LiveAccountQuota, ProviderQuotaBucket, ProviderQuotaGroup } from '../../../shared/types/commands.ts';
 import type { AccountProvider } from '../../../shared/types/workspace.ts';
 import { executable } from '../../core/doctor.ts';
@@ -10,6 +12,10 @@ const MAX_OUTPUT_BYTES = 131_072;
 const AUTH_ERROR_RE = /sign.?in|oauth|not logged|unauthenticated|login required|authenticate/i;
 
 function normalizeResetTime(raw: unknown): string | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    return new Date(ms).toISOString();
+  }
   if (typeof raw !== 'string' || !raw.trim()) return null;
   const ms = Date.parse(raw);
   if (Number.isNaN(ms) || ms <= 0) return null;
@@ -119,6 +125,235 @@ export function parseAgyUsageOutput(stdout: string): ProviderQuotaGroup[] | null
 
   if (typeof root.response === 'string' && root.response.trim()) {
     return parseTabResponseFallback(root.response);
+  }
+  return null;
+}
+
+function parseSingleCodexRateLimitEntry(
+  entryRaw: unknown,
+  fallbackLabel = 'Codex',
+): ProviderQuotaGroup | null {
+  if (!entryRaw || typeof entryRaw !== 'object' || Array.isArray(entryRaw)) return null;
+  const entry = entryRaw as Record<string, unknown>;
+  const rawName =
+    typeof entry.limitName === 'string' && entry.limitName.trim()
+      ? entry.limitName.trim()
+      : typeof entry.limit_name === 'string' && entry.limit_name.trim()
+        ? entry.limit_name.trim()
+        : fallbackLabel;
+
+  const buckets: ProviderQuotaBucket[] = [];
+  for (const [slotKey, rawBucket] of [
+    ['primary', entry.primary],
+    ['secondary', entry.secondary],
+  ] as const) {
+    if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue;
+    const b = rawBucket as Record<string, unknown>;
+    const usedRaw = b.usedPercent ?? b.used_percent;
+    if (typeof usedRaw !== 'number' || !Number.isFinite(usedRaw)) continue;
+    const usedPct = Math.max(0, Math.min(100, usedRaw));
+    const remainingPct = Math.max(0, Math.min(100, Math.round(100 - usedPct)));
+    const remainingFraction = Number((remainingPct / 100).toFixed(4));
+    const windowMinsRaw = b.windowDurationMins ?? b.window_minutes;
+    const windowMins = typeof windowMinsRaw === 'number' && Number.isFinite(windowMinsRaw) ? windowMinsRaw : 0;
+    const windowType =
+      windowMins === 300
+        ? '5h'
+        : windowMins === 10080
+          ? 'weekly'
+          : slotKey === 'primary'
+            ? '5h'
+            : 'weekly';
+    const bucketName = windowType === '5h' ? 'Five Hour Limit Remaining' : 'Weekly Limit Remaining';
+    buckets.push({
+      id: `codex-${windowType}`,
+      name: bucketName,
+      window: windowType,
+      remainingFraction,
+      remainingPercent: remainingPct,
+      resetTime: normalizeResetTime(b.resetsAt ?? b.resets_at),
+    });
+  }
+  if (buckets.length === 0) return null;
+  const plan = typeof entry.planType === 'string' && entry.planType.trim() ? ` (${entry.planType.trim()})` : '';
+  return {
+    name: `${rawName}${plan}`,
+    buckets,
+  };
+}
+
+/**
+ * Parses Codex `app-server` `account/rateLimits/read` JSON-RPC result or
+ * session rollout `rate_limits` object into structured 5h & weekly quota groups.
+ */
+export function parseCodexRateLimits(raw: unknown): ProviderQuotaGroup[] | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.primary || obj.secondary) {
+    const single = parseSingleCodexRateLimitEntry(obj, 'Codex');
+    return single ? [single] : null;
+  }
+
+  const groups: ProviderQuotaGroup[] = [];
+  const primaryLimits = obj.rateLimits ?? obj.rate_limits;
+  const mainGroup = parseSingleCodexRateLimitEntry(primaryLimits, 'Codex');
+  if (mainGroup) {
+    groups.push(mainGroup);
+  }
+
+  const byId = obj.rateLimitsByLimitId;
+  if (byId && typeof byId === 'object' && !Array.isArray(byId)) {
+    for (const [id, entry] of Object.entries(byId as Record<string, unknown>)) {
+      if (id === 'codex' && groups.length > 0) continue;
+      const g = parseSingleCodexRateLimitEntry(entry, id);
+      if (g) groups.push(g);
+    }
+  }
+
+  return groups.length > 0 ? groups : null;
+}
+
+function fetchCodexRateLimitsViaAppServer(
+  codexBinary: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<ProviderQuotaGroup[] | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let initAcked = false;
+    let buffer = '';
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const child = spawn(codexBinary, ['app-server'], {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const finish = (groups: ProviderQuotaGroup[] | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      try { child.stdin.end(); } catch {}
+      try { child.kill('SIGTERM'); } catch {}
+      killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 1500);
+      killTimer.unref();
+      resolve(groups);
+    };
+
+    const timeoutTimer = setTimeout(() => finish(null), timeoutMs);
+    timeoutTimer.unref();
+
+    const handleLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('{')) return;
+      let msg: unknown;
+      try {
+        msg = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+      const obj = msg as Record<string, unknown>;
+      if (obj.id === 1 && !initAcked) {
+        initAcked = true;
+        try {
+          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized' })}\n`);
+          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} })}\n`);
+        } catch {
+          finish(null);
+        }
+        return;
+      }
+      if (obj.id === 2) {
+        finish(parseCodexRateLimits(obj.result));
+      }
+    };
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      if (buffer.length < MAX_OUTPUT_BYTES) {
+        buffer += chunk.slice(0, MAX_OUTPUT_BYTES - buffer.length);
+      }
+      let idx = buffer.indexOf('\n');
+      while (idx !== -1) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        handleLine(line);
+        idx = buffer.indexOf('\n');
+      }
+    });
+    child.on('error', () => finish(null));
+    child.on('close', () => {
+      if (buffer.trim()) handleLine(buffer);
+      finish(null);
+    });
+
+    try {
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { clientInfo: { name: 'agentdeck', version: '0.1.0' }, capabilities: {} },
+        })}\n`,
+      );
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+function readLatestCodexSessionRateLimits(codexHome: string): ProviderQuotaGroup[] | null {
+  const sessionsRoot = join(codexHome, 'sessions');
+  if (!existsSync(sessionsRoot)) return null;
+  const rolloutFiles: Array<{ path: string; mtimeMs: number }> = [];
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+        try {
+          rolloutFiles.push({ path: full, mtimeMs: statSync(full).mtimeMs });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+
+  walk(sessionsRoot, 0);
+  rolloutFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  for (const file of rolloutFiles.slice(0, 3)) {
+    try {
+      const content = readFileSync(file.path, 'utf8');
+      const lines = content.trim().split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i];
+        if (!line.includes('"rate_limits"')) continue;
+        const parsed = JSON.parse(line) as { payload?: { rate_limits?: unknown }; rate_limits?: unknown };
+        const candidate = parsed.payload?.rate_limits ?? parsed.rate_limits;
+        const groups = parseCodexRateLimits(candidate);
+        if (groups && groups.length > 0) return groups;
+      }
+    } catch {
+      // try next session file
+    }
   }
   return null;
 }
@@ -269,6 +504,18 @@ export const fetchLiveAccountQuota: QuotaFetcher = async (input) => {
     }
     const paths = prepareProfile(input.dataRoot, input.profileId);
     const env = candidateEnvironment(input.dataRoot, input.profileId, process.env);
+    const rpcGroups =
+      (await fetchCodexRateLimitsViaAppServer(codexBinary, paths.workspace, env, Math.min(timeoutMs, 8000))) ??
+      readLatestCodexSessionRateLimits(paths.codex);
+    if (rpcGroups && rpcGroups.length > 0) {
+      return {
+        accountId: input.accountId,
+        profileId: input.profileId,
+        status: 'ok',
+        fetchedAt: new Date().toISOString(),
+        groups: rpcGroups,
+      };
+    }
     const res = await runShortStatusCheck(codexBinary, ['login', 'status'], paths.workspace, env, timeoutMs);
     const doneAt = new Date().toISOString();
     if (res.error || res.timedOut) {

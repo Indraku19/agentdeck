@@ -245,7 +245,7 @@ export function AccountsPage({
                     </div>
                   )}
 
-                  {secondaryGroups.length > 0 && (
+                  {(secondaryGroups.length > 0 || (usage?.totalTokens ?? 0) > 0) && (
                     <div className="account-secondary-quota">
                       {secondaryGroups.map((g) => {
                         const b5 = g.buckets.find((b) => b.window === "5h");
@@ -258,6 +258,12 @@ export function AccountsPage({
                           </span>
                         );
                       })}
+                      {secondaryGroups.length === 0 && (usage?.totalTokens ?? 0) > 0 && (
+                        <span>
+                          {(usage?.totalTokens ?? 0).toLocaleString()} tokens ·{" "}
+                          {usage?.turnsCompleted ?? 0} turns tracked
+                        </span>
+                      )}
                       <span className="account-quota-synced" title={live.fetchedAt}>
                         Synced {formatTime(live.fetchedAt)}
                       </span>
