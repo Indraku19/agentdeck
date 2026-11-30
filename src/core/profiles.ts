@@ -1,4 +1,5 @@
 import { chmodSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 export type ProfileId = string;
@@ -53,8 +54,9 @@ export function prepareProfile(root: string, id: ProfileId) {
 // Do not inherit LS addresses, credentials, API keys, hooks, proxies, or NODE_OPTIONS.
 export function candidateEnvironment(root: string, id: ProfileId, parent: NodeJS.ProcessEnv) {
   const p = profilePaths(root, id);
+  const hostHome = parent.HOME || homedir();
   return {
-    PATH: `${p.home}/.local/bin:/Users/indra/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    PATH: `${p.home}/.local/bin:${hostHome}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     TERM: parent.TERM ?? 'xterm-256color',
     LANG: 'en_US.UTF-8',
     HOME: p.home,

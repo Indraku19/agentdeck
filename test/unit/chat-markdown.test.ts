@@ -21,7 +21,7 @@ test('renders Indonesian agent replies with @mentions, emphasis, and inline code
 });
 
 test('does not turn email addresses or snake_case identifiers into mentions or italics', () => {
-  const emailNodes = parseInline('Login pakai serbaai222@gmail.com lalu tag @backend.');
+  const emailNodes = parseInline('Login pakai user@example.com lalu tag @backend.');
   const mentions = emailNodes.filter((n) => n.type === 'mention');
   assert.deepEqual(mentions, [{ type: 'mention', value: '@backend' }]);
 
