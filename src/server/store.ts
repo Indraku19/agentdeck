@@ -707,7 +707,7 @@ export class WorkspaceStore {
       if (task) {
         const userMsg = task.messages.find(m => m.id === params.dispatchId);
         if (userMsg) userMsg.delivery = params.outcome;
-        if (params.conversationId) task.conversationId = params.conversationId;
+        if (params.conversationId && params.outcome === 'completed') task.conversationId = params.conversationId;
 
         if (params.assistantText) {
           task.messages.push({
