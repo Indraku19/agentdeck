@@ -70,7 +70,7 @@ export type FileChange = {
 export type TaskChanges = {
   taskId: string;
   mode: 'git-worktree' | 'sample-fixture';
-  merged: false;
+  merged: boolean;
   branch: string;
   worktreePath: string | null;
   repoPath: string | null;

@@ -132,6 +132,7 @@ export type Message = {
   delivery?: MessageDelivery;
   contextId?: string;
   usage?: MessageUsage;
+  authorAgentId?: string;
 };
 
 export type TaskWorktree = {
@@ -168,6 +169,18 @@ export type Project = {
   context?: ProjectContext;
 };
 
+export type TaskAutomation = {
+  developerAgentId: string;
+  reviewerAgentId: string;
+  generation: number;
+  round: number;
+  phase: "implementing" | "checking" | "reviewing" | "revising" | "approved" | "blocked" | "interrupted";
+  verdict?: "approve";
+  summary?: string;
+  integratedCommit?: string;
+  worktreeFingerprint?: string;
+};
+
 export type Task = {
   id: string;
   project: string;
@@ -187,6 +200,7 @@ export type Task = {
   contextRevision: number;
   worktree?: TaskWorktree;
   conversationId?: string;
+  automation?: TaskAutomation;
 };
 
 export type Activity = {

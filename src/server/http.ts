@@ -335,6 +335,13 @@ export function createWorkspaceService(options: {
           json(res, 200, store.taskChanges(taskId));
           return;
         }
+        const interruptMatch = /^\/api\/tasks\/([^/]+)\/interrupt$/.exec(url.pathname);
+        if (interruptMatch && req.method === 'POST') {
+          const body = parseRoomMessageBody(await readJsonBody(req));
+          const result = runtime.interruptTask(decodePathSegment(interruptMatch[1]), body.text);
+          json(res, 200, { ...result, workspace: { ...store.snapshot(), runtime: runtime.status() } });
+          return;
+        }
         const checksMatch = /^\/api\/tasks\/([^/]+)\/checks$/.exec(url.pathname);
         if (checksMatch && req.method === 'GET') {
           const taskId = decodePathSegment(checksMatch[1]);
@@ -614,7 +621,7 @@ export function createWorkspaceService(options: {
     store,
     runtime,
     close: async () => {
-      runtime.close();
+      await runtime.close();
       for (const stream of streams) stream.end();
       streams.clear();
       server.closeIdleConnections();

@@ -82,3 +82,7 @@ Salinan referensi berada di `.research/references/`, diabaikan Git dan tidak die
 - [agm — shyim/agm](https://github.com/shyim/agm): credential-store and switching behavior research. No code copied; the audited snapshot had no LICENSE file.
 
 Exact audited commits are recorded in [references.json](docs/research/references.json). These are research credits, not claims of affiliation or official provider support. No source code from these applications has been copied into the current implementation; cmux is invoked as a separately installed application.
+
+## Autonomous project division
+
+Mode **Automatic** kini menghubungkan PM → developer → reviewer → integrasi Git lokal. PM membuat task dengan instruksi dan acceptance criteria lengkap; developer mengirim hasil ke Review; reviewer dapat meminta revisi atau menyetujui. Hasil baru menjadi Done setelah review independen, recorded check terbaru, dan integrasi branch berhasil. Human tetap bisa menginterupsi agent melalui Conversation di Kanban, atau memakai `@pm` untuk mengarahkan ulang rencana. Lihat [alur divisi otonom](docs/autonomous-division.md).

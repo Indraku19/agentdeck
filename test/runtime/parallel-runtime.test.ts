@@ -632,6 +632,10 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
     assert.ok(payload.args.includes('--print='));
     assert.ok(payload.args.includes('--input-format=stream-json'));
     assert.ok(payload.args.includes('--output-format=stream-json'));
+    assert.ok(payload.args.includes('--sandbox'));
+    assert.ok(payload.args.includes('--settings'));
+    assert.deepEqual(JSON.parse(payload.args[payload.args.indexOf('--settings') + 1]), { permissions: { allow: ['command(*)'] } });
+    assert.equal(payload.args.includes('--dangerously-skip-permissions'), false);
     assert.ok(payload.args.includes('--conversation'));
     assert.ok(payload.args.includes('prev-conv'));
     assert.equal(payload.args.some((a) => a.includes('stdin, not argv')), false);
@@ -670,4 +674,13 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
     rmSync(root, { recursive: true, force: true });
     rmSync(stubDir, { recursive: true, force: true });
   }
+});
+
+test('Gemini headless permission denials are failures even when its result status says SUCCESS', () => {
+  const denied = parseAgyStreamLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command' }] } }));
+  assert.ok(denied.some(e => e.type === 'error' && /denied required tool permissions/i.test(e.message)));
+  const tool = parseAgyStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ERROR', tool_info: { error: { message: 'user denied permission to run command' } } } }));
+  assert.ok(tool.some(e => e.type === 'error'));
+  const progress = parseAgyStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', tool_name: 'write_file' } }));
+  assert.ok(progress.some(e => e.type === 'progress' && e.summary === 'tool: write_file'));
 });

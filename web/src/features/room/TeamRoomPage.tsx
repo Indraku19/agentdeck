@@ -94,7 +94,7 @@ export function TeamRoomPage({
             <h1 className="room-title">Team room</h1>
             <span className="room-subtitle">
               {currentProject ? `${currentProject.name} · ` : ""}
-              {activeAgents.length} active · {accounts.length}{" "}
+              {currentProject?.workflowMode === "Automatic" ? "Autonomous division · " : ""}{activeAgents.length} active · {accounts.length}{" "}
               {accounts.length === 1 ? "account" : "accounts"}
             </span>
           </div>

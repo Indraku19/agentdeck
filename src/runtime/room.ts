@@ -41,6 +41,7 @@ export function formatRoomTurnPrompt(params: {
   history: RoomMessage[];
   triggerMessage: RoomMessage;
   extraDirective?: string;
+  tasks?: Task[];
 }): string {
   const { project, agent, roster, history, triggerMessage, extraDirective } = params;
   const ctx = resolveProjectContext(project);
@@ -79,6 +80,18 @@ export function formatRoomTurnPrompt(params: {
     '- Stay in character for your role and specialty; do not claim to have run tools or tests you did not execute.',
   ];
 
+  if (agent.role === 'orchestrator' && project.workflowMode === 'Automatic') {
+    lines.push(
+      '## Autonomous division planning',
+      'When the human requests a build, you own the complete implementation prompts and acceptance criteria. Return a concise human-readable plan with @handles, followed by exactly one ```agentdeck JSON block.',
+      'Schema: {"tasks":[{"key":"catalog","title":"Build catalog","agent":"backend","repo":"app","description":"Complete executable implementation instructions, APIs and file ownership","acceptance":["Concrete verification"],"dependsOn":[]}]}',
+      'Use actual repository names and active developer handles from the roster. Each task key is unique. dependsOn contains task keys. Include all necessary module contracts in descriptions. Parallel tasks must own separate files. Dependencies are integrated before downstream worktrees are created.',
+      'Assign implementation tasks only to developer/custom roles. Reviewers independently review each implementation; do not assign them their own implementation. Do not create a separate reviewer task. The system automatically creates and dispatches your structured plan and hands developer submissions to reviewers.',
+      'For changing existing work, use one ```agentdeck JSON block with {"updates":[{"taskId":"AD-31","instruction":"Complete replacement direction for this task","priority":"High"}]}. Do not create duplicate tasks. For progress summaries/questions omit control blocks.',
+      'Existing project tasks:',
+      ...(params.tasks ?? []).map(t => `${t.id}: ${t.title} (${t.status}, @${t.agentId ?? 'unassigned'}) — ${t.description}`),
+    );
+  }
   if (agent.role === 'orchestrator') {
     lines.push(
       '- When breaking down or delegating tasks to developers/reviewers, tag each assignee explicitly with their @handle (for example: `- @backend [repo]: Task title`).',
@@ -369,7 +382,10 @@ export class GroupRoomCoordinator {
     const version = this.store.appendRoomMessage(userMessage);
     this.onStateChange?.(version);
 
-    const targets = resolveTargetAgents(snap.state.agents, input.text, input.explicitHandles);
+    const implicitPm = proj.workflowMode === 'Automatic' && mentions.length === 0 ? snap.state.agents.filter(a => a.active && a.role === 'orchestrator').slice(0, 1).map(a => a.handle) : undefined;
+    const lead = snap.state.agents.find(a => a.active && a.role === 'orchestrator');
+    const directedPm = proj.workflowMode === 'Automatic' && mentions[0] === lead?.handle ? [lead.handle] : undefined;
+    const targets = resolveTargetAgents(snap.state.agents, input.text, input.explicitHandles ?? directedPm ?? implicitPm);
     const queuedAgents = this.enqueueTargets({
       projectId: proj.id,
       targets,
@@ -473,6 +489,7 @@ export class GroupRoomCoordinator {
         history,
         triggerMessage: item.triggerMessage,
         extraDirective: item.extraDirective,
+        tasks: snap.state.tasks.filter(t => t.project === proj.id),
       });
 
       const assistantChunks: string[] = [];
@@ -611,7 +628,7 @@ export class GroupRoomCoordinator {
                 this.onRuntimeChange?.();
 
                 if (outcome === 'completed' && appendedMessage?.senderType === 'agent') {
-                  if (item.depth === 0 && item.autoDelegate && agent.role === 'orchestrator') {
+                  if (item.depth === 0 && item.autoDelegate && agent.role === 'orchestrator' && proj.workflowMode !== 'Automatic') {
                     const devTargets = resolveTargetAgents(snap.state.agents, appendedMessage.text).filter(
                       (target) => target.id !== agent.id && target.role !== 'orchestrator',
                     );
@@ -708,6 +725,7 @@ export class GroupRoomCoordinator {
     const messages = this.store.roomMessages(projectId);
     const targetMsg = messages.find((m) => m.id === messageId);
     if (!targetMsg) throw new DeckError('NOT_FOUND', 'Room message not found.');
+    if (targetMsg.delegatedTaskIds?.length) return { createdTasks: snap.state.tasks.filter(t => targetMsg.delegatedTaskIds!.includes(t.id)), message: targetMsg };
 
     const items = extractDelegationItems(targetMsg.text, snap.state.agents, proj.repos);
     if (items.length === 0) {
@@ -809,6 +827,11 @@ export class GroupRoomCoordinator {
     const nextVersion = this.store.appendRoomMessage(msg);
     this.onStateChange?.(nextVersion);
     return nextVersion;
+  }
+
+  stopAgentTurns(projectId: string, agentId: string) {
+    for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId) this.pendingQueue.splice(i, 1);
+    for (const record of this.activeTurns.values()) if (record.summary.projectId === projectId && record.summary.agentId === agentId) { record.stopping = true; record.handle.stop(); }
   }
 
   stopProjectTurns(projectId: string) {

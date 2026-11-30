@@ -593,6 +593,17 @@ export function useWorkspace() {
     }
   }, []);
 
+  const interruptTask = useCallback(async (taskId: string, text: string): Promise<boolean> => {
+    setError('');
+    try {
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/interrupt`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      const payload = await response.json();
+      if (!response.ok) { setError(payload.message ?? 'Could not send instruction.'); return false; }
+      if (payload.workspace) apply(payload.workspace, true);
+      return true;
+    } catch { setError('Could not reach the local service.'); return false; }
+  }, [apply]);
+
   const dispatchInstruction = useCallback(
     async (params: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): Promise<ActiveRunSummary | null> => {
       setError('');
@@ -1084,6 +1095,7 @@ export function useWorkspace() {
     completeAccountLogin,
     cancelAccountLogin,
     dispatchInstruction,
+    interruptTask,
     dispatchParallel,
     stopRun,
     fetchRoomMessages,

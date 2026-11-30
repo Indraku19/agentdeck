@@ -188,6 +188,15 @@ export function isState(value: unknown): value is State {
             typeof t.worktree.branch === "string" &&
             typeof t.worktree.repoPath === "string" &&
             typeof t.worktree.createdAt === "string")) &&
+        (t.automation === undefined || (Boolean(t.automation) &&
+          typeof t.automation.developerAgentId === "string" && typeof t.automation.reviewerAgentId === "string" &&
+          Number.isSafeInteger(t.automation.generation) && t.automation.generation > 0 &&
+          Number.isSafeInteger(t.automation.round) && t.automation.round >= 0 &&
+          ["implementing", "checking", "reviewing", "revising", "approved", "blocked", "interrupted"].includes(t.automation.phase) &&
+          (t.automation.verdict === undefined || t.automation.verdict === "approve") &&
+          (t.automation.summary === undefined || typeof t.automation.summary === "string") &&
+          (t.automation.worktreeFingerprint === undefined || /^[a-f0-9]{64}$/.test(t.automation.worktreeFingerprint)) &&
+          (t.automation.integratedCommit === undefined || /^[a-f0-9]{40,64}$/.test(t.automation.integratedCommit)))) &&
         columns.includes(t.status) &&
         Array.isArray(t.tags) &&
         t.tags.every((x) => typeof x === "string") &&
@@ -204,6 +213,7 @@ export function isState(value: unknown): value is State {
             typeof m.id === "string" &&
             ["user", "agent", "system"].includes(m.role) &&
             typeof m.text === "string" &&
+            (m.authorAgentId === undefined || typeof m.authorAgentId === "string") &&
             Number.isInteger(m.revision) &&
             typeof m.time === "string" &&
             (m.account === undefined ||

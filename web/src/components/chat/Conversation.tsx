@@ -9,6 +9,7 @@ import { providerDisplayName } from "../../model";
 import type { AccountProfile, Task } from "../../model";
 import type { ActiveRunSummary } from "../../../../shared/types/commands.ts";
 import { formatTime } from "../../lib/format";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { GeminiMark } from "../common/ui";
 
 export function Conversation({
@@ -67,7 +68,7 @@ export function Conversation({
                 <>
                   <GeminiMark />
                   <strong>
-                    {msgAuthorLabel ?? "Gemini · Unassigned"}
+                    {m.authorAgentId ? `@${m.authorAgentId}` : msgAuthorLabel ?? "Unassigned agent"}
                   </strong>
                 </>
               ) : m.role === "user" ? (
@@ -91,7 +92,7 @@ export function Conversation({
               )}
               <time title={m.time}>{formatTime(m.time)}</time>
             </div>
-            <p>{m.text}</p>
+            <ChatMarkdown text={m.text} />
             <div className="message-meta-row">
               {m.contextId ? (
                 <button
@@ -178,7 +179,7 @@ export function Conversation({
         )}
       </div>
 
-      {task.blocked ? (
+      {task.blocked && (
         <div className="blocked-composer">
           <AlertCircle size={18} />
           <div>
@@ -189,7 +190,7 @@ export function Conversation({
             Review handoff
           </button>
         </div>
-      ) : (
+      )}
         <div className="composer">
           <div className="composer-route">
             <GeminiMark />
@@ -209,7 +210,7 @@ export function Conversation({
           </button>
           <textarea
             aria-label="Instruction to task agent"
-            placeholder="Queue an instruction for this task… (Enter to queue, Shift+↵ new line)"
+            placeholder="Direct this task, or @pm to change the plan…"
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
@@ -221,7 +222,7 @@ export function Conversation({
             }}
           />
           <div className="composer-footer">
-            <span>Enter to queue · Shift+↵ new line</span>
+            <span>{activeRun ? "Enter to interrupt & send" : task.automation ? "Enter to send" : "Enter to queue"} · @pm to direct PM · Shift+↵ new line</span>
             <button
               className="send-button"
               aria-label="Queue instruction"
@@ -232,7 +233,6 @@ export function Conversation({
             </button>
           </div>
         </div>
-      )}
     </div>
   );
 }

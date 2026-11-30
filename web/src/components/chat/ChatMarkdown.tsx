@@ -16,6 +16,7 @@ function CodeBlock({ lang, content }: { lang: string; content: string }) {
     }
   };
 
+  if (lang === "agentdeck") return <details><summary>Board instructions</summary><pre className="md-pre"><code>{content}</code></pre></details>;
   return (
     <div className="md-pre-wrap">
       <div className="md-pre-head">
