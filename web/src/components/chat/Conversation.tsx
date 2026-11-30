@@ -209,18 +209,19 @@ export function Conversation({
           </button>
           <textarea
             aria-label="Instruction to task agent"
-            placeholder="Queue an instruction for this task… (⌘↵ to queue)"
+            placeholder="Queue an instruction for this task… (Enter to queue, Shift+↵ new line)"
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send();
               }
             }}
           />
           <div className="composer-footer">
-            <span>⌘↵ to queue</span>
+            <span>Enter to queue · Shift+↵ new line</span>
             <button
               className="send-button"
               aria-label="Queue instruction"
