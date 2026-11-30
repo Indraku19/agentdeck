@@ -562,6 +562,10 @@ export class WorkspaceRuntime {
     if (task.blocked) {
       throw new DeckError('TASK_BLOCKED', 'This task is blocked. Resolve the blocker or review a handoff first.');
     }
+    if (task.automation) {
+      if (task.dependencies.some(id => snap.state.tasks.find(t => t.id === id)?.status !== 'Done')) throw new DeckError('TRANSITION_REJECTED', 'Complete task dependencies before dispatching updated instructions.');
+      if (!task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Automatic tasks require an isolated Git worktree before dispatch.');
+    }
     const providerCaps = this.getProviderCapabilities()[account.provider];
     if (!providerCaps?.available) {
       throw new DeckError(
@@ -643,7 +647,11 @@ export class WorkspaceRuntime {
     const generation = prepared.task.automation?.generation;
     const assignedAgent = this.store.snapshot().state.agents.find(a => a.id === prepared.task.agentId);
     const agentInstructions = assignedAgent ? `\n\n## Assigned agent\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
-    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + this.autonomy.beforeTurn(prepared.task, prepared.cwd);
+    const agents = this.store.snapshot().state.agents;
+    const directions = prepared.task.messages.filter(message => message.id !== prepared.dispatch.id && !message.text.startsWith('Execute task ') &&
+      (message.role === 'user' || (message.authorAgentId && agents.some(a => a.id === message.authorAgentId && a.role === 'orchestrator')))).slice(-4);
+    const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
+    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + this.autonomy.beforeTurn(prepared.task, prepared.cwd);
     try {
       record.handle = this.adapter.startTurn({
         runId,
@@ -1116,6 +1124,7 @@ export class WorkspaceRuntime {
     for (const taskId of this.interruptedTasks) {
       const task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
       if (!task || !task.messages.some(m => m.delivery === 'queued')) { this.interruptedTasks.delete(taskId); continue; }
+      if (task.automation && (!task.worktree || task.dependencies.some(id => this.store.snapshot().state.tasks.find(t => t.id === id)?.status !== 'Done'))) continue;
       try { this.dispatch({ taskId }); this.interruptedTasks.delete(taskId); } catch { /* Wait for the stopped process/account slot. */ }
     }
     if (this.activeSchedulerProjects.size === 0) return;

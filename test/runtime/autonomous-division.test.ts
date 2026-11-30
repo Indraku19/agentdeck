@@ -129,9 +129,11 @@ test('human interruption supersedes an active developer and the new instruction 
   try {
     const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     const old = t.adapter.turns[1]; t.implement(old);
+    old.input.onEvent({ type: 'conversation', conversationId: 'superseded-native-conversation' });
     t.runtime.interruptTask(task.id, 'Use a clear explanatory comment before review.');
     await until(() => t.adapter.turns.length === 3, 'replacement run');
     assert.match(t.adapter.turns[2].input.prompt, /Use a clear explanatory comment/);
+    assert.equal(t.adapter.turns[2].input.conversationId, undefined);
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.generation, 2, JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
     old.finish(envelope({ action: 'approve', generation: 1, summary: 'stale' }));
     assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');
@@ -225,5 +227,45 @@ test('an Automatic-mode goal addressed to PM does not trigger mentioned speciali
     t.runtime.postRoomMessage('division', '@pm Divide this between @backend and @frontend.', true);
     assert.equal(t.adapter.turns.length, 1);
     assert.match(t.adapter.turns[0].input.prompt, /PM Orchestrator/);
+  } finally { await t.close(); }
+});
+
+test('direct instructions to a dependent autonomous task stay queued until dependencies are approved and an isolated worktree exists', async () => {
+  const t = setup();
+  try {
+    t.command({ type: 'agent.update', agentId: 'frontend', accountId: 'personal' });
+    t.runtime.delegateViaPmInRoom('division', 'Build dependency then integration', true);
+    t.adapter.turns[0].finish(envelope({ tasks: [t.spec, { ...t.spec, key: 'b', title: 'Integrate after greeting', agent: 'frontend', dependsOn: ['a'] }] }));
+    await until(() => t.adapter.turns.length === 2, 'first developer');
+    const tasks = t.store.snapshot().state.tasks.filter(x => x.project === 'division');
+    t.runtime.interruptTask(tasks[1].id, 'Use this updated integration instruction after dependencies finish.');
+    assert.equal(t.adapter.turns.length, 2, 'must not start early in the linked repository');
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === tasks[1].id)?.worktree, undefined);
+    assert.throws(() => t.runtime.dispatch({ taskId: tasks[1].id }), /dependencies/);
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'review first task');
+    t.decision(t.adapter.turns[2], 'approve');
+    await until(() => t.adapter.turns.length === 4, 'dependent integration');
+    const fresh = t.store.snapshot().state.tasks.find(x => x.id === tasks[1].id)!;
+    assert.ok(fresh.worktree);
+    assert.equal(t.adapter.turns[3].input.cwd, fresh.worktree.path);
+    assert.notEqual(t.adapter.turns[3].input.cwd, t.repo);
+    assert.match(readFileSync(join(fresh.worktree.path, 'greet.js'), 'utf8'), /hello/);
+    assert.match(t.adapter.turns[3].input.prompt, /updated integration instruction/);
+  } finally { await t.close(); }
+});
+
+test('independent reviewer receives the latest PM scope directions, not only the original acceptance wording', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.runtime.interruptTask(task.id, '@pm Clarify that visual inspection is deferred to integration.');
+    await until(() => t.adapter.turns.length === 3, 'PM');
+    t.adapter.turns[2].finish(envelope({ updates: [{ taskId: task.id, instruction: 'Visual inspection is deferred to final integration. Complete this module and real unit tests now.' }] }));
+    await until(() => t.adapter.turns.length === 4, 'updated developer');
+    t.implement(t.adapter.turns[3]); t.decision(t.adapter.turns[3], 'review');
+    await until(() => t.adapter.turns.length === 5, 'reviewer');
+    assert.match(t.adapter.turns[4].input.prompt, /Authoritative task directions/);
+    assert.match(t.adapter.turns[4].input.prompt, /@pm: Visual inspection is deferred/);
   } finally { await t.close(); }
 });
