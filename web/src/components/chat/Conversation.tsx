@@ -83,10 +83,12 @@ export function Conversation({
                 <>
                   <GitBranch size={14} />
                   <strong>
-                    {m.delivery === "context-approved"
-                      ? "Handoff checkpoint"
-                      : "Runtime event"}
-                    {msgAuthorLabel ? ` · ${msgAuthorLabel}` : ""}
+                    {m.authorAgentId
+                      ? `@${m.authorAgentId}`
+                      : m.delivery === "context-approved"
+                        ? "Handoff checkpoint"
+                        : "Runtime event"}
+                    {msgAuthorLabel ? ` → ${msgAuthorLabel}` : ""}
                   </strong>
                 </>
               )}
