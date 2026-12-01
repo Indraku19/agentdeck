@@ -462,3 +462,5 @@
   transform: translateX(16px);
 }
 
+
+.agent-directory-hint { margin-bottom: 20px; max-width: 760px; line-height: 1.6; }

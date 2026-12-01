@@ -567,6 +567,7 @@ export function TaskDrawer({
             key={current.id}
             task={current}
             accountsList={accounts}
+            agentsList={agents}
             activeRun={runtime.activeRuns.find((r) => r.taskId === current.id) ?? null}
             runtimeConnected={runtime.connected}
             revision={taskProjectRevision}

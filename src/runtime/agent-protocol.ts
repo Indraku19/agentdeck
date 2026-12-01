@@ -57,7 +57,7 @@ export function readAgentDecision(cwd: string, text: string): AgentDecision | nu
   return { action: value.action as AgentDecision['action'], generation: value.generation as number, summary: str(value.summary, 4000) };
 }
 
-export type AgentTaskUpdate = { taskId: string; instruction: string; priority?: 'High' | 'Medium' | 'Low' };
+export type AgentTaskUpdate = { taskId: string; instruction: string; agent?: string; priority?: 'High' | 'Medium' | 'Low' };
 export function parseAgentUpdates(text: string): AgentTaskUpdate[] | null {
   const envelope = readAgentEnvelope(text);
   if (!envelope || envelope.updates === undefined) return null;
@@ -65,6 +65,6 @@ export function parseAgentUpdates(text: string): AgentTaskUpdate[] | null {
   return envelope.updates.map(value => {
     const t = obj(value);
     if (t.priority !== undefined && !['High', 'Medium', 'Low'].includes(String(t.priority))) return fail('Invalid task priority.');
-    return { taskId: str(t.taskId, 40), instruction: str(t.instruction, 8000), ...(t.priority ? { priority: t.priority as AgentTaskUpdate['priority'] } : {}) };
+    return { taskId: str(t.taskId, 40), instruction: str(t.instruction, 8000), ...(t.agent !== undefined ? { agent: str(t.agent, 25).replace(/^@/, '').toLowerCase() } : {}), ...(t.priority ? { priority: t.priority as AgentTaskUpdate['priority'] } : {}) };
   });
 }

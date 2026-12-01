@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DeckError } from '../core/errors.ts';
 import type { RoomMessage, WorkspaceCommand } from '../../shared/types/commands.ts';
 import type { Task, TaskAutomation, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { WorkspaceStore } from '../server/store.ts';
@@ -11,7 +12,7 @@ type Hooks = {
   start: (projectId: string) => void;
   dispatch: (taskId: string) => void;
   check: (taskId: string) => void;
-  interrupt: (taskId: string, text: string, authorAgentId: string) => void;
+  interrupt: (taskId: string, text: string, authorAgentId: string, developerAgentId?: string) => void;
   accountBusy: (accountId: string) => boolean;
   slotsFree: () => boolean;
 };
@@ -37,9 +38,7 @@ export class AutonomyCoordinator {
     this.h.changed(this.h.store.updateAutomation(task.id, { ...task.automation, ...patch }, text, options));
   }
   announce(projectId: string, text: string, taskIds: string[] = []) {
-    const state = this.h.store.snapshot().state;
-    const pm = state.agents.find(a => a.active && a.role === 'orchestrator');
-    this.h.changed(this.h.store.appendRoomMessage({ id: randomUUID(), projectId, senderType: 'system', agentId: pm?.id ?? null, accountId: pm?.accountId ?? null, senderName: 'Team coordination', kind: 'system', text, mentions: [], delivery: 'sent', time: new Date().toISOString(), delegatedTaskIds: taskIds }));
+    this.h.changed(this.h.store.appendRoomMessage({ id: randomUUID(), projectId, senderType: 'system', agentId: null, accountId: null, senderName: 'Team coordination', kind: 'system', text, mentions: [], delivery: 'sent', time: new Date().toISOString(), delegatedTaskIds: taskIds }));
   }
   onPlan(input: { projectId: string; agent: WorkspaceAgent; message: RoomMessage; depth: number; autoDelegate: boolean }) {
     const state = this.h.store.snapshot().state;
@@ -47,10 +46,18 @@ export class AutonomyCoordinator {
     try {
       const updates = parseAgentUpdates(input.message.text);
       if (updates) {
-        for (const update of updates) if (!state.tasks.some(t => t.id === update.taskId && t.project === input.projectId)) throw new Error('PM updates must target tasks in this project.');
-        for (const update of updates) {
+        const targets = updates.map(update => {
+          const task = state.tasks.find(t => t.id === update.taskId && t.project === input.projectId);
+          if (!task) throw new Error('PM updates must target tasks in this project.');
+          if (update.agent === undefined) return undefined;
+          const developer = state.agents.find(a => a.handle === update.agent && a.active && ['developer', 'custom'].includes(a.role));
+          if (!task.automation || !developer || developer.id === task.automation.reviewerAgentId) throw new Error('PM reassignment requires an active implementation developer on an autonomous task.');
+          return developer.id;
+        });
+        if (new Set(updates.map(u => u.taskId)).size !== updates.length) throw new Error('PM updates must target each task only once.');
+        for (const [index, update] of updates.entries()) {
           if (update.priority) this.command({ type: 'task.update', taskId: update.taskId, patch: { priority: update.priority } });
-          this.h.interrupt(update.taskId, update.instruction, input.agent.id);
+          this.h.interrupt(update.taskId, update.instruction, input.agent.id, targets[index]);
           const fresh = this.task(update.taskId)!;
           const message = fresh.messages.filter(m => m.text === update.instruction && ['queued', 'running'].includes(m.delivery ?? '')).at(-1);
           if (message) this.h.changed(this.h.store.attributeInstruction(fresh.id, message.id, input.agent.id));
@@ -71,9 +78,15 @@ export class AutonomyCoordinator {
   }
   beforeTurn(task: Task, cwd: string): string {
     if (!task.automation || !this.active(task)) return '';
-    clearAgentAction(cwd);
     const meta = task.automation;
     const reviewer = meta.phase === 'reviewing';
+    const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
+    if (!agent?.active || agent.accountId !== task.account || (reviewer
+      ? agent.id !== meta.reviewerAgentId || agent.role !== 'reviewer' || agent.id === meta.developerAgentId
+      : agent.id !== meta.developerAgentId || !['developer', 'custom'].includes(agent.role))) {
+      throw new DeckError('INVALID_COMMAND', 'Task assignment does not match its division role. Ask PM to correct ownership before dispatch.');
+    }
+    clearAgentAction(cwd);
     return `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? 'Inspect the actual worktree diff and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.' : 'Implement the complete task directly in the worktree, run checks, and submit your work for independent review. Do not commit; the coordinator integrates only approved changes.'}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
   }
   onCompleted(taskId: string, generation: number | undefined, cwd: string, text: string) {
@@ -84,13 +97,14 @@ export class AutonomyCoordinator {
       if (!decision || decision.generation !== generation) throw new Error('Agent did not submit a current Board decision. Work remains unaccepted.');
       if (task.automation.phase === 'reviewing') {
         const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
-        if (agent?.role !== 'reviewer' || agent.id !== task.automation.reviewerAgentId || agent.id === task.automation.developerAgentId) throw new Error('Independent reviewer required.');
+        if (!agent?.active || agent.role !== 'reviewer' || agent.accountId !== task.account || agent.id !== task.automation.reviewerAgentId || agent.id === task.automation.developerAgentId) throw new Error('Independent reviewer required.');
         if (worktreeFingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed after submission. The developer must resubmit before independent approval.');
         if (decision.action === 'revise') { this.revise(task, decision.summary); return; }
         if (decision.action !== 'approve') throw new Error('Reviewer must approve or request revisions.');
         this.update(task, { phase: 'checking', verdict: 'approve', summary: decision.summary }, `Reviewer approved: ${decision.summary}`, { resetChecks: true });
       } else {
-        if (task.agentId !== task.automation.developerAgentId || decision.action !== 'review') throw new Error('Developers may submit to Review; only reviewers may approve.');
+        const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
+        if (!agent?.active || !['developer', 'custom'].includes(agent.role) || agent.accountId !== task.account || task.agentId !== task.automation.developerAgentId || decision.action !== 'review') throw new Error('Developers may submit to Review; only reviewers may approve.');
         const changes = this.h.store.taskChanges(task.id);
         if (!changes.files.length && !changes.commitsAhead) throw new Error('No implementation changes found; refusing an empty submission.');
         this.update(task, { phase: 'checking', verdict: undefined, summary: decision.summary, worktreeFingerprint: worktreeFingerprint(task) }, `Developer submitted to Review: ${decision.summary}`, { resetChecks: true });

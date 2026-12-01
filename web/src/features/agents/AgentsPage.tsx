@@ -3,7 +3,7 @@ import { providerDisplayName } from "../../model";
 import type { AccountProfile, WorkspaceAgent } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
-import { Avatar, PageHeading } from "../../components/common/ui";
+import { PageHeading } from "../../components/common/ui";
 
 export function AgentsPage({
   accounts,
@@ -37,21 +37,7 @@ export function AgentsPage({
           </button>
         }
       />
-      <div className="agent-roster-summary">
-        {accounts.map((acc) => {
-          const hosted = agents.filter((ag) => ag.accountId === acc.id);
-          return (
-            <div className="agent-account-pill" key={acc.id}>
-              <Avatar account={acc.id} accountsList={accounts} small />
-              <strong>{acc.name}</strong>
-              <span className="muted">({acc.profileId})</span>
-              <span className="badge neutral">
-                {hosted.length} {hosted.length === 1 ? "agent" : "agents"}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      <p className="muted agent-directory-hint">Each agent has its own role, handle and specialty. PM assigns implementation to developers; reviewers approve independently. Accounts provide the session used to run each agent.</p>
       <div className="account-grid">
         {agents.map((ag) => {
           const hostAcc = accounts.find((a) => a.id === ag.accountId);
