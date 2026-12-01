@@ -18,7 +18,7 @@ export type WorkspaceCommand =
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
   | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
-  | { type: 'task.delete'; taskId: string }
+  | { type: 'task.delete'; taskId: string; removeWorktree?: boolean; forceWorktree?: boolean }
   | { type: 'task.move'; taskId: string; status: Status }
   | { type: 'task.blocker'; taskId: string; blocked: boolean }
   | { type: 'task.worktree.create'; taskId: string }

@@ -171,20 +171,20 @@ export function createTaskWorktree(options: { dataRoot: string; repoPath: string
 
 export function removeTaskWorktree(options: { dataRoot: string; repoPath: string; worktreePath: string; force?: boolean }): void {
   const worktreesBase = join(options.dataRoot, 'worktrees');
-  if (!existsSync(worktreesBase)) {
-    throw new DeckError('UNSAFE_WORKTREE', 'Managed worktrees directory does not exist.');
-  }
-  const worktreesRoot = realpathSync(worktreesBase);
+  const worktreesRoot = existsSync(worktreesBase) ? realpathSync(worktreesBase) : resolve(worktreesBase);
   const resolvedTarget = existsSync(options.worktreePath) ? realpathSync(options.worktreePath) : resolve(options.worktreePath);
   if (!resolvedTarget.startsWith(worktreesRoot + sep)) {
     throw new DeckError('UNSAFE_WORKTREE', 'Worktree path is outside AgentDeck managed worktrees.');
   }
 
-  const repoPath = realpathSync(options.repoPath);
   if (!existsSync(resolvedTarget)) {
-    runGit(repoPath, ['worktree', 'prune']);
+    if (existsSync(options.repoPath)) {
+      runGit(realpathSync(options.repoPath), ['worktree', 'prune']);
+    }
     return;
   }
+
+  const repoPath = realpathSync(options.repoPath);
 
   if (!options.force) {
     const status = runGit(resolvedTarget, ['status', '--porcelain=v1']);

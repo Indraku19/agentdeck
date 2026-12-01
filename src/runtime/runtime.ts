@@ -22,6 +22,17 @@ import { GroupRoomCoordinator } from './room.ts';
 import { AutonomyCoordinator } from './autonomy.ts';
 import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from '../server/store.ts';
+import { redactSecrets } from '../server/validation.ts';
+
+function normalizeBaseUrl(url?: string | null): string {
+  return (url ?? '').trim().replace(/\/+$/, '');
+}
+
+function sanitizeProviderError(err: unknown, apiKey?: string | null): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const redacted = redactSecrets(raw);
+  return apiKey ? redacted.split(apiKey).join('[REDACTED]') : redacted;
+}
 
 type ActiveRunRecord = {
   summary: ActiveRunSummary;
@@ -314,6 +325,14 @@ export class WorkspaceRuntime {
       throw new DeckError('INVALID_COMMAND', 'API key configuration is only supported on API key providers.');
     }
     const nextBaseUrl = input.baseUrl !== undefined ? input.baseUrl : (existing.baseUrl ?? null);
+    if (
+      input.verify &&
+      !input.apiKey &&
+      nextBaseUrl &&
+      normalizeBaseUrl(nextBaseUrl) !== normalizeBaseUrl(existing.baseUrl)
+    ) {
+      throw new DeckError('INVALID_COMMAND', 'Provide an API key when verifying a new base URL.');
+    }
     const effectiveKey = input.apiKey ?? readAccountApiKey(this.store.root, existing.id);
 
     let probedModels: ProviderModelOption[] | undefined;
@@ -326,7 +345,7 @@ export class WorkspaceRuntime {
           fetchFn: this.fetchFn,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = sanitizeProviderError(err, effectiveKey);
         throw new DeckError('INVALID_COMMAND', `Could not connect to provider endpoint: ${msg}`);
       }
     }
@@ -394,9 +413,18 @@ export class WorkspaceRuntime {
     if (!isApiKeyProvider(input.provider)) {
       throw new DeckError('INVALID_COMMAND', 'Model probing via URL is only supported for API key providers.');
     }
-    const apiKey =
-      input.apiKey ??
-      (input.accountId ? readAccountApiKey(this.store.root, input.accountId) ?? undefined : undefined);
+    let storedKey: string | undefined;
+    if (!input.apiKey && input.accountId) {
+      const acc = this.resolveAccount(input.accountId);
+      if (acc.provider !== input.provider) {
+        throw new DeckError('INVALID_COMMAND', 'Account provider does not match requested provider.');
+      }
+      if (normalizeBaseUrl(input.baseUrl) !== normalizeBaseUrl(acc.baseUrl)) {
+        throw new DeckError('INVALID_COMMAND', 'Provide an API key when probing a different base URL.');
+      }
+      storedKey = readAccountApiKey(this.store.root, acc.id) ?? undefined;
+    }
+    const apiKey = input.apiKey ?? storedKey;
     try {
       const models = await fetchHttpProviderModels({
         provider: input.provider,
@@ -411,7 +439,7 @@ export class WorkspaceRuntime {
         fetchedAt: new Date().toISOString(),
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = sanitizeProviderError(err, apiKey);
       throw new DeckError('INVALID_COMMAND', `Failed to fetch models: ${msg}`);
     }
   }
@@ -649,7 +677,10 @@ export class WorkspaceRuntime {
     const assignedAgent = this.store.snapshot().state.agents.find(a => a.id === prepared.task.agentId);
     const agentInstructions = assignedAgent ? `\n\n## Assigned agent\nRole: ${assignedAgent.role}\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
     const agents = this.store.snapshot().state.agents;
-    const directions = prepared.task.messages.filter(message => message.id !== prepared.dispatch.id && !message.text.startsWith('Execute task ') &&
+    const directions = prepared.task.messages.filter(message => message.id !== prepared.dispatch.id &&
+      message.delivery !== 'cancelled' &&
+      !message.text.startsWith('Execute task ') &&
+      !(prepared.task.automation && assignedAgent?.id !== prepared.task.automation.reviewerAgentId && message.targetAgentId === prepared.task.automation.reviewerAgentId) &&
       (message.role === 'user' || (message.authorAgentId && agents.some(a => a.id === message.authorAgentId && a.role === 'orchestrator')))).slice(-4);
     const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${agents.find(a => a.id === m.authorAgentId)?.handle ?? m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
     const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + coordinationPrompt;
@@ -756,6 +787,7 @@ export class WorkspaceRuntime {
       });
     } catch (error) {
       this.activeRuns.delete(runId);
+      const errMsg = error instanceof DeckError ? error.message : 'Failed to start provider process.';
       const nextVersion = this.store.finishDispatch({
         dispatchId: prepared.dispatch.id,
         taskId: prepared.task.id,
@@ -763,9 +795,16 @@ export class WorkspaceRuntime {
         contextId: prepared.packet.id,
         revision: prepared.packet.revision,
         outcome: 'failed',
-        errorMessage: error instanceof DeckError ? error.message : 'Failed to start provider process.',
+        errorMessage: errMsg,
       });
       this.onStateChange?.(nextVersion);
+      this.onRuntimeChange?.();
+      if (!this.closed && prepared.task.automation) {
+        const fresh = this.store.snapshot().state.tasks.find(t => t.id === prepared.task.id);
+        if (fresh && fresh.automation?.generation === generation) {
+          this.autonomy.block(fresh, errMsg);
+        }
+      }
       throw error;
     }
 
@@ -890,9 +929,11 @@ export class WorkspaceRuntime {
       if (!task.automation || !developer || developer.id === task.automation.reviewerAgentId) throw new DeckError('INVALID_COMMAND', 'Reassignment requires an active implementation developer.');
     }
     const pm = this.store.snapshot().state.agents.find(a => a.active && a.role === 'orchestrator');
-    if (!authorAgentId && pm && new RegExp(`^@${pm.handle}\\b`, 'i').test(text.trim())) {
+    const escapedHandle = pm ? pm.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+    if (!authorAgentId && pm && new RegExp(`^@${escapedHandle}(?=$|[\\s,:])`, 'i').test(text.trim())) {
       this.room.stopAgentTurns(task.project, pm.id);
-      return this.room.postUserMessage({ projectId: task.project, text: `@${pm.handle} Human direction for ${task.id}: ${text.replace(/^@[^ ]+\s*/, '')}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
+      const stripped = text.trim().replace(/^@[a-z0-9][a-z0-9_-]*[\s,:]*/i, '');
+      return this.room.postUserMessage({ projectId: task.project, text: `@${pm.handle} Human direction for ${task.id}: ${stripped}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
     }
     const command = (action: WorkspaceCommand) => {
       const result = this.store.command({ id: randomUUID(), baseVersion: this.store.snapshot().version, action });
@@ -900,17 +941,22 @@ export class WorkspaceRuntime {
     };
     if (task.status === 'Done') {
       command({ type: 'task.move', taskId, status: 'Backlog' });
-      if (task.automation && task.agentId !== task.automation.developerAgentId) command({ type: 'handoff.approve', taskId, agentId: task.automation.developerAgentId, text: 'Human reopened the task for new implementation work.' });
+      const reopenAgentId = developerAgentId ?? task.automation?.developerAgentId;
+      if (task.automation && reopenAgentId && task.agentId !== reopenAgentId) {
+        const targetExists = this.store.snapshot().state.agents.some(a => a.id === reopenAgentId && a.active && ['developer', 'custom'].includes(a.role));
+        if (targetExists) {
+          command({ type: 'handoff.approve', taskId, agentId: reopenAgentId, text: 'Reopened task for new implementation work.' });
+        }
+      }
       task = this.store.snapshot().state.tasks.find(t => t.id === taskId)!;
     }
     if (task.automation) {
       const reviewing = developerAgentId === undefined && task.agentId === task.automation.reviewerAgentId;
       const next = { ...task.automation, ...(developerAgentId ? { developerAgentId } : {}), generation: task.automation.generation + 1, round: 0, verdict: undefined, integratedCommit: undefined, worktreeFingerprint: reviewing ? task.automation.worktreeFingerprint : undefined, summary: text.trim().slice(0, 4000), phase: reviewing ? 'reviewing' as const : 'implementing' as const };
-      const version = this.store.updateAutomation(task.id, next, 'Human interrupted this task. Earlier results are superseded.', { resetChecks: true, resetConversation: true, developerAssignment: developerAgentId });
+      const version = this.store.updateAutomation(task.id, next, `${authorAgentId ? 'PM' : 'Human'} interrupted this task. Earlier results are superseded.`, { resetChecks: true, resetConversation: true, developerAssignment: developerAgentId });
       this.onStateChange?.(version);
     }
     for (const message of task.messages.filter(m => m.delivery === 'queued')) command({ type: 'instruction.cancel', instructionId: message.id });
-    if (task.status === 'Done') command({ type: 'task.move', taskId, status: 'Backlog' });
     command({ type: 'instruction.queue', taskId, text: text.trim() });
     if (authorAgentId) {
       const message = this.store.snapshot().state.tasks.find(t => t.id === taskId)?.messages.at(-1);
@@ -920,7 +966,11 @@ export class WorkspaceRuntime {
     for (const check of this.checkRunner.activeSummaries().filter(c => c.taskId === taskId)) this.checkRunner.stopCheck(check.checkId);
     for (const run of [...this.activeRuns.values()].filter(r => r.summary.taskId === taskId)) this.stopRun(run.summary.runId);
     task = this.store.snapshot().state.tasks.find(t => t.id === taskId)!;
-    if (task.automation && task.status === 'Review' && task.automation.phase !== 'reviewing') command({ type: 'task.move', taskId, status: 'Ready' });
+    if (task.automation && task.status === 'Review' && task.automation.phase !== 'reviewing') {
+      const snapAfter = this.store.snapshot();
+      const unmet = task.dependencies.some(depId => snapAfter.state.tasks.find(t => t.id === depId)?.status !== 'Done');
+      command({ type: 'task.move', taskId, status: unmet ? 'Backlog' : 'Ready' });
+    }
     this.autonomy.announce(task.project, `${authorAgentId ? 'PM' : 'Human'} direction for ${task.id}: ${text.trim()}`, [task.id]);
     this.onWorkspaceChanged();
     return { queued: true, interrupted: true };
@@ -949,6 +999,7 @@ export class WorkspaceRuntime {
       .filter((t) => t.project === projectId && (t.status === 'Backlog' || t.status === 'Ready'))
       .sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
 
+    const providerCaps = this.getProviderCapabilities();
     const usedAccounts = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.accountId));
     const usedCwds = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.cwd));
     for (const turn of this.room.activeSummaries().filter(t => t.state === 'running')) usedAccounts.add(turn.accountId);
@@ -996,6 +1047,10 @@ export class WorkspaceRuntime {
       }
       if (acc.quotaStatus === 'limited') {
         skipped.push({ taskId: task.id, reason: 'Account rate limited (no auto-rotation)' });
+        continue;
+      }
+      if (!providerCaps[acc.provider]?.available) {
+        skipped.push({ taskId: task.id, reason: `${providerDisplayName(acc.provider)} runtime unavailable` });
         continue;
       }
       if (usedAccounts.has(acc.id)) {
@@ -1052,9 +1107,9 @@ export class WorkspaceRuntime {
         if (refreshedTask.automation) {
           const pm = latestSnap.state.agents.find(a => a.active && a.role === 'orchestrator');
           const message = queuedRes.state.tasks.find(t => t.id === task.id)?.messages.at(-1);
-          if (pm && message) { const version = this.store.attributeInstruction(task.id, message.id, pm.id); this.onStateChange?.(version); }
+          if (message) { const version = this.store.attributeInstruction(task.id, message.id, pm?.id ?? null); this.onStateChange?.(version); }
         }
-        const afterQueue = queuedRes.state.tasks.find((t) => t.id === refreshedTask.id)!;
+        const afterQueue = this.store.snapshot().state.tasks.find((t) => t.id === refreshedTask.id)!;
         queuedMsg = [...afterQueue.messages].reverse().find((m) => m.delivery === 'queued');
         if (queuedMsg) queuedTaskIds.push(refreshedTask.id);
       }
@@ -1063,11 +1118,18 @@ export class WorkspaceRuntime {
         continue;
       }
 
-      const run = this.dispatch({ taskId: refreshedTask.id, dispatchId: queuedMsg.id, workflowMode: 'accept-edits' });
-      dispatchedRuns.push(run);
-      usedAccounts.add(acc.id);
-      usedCwds.add(cwd);
-      freeSlots -= 1;
+      try {
+        const run = this.dispatch({ taskId: refreshedTask.id, dispatchId: queuedMsg.id, workflowMode: 'accept-edits' });
+        dispatchedRuns.push(run);
+        usedAccounts.add(acc.id);
+        usedCwds.add(cwd);
+        freeSlots -= 1;
+      } catch (err) {
+        skipped.push({
+          taskId: task.id,
+          reason: err instanceof DeckError ? err.message : 'Failed to dispatch task',
+        });
+      }
     }
 
     if (dispatchedRuns.length > 0) {
@@ -1108,7 +1170,7 @@ export class WorkspaceRuntime {
       throw new DeckError('INVALID_COMMAND', 'Set the project workflow mode to Automatic before starting the scheduler.');
     }
     this.activeSchedulerProjects.add(projectId);
-    this.autonomy.resume();
+    this.autonomy.resume(projectId);
     const result = this.runWorkflowStep(projectId);
     return result;
   }

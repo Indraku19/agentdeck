@@ -76,12 +76,13 @@
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .dialog-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
@@ -96,12 +97,15 @@
   align-items: center;
   color: var(--text-muted);
   font-size: 11.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dialog-footer-actions {
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .dialog-alert {
@@ -115,6 +119,17 @@
   color: var(--danger);
   font-size: 12px;
   line-height: 1.45;
+  min-width: 0;
+}
+
+.dialog-alert > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.dialog-alert > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .permission-preview {
@@ -147,6 +162,12 @@
   font-size: 12.5px;
   line-height: 1.5;
   margin-bottom: 14px;
+  min-width: 0;
+}
+
+.plan-goal > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .plan-goal > svg {
@@ -251,6 +272,7 @@
 .agent-row > div {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .agent-row strong {
@@ -339,6 +361,8 @@
 
 .command-results > button > span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12.5px;
 }
 
@@ -378,13 +402,13 @@
 
 .repo-input-row {
   display: grid;
-  grid-template-columns: 140px 1fr auto;
+  grid-template-columns: 140px minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
 }
 
 .repo-input-row-3 {
-  grid-template-columns: 120px 1fr 150px auto;
+  grid-template-columns: 120px minmax(0, 1fr) 150px auto;
 }
 
 .finder-pick-bar {
@@ -458,6 +482,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .context-packet-meta {
@@ -508,6 +534,8 @@
   border: 1px solid var(--border-subtle);
   background: var(--bg-rail);
   text-align: left;
+  min-width: 0;
+  overflow: hidden;
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
@@ -525,8 +553,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
   width: 100%;
+  min-width: 0;
 }
 
 .provider-option-head strong {
@@ -714,7 +744,7 @@
   box-shadow: var(--shadow-popover);
   color: var(--text-primary);
   border-radius: var(--radius-md);
-  max-width: min(560px, calc(100vw - 48px));
+  max-width: min(560px, calc(100vw - var(--sidebar) - 32px));
   font-size: 12.5px;
   line-height: 1.45;
   animation: toast-in var(--dur-base) var(--ease-out);
@@ -722,10 +752,12 @@
 
 .toast > svg {
   color: var(--accent);
+  flex-shrink: 0;
 }
 
 .toast > span {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toast > .icon-button {
@@ -857,7 +889,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .team-room-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     overflow: auto;
   }
   .room-main {
@@ -913,18 +945,26 @@
     width: 38px;
   }
   .board-header-top,
+  .board-header > .hint-inline,
   .board-toolbar,
   .board-scroll,
   .filter-row {
     padding-left: 16px;
     padding-right: 16px;
   }
+  .sidebar-collapse-btn,
+  .task-full-toggle {
+    display: none;
+  }
   .knowledge-grid,
   .account-grid,
   .task-properties,
   .form-grid,
-  .repo-input-row-3 {
-    grid-template-columns: 1fr;
+  .repo-input-row,
+  .repo-input-row-3,
+  .provider-picker-grid,
+  .context-editor-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .task-panel {
     left: 60px;

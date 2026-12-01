@@ -15,6 +15,7 @@ export type RuntimeContext = {
   validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>;
   indexedSources?: IndexedRepoSummary[];
   worktree?: TaskWorktree;
+  worktreeRemoved?: boolean;
 };
 
 export function buildContext(state: State, task: Task, indexedSources?: IndexedRepoSummary[]): ContextPacket {
@@ -376,9 +377,24 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         }
         ag.handle = command.handle;
       }
-      if (command.accountId !== undefined) {
+      if (command.accountId !== undefined && command.accountId !== ag.accountId) {
         requireAccount(command.accountId);
+        const busyWithAgent = state.tasks.some(
+          t => t.agentId === ag.id && (t.status === 'In progress' || t.messages.some(m => m.delivery === 'queued' || m.delivery === 'running')),
+        );
+        if (busyWithAgent) {
+          throw new DeckError('ACCOUNT_BUSY', 'Cannot change an agent’s host account while it has active or queued tasks.');
+        }
+        const hasConversingTask = state.tasks.some(t => t.status !== 'Done' && t.agentId === ag.id && (t.messages.length > 0 || Boolean(t.automation)));
+        if (hasConversingTask) {
+          throw new DeckError('HANDOFF_REQUIRED', 'Hand off active conversations or autonomous tasks before changing this agent’s host account.');
+        }
         ag.accountId = command.accountId;
+        for (const t of state.tasks) {
+          if (t.status !== 'Done' && t.agentId === ag.id) {
+            t.account = command.accountId;
+          }
+        }
       }
       if (command.name !== undefined) ag.name = command.name;
       if (command.role !== undefined) ag.role = command.role;
@@ -394,6 +410,16 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const ag = requireAgent(command.agentId);
       if (state.agents.length <= 1) {
         throw new DeckError('LAST_AGENT', 'At least one agent must remain in the workspace.');
+      }
+      const inUse = state.tasks.some(
+        t =>
+          (t.agentId === ag.id &&
+            (t.status === 'In progress' || t.messages.some(m => m.delivery === 'queued' || m.delivery === 'running'))) ||
+          (t.status !== 'Done' &&
+            (t.automation?.developerAgentId === ag.id || t.automation?.reviewerAgentId === ag.id)),
+      );
+      if (inUse) {
+        throw new DeckError('ACCOUNT_IN_USE', 'Reassign or stop active/autonomous tasks using this agent before removing it.');
       }
       state.agents = state.agents.filter(a => a.id !== ag.id);
       for (const t of state.tasks) {
@@ -510,7 +536,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       }
       if ('account' in patch && task.account !== patch.account) {
         if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
-        if (task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the account of an active task or conversation.');
+        if (task.automation || task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the account of an active task or conversation.');
         if (!('agentId' in patch)) {
           patch.agentId = null;
         }
@@ -532,9 +558,31 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'task.move': {
       const task = requireTask(command.taskId);
+      if (task.messages.some(m => m.delivery === 'running')) {
+        throw new DeckError('TASK_BUSY', 'Stop the running turn before changing this task’s status.');
+      }
+      const prevStatus = task.status;
       const error = transitionError(task, command.status, state.tasks);
       if (error) throw new DeckError('TRANSITION_REJECTED', error);
       task.status = command.status;
+      if (prevStatus === 'Done' && command.status === 'Backlog' && task.automation) {
+        const dev = state.agents.find(a => a.id === task.automation!.developerAgentId && a.active && ['developer', 'custom'].includes(a.role));
+        task.automation = {
+          ...task.automation,
+          generation: task.automation.generation + 1,
+          round: 0,
+          phase: 'implementing',
+          verdict: undefined,
+          integratedCommit: undefined,
+          worktreeFingerprint: undefined,
+        };
+        task.checks = 0;
+        task.conversationId = undefined;
+        if (dev) {
+          task.agentId = dev.id;
+          task.account = dev.accountId;
+        }
+      }
       activity('Task status updated', `${task.id} · ${command.status}`);
       break;
     }
@@ -549,7 +597,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
           'Move the task out of In progress and cancel queued instructions before deleting it.',
         );
       }
-      if (task.worktree?.path) {
+      if (task.worktree?.path && !runtimeContext?.worktreeRemoved) {
         throw new DeckError('WORKTREE_ACTIVE', 'Remove the task worktree before deleting this task.');
       }
       state.tasks = state.tasks.filter(t => t.id !== task.id);
@@ -632,6 +680,38 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         }
       } else if (task.account === destAcc.id) {
         throw new DeckError('SAME_ACCOUNT', 'Choose a different account for this handoff.');
+      }
+
+      if (task.automation) {
+        if (!destAgent || !destAgent.active || destAgent.role === 'orchestrator') {
+          throw new DeckError('HANDOFF_REQUIRED', 'Autonomous tasks must be handed off to an active developer or reviewer agent.');
+        }
+        if (destAgent.role === 'reviewer') {
+          if (destAgent.id === task.automation.developerAgentId) {
+            throw new DeckError('INVALID_COMMAND', 'Review handoff requires an independent active reviewer different from the developer.');
+          }
+          task.automation = {
+            ...task.automation,
+            reviewerAgentId: destAgent.id,
+            generation: task.automation.generation + 1,
+            phase: 'reviewing',
+            verdict: undefined,
+          };
+        } else {
+          if (!['developer', 'custom'].includes(destAgent.role) || destAgent.id === task.automation.reviewerAgentId) {
+            throw new DeckError('INVALID_COMMAND', 'Implementation handoff requires an active developer different from the independent reviewer.');
+          }
+          task.automation = {
+            ...task.automation,
+            developerAgentId: destAgent.id,
+            generation: task.automation.generation + 1,
+            round: 0,
+            phase: 'implementing',
+            verdict: undefined,
+            worktreeFingerprint: undefined,
+          };
+          task.checks = 0;
+        }
       }
 
       const context = buildContext(state, task, runtimeContext?.indexedSources);

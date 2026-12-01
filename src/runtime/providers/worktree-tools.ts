@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isSensitivePath } from '../../fs/git.ts';
 import { redactSecrets } from '../../server/validation.ts';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.agentdeck', 'coverage']);
-const SENSITIVE_NAME_RE = /^(?:\.env(?:\..*)?|id_rsa|id_ed25519|credentials\.json|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i;
 const MAX_LIST_FILES = 200;
 const MAX_READ_BYTES = 32 * 1024;
 const MAX_WRITE_BYTES = 256 * 1024;
@@ -98,8 +98,7 @@ export const ANTHROPIC_CODING_TOOLS = OPENAI_CODING_TOOLS.map((t) => ({
 function isSensitiveRelPath(relPath: string): boolean {
   const parts = relPath.split(/[\\/]/).filter(Boolean);
   if (parts.includes('.git')) return true;
-  const base = parts[parts.length - 1] ?? '';
-  return SENSITIVE_NAME_RE.test(base);
+  return isSensitivePath(relPath);
 }
 
 /**
@@ -126,25 +125,33 @@ export function resolveSafeWorktreePath(cwd: string, rawPath: string): string {
     throw new Error(`Access to sensitive file is blocked: ${rel}`);
   }
   if (existsSync(resolved)) {
-    const stat = lstatSync(resolved);
-    if (stat.isSymbolicLink()) {
-      const targetReal = realpathSync(resolved);
-      if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) {
-        throw new Error(`Symlink escapes working directory: ${rawPath}`);
-      }
+    const targetReal = realpathSync(resolved);
+    if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) {
+      throw new Error(`Symlink escapes working directory: ${rawPath}`);
     }
-  } else {
-    // Walk up to nearest existing ancestor and confirm it stays inside rootReal
-    let ancestor = dirname(resolved);
-    while (!existsSync(ancestor) && ancestor !== rootReal && ancestor !== dirname(ancestor)) {
-      ancestor = dirname(ancestor);
+    const realRel = relative(rootReal, targetReal);
+    if (realRel && isSensitiveRelPath(realRel)) {
+      throw new Error(`Access to sensitive file is blocked: ${realRel}`);
     }
-    if (existsSync(ancestor)) {
-      const ancestorReal = realpathSync(ancestor);
-      if (ancestorReal !== rootReal && !ancestorReal.startsWith(rootReal + sep)) {
-        throw new Error(`Path escapes working directory: ${rawPath}`);
-      }
+    return targetReal;
+  }
+  // Walk up to nearest existing ancestor and confirm it stays inside rootReal
+  let ancestor = dirname(resolved);
+  while (!existsSync(ancestor) && ancestor !== rootReal && ancestor !== dirname(ancestor)) {
+    ancestor = dirname(ancestor);
+  }
+  if (existsSync(ancestor)) {
+    const ancestorReal = realpathSync(ancestor);
+    if (ancestorReal !== rootReal && !ancestorReal.startsWith(rootReal + sep)) {
+      throw new Error(`Path escapes working directory: ${rawPath}`);
     }
+    const tail = relative(ancestor, resolved);
+    const mapped = tail ? resolve(ancestorReal, tail) : ancestorReal;
+    const mappedRel = relative(rootReal, mapped);
+    if (mappedRel && isSensitiveRelPath(mappedRel)) {
+      throw new Error(`Access to sensitive file is blocked: ${mappedRel}`);
+    }
+    return mapped;
   }
   return resolved;
 }
@@ -191,6 +198,7 @@ function runShellCommand(cwd: string, command: string): Promise<string> {
   return new Promise((resolveCmd) => {
     const child = spawn('/bin/sh', ['-c', command], {
       cwd,
+      detached: true,
       env: {
         PATH: process.env.PATH ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
         HOME: cwd,
@@ -207,8 +215,19 @@ function runShellCommand(cwd: string, command: string): Promise<string> {
         output += chunk.slice(0, MAX_CMD_OUTPUT - output.length);
       }
     };
+    const killGroup = (signal: NodeJS.Signals) => {
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, signal);
+          return;
+        } catch {}
+      }
+      try { child.kill(signal); } catch {}
+    };
     const timer = setTimeout(() => {
-      try { child.kill('SIGTERM'); } catch {}
+      killGroup('SIGTERM');
+      const killTimer = setTimeout(() => killGroup('SIGKILL'), 1500);
+      killTimer.unref();
       if (!settled) {
         settled = true;
         resolveCmd(`Command timed out after ${CMD_TIMEOUT_MS / 1000}s.\n${redactSecrets(output)}`);
@@ -267,7 +286,7 @@ export async function executeWorktreeTool(
           typeof args.end_line === 'number' && args.end_line >= start
             ? Math.floor(args.end_line)
             : lines.length;
-        const slice = lines.slice(start - 1, end).join('\n');
+        const slice = redactSecrets(lines.slice(start - 1, end).join('\n'));
         if (slice.length > MAX_READ_BYTES) {
           return `${slice.slice(0, MAX_READ_BYTES)}\n…(truncated at 32 KiB)`;
         }

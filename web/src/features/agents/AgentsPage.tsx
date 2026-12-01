@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Plus, Settings2, Trash2 } from "lucide-react";
 import { providerDisplayName } from "../../model";
 import type { AccountProfile, WorkspaceAgent } from "../../model";
@@ -22,12 +23,15 @@ export function AgentsPage({
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   return (
     <div className="content-page">
       <PageHeading
         title="Agents"
         actions={
           <button
+            type="button"
             className="button primary"
             disabled={saving}
             onClick={onOpenAddAgent}
@@ -37,7 +41,7 @@ export function AgentsPage({
           </button>
         }
       />
-      <p className="muted agent-directory-hint">Each agent has its own role, handle and specialty. PM assigns implementation to developers; reviewers approve independently. Accounts provide the session used to run each agent.</p>
+      <p className="muted agent-directory-hint">Assign roles, handles, and host accounts for Team room and Board orchestration.</p>
       <div className="account-grid">
         {agents.map((ag) => {
           const hostAcc = accounts.find((a) => a.id === ag.accountId);
@@ -63,9 +67,9 @@ export function AgentsPage({
                 </div>
               </div>
               <h2>{ag.name}</h2>
-              <p>
+              <p className="agent-card-host">
                 <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
-                {hostAcc ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name} (${hostAcc.profileId})` : ag.accountId}
+                {hostAcc ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name}` : "Account missing"}
               </p>
               <p className="mt-sm">
                 <span className="agent-model-tag">{ag.model ? ag.model : "Provider default model"}</span>
@@ -75,6 +79,7 @@ export function AgentsPage({
               </p>
               <div className="account-actions">
                 <button
+                  type="button"
                   className="button"
                   disabled={saving}
                   onClick={() => onOpenEditAgent(ag)}
@@ -83,20 +88,43 @@ export function AgentsPage({
                   Edit agent
                 </button>
                 {agents.length > 1 && (
-                  <button
-                    className="button subtle"
-                    disabled={saving}
-                    onClick={async () => {
-                      const res = await onExecute({
-                        type: "agent.delete",
-                        agentId: ag.id,
-                      });
-                      if (res.ok) onToast(`Removed @${ag.handle}.`);
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    Remove
-                  </button>
+                  confirmDeleteId === ag.id ? (
+                    <div className="account-action-right" style={{ display: "inline-flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="button danger sm"
+                        disabled={saving}
+                        onClick={async () => {
+                          const res = await onExecute({
+                            type: "agent.delete",
+                            agentId: ag.id,
+                          });
+                          setConfirmDeleteId(null);
+                          if (res.ok) onToast(`Removed @${ag.handle}.`);
+                        }}
+                      >
+                        Confirm remove
+                      </button>
+                      <button
+                        type="button"
+                        className="button subtle sm"
+                        disabled={saving}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button subtle account-action-right"
+                      disabled={saving}
+                      onClick={() => setConfirmDeleteId(ag.id)}
+                    >
+                      <Trash2 size={14} />
+                      Remove
+                    </button>
+                  )
                 )}
               </div>
             </section>

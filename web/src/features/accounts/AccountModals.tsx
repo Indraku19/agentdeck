@@ -387,7 +387,7 @@ export function AccountModals({
               {showProviderPicker && loginAccountId && (
                 <>
                   <div className="provider-picker-grid" role="radiogroup" aria-label="Sign-in provider">
-                    {accountProviders.map((prov) => {
+                    {accountProviders.filter((p) => !isApiKeyProvider(p)).map((prov) => {
                       const meta = PROVIDER_META[prov];
                       const cap = runtime.providers[prov];
                       const selected = loginProvider === prov;
@@ -891,9 +891,9 @@ export function AccountModals({
                         />
                       </label>
                     </div>
-                    <label>
-                      <span className="api-models-label-row">
-                        <span>Available models (one per line)</span>
+                    <div className="agent-model-field">
+                      <div className="api-models-label-row">
+                        <label htmlFor="edit-api-models">Available models (one per line)</label>
                         <button
                           type="button"
                           className="button sm"
@@ -903,14 +903,15 @@ export function AccountModals({
                           <RefreshCw size={12} className={probingModels ? "spin" : ""} />
                           {probingModels ? "Fetching…" : "Fetch models"}
                         </button>
-                      </span>
+                      </div>
                       <textarea
+                        id="edit-api-models"
                         rows={4}
                         placeholder={"deepseek-chat\nanthropic/claude-sonnet-4"}
                         value={editModelsText}
                         onChange={(e) => setEditModelsText(e.target.value)}
                       />
-                    </label>
+                    </div>
                     {probeMessage && <p className="muted-sm">{probeMessage}</p>}
                   </>
                 ) : (
@@ -1153,9 +1154,9 @@ export function AccountModals({
                   />
                 </label>
               </div>
-              <label>
-                <span className="api-models-label-row">
-                  <span>Available models (one per line)</span>
+              <div className="agent-model-field">
+                <div className="api-models-label-row">
+                  <label htmlFor="new-api-models">Available models (one per line)</label>
                   <button
                     type="button"
                     className="button sm"
@@ -1165,14 +1166,15 @@ export function AccountModals({
                     <RefreshCw size={12} className={probingModels ? "spin" : ""} />
                     {probingModels ? "Fetching…" : "Fetch models"}
                   </button>
-                </span>
+                </div>
                 <textarea
+                  id="new-api-models"
                   rows={4}
                   placeholder={"anthropic/claude-sonnet-4\ndeepseek-chat"}
                   value={newModelsText}
                   onChange={(e) => setNewModelsText(e.target.value)}
                 />
-              </label>
+              </div>
               {probeMessage && <p className="muted-sm">{probeMessage}</p>}
             </>
           ) : (

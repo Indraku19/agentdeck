@@ -215,7 +215,7 @@ export function useWorkspace() {
           const code = typeof result?.code === 'string' ? result.code : 'ERROR';
           const message =
             typeof result?.message === 'string' ? result.message : 'This change could not be saved.';
-          if (response.status === 409) {
+          if (response.status === 409 && (code === 'VERSION_CONFLICT' || code === 'IDEMPOTENCY_CONFLICT')) {
             setError(message);
             updateStatusKind('conflict');
             if (code === 'VERSION_CONFLICT') {
@@ -324,11 +324,12 @@ export function useWorkspace() {
         const payload = (await response.json().catch(() => null)) as {
           check?: CheckRun;
           runtime?: WorkspaceEnvelope['runtime'];
+          code?: string;
           message?: string;
         } | null;
         if (!response.ok || !payload?.check) {
           setError(payload?.message ?? 'Could not start check command.');
-          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
           return null;
         }
         if (payload.runtime) {
@@ -389,11 +390,12 @@ export function useWorkspace() {
         const payload = (await response.json().catch(() => null)) as {
           result?: WorkflowStepResult;
           runtime?: WorkspaceEnvelope['runtime'];
+          code?: string;
           message?: string;
         } | null;
         if (!response.ok || !payload?.result) {
           setError(payload?.message ?? 'Could not run workflow step.');
-          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
           return null;
         }
         if (payload.runtime) {
@@ -423,11 +425,12 @@ export function useWorkspace() {
         const payload = (await response.json().catch(() => null)) as {
           result?: WorkflowStepResult;
           runtime?: WorkspaceEnvelope['runtime'];
+          code?: string;
           message?: string;
         } | null;
         if (!response.ok || !payload?.result) {
           setError(payload?.message ?? 'Could not start automatic scheduler.');
-          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
           return null;
         }
         if (payload.runtime) {
@@ -595,14 +598,32 @@ export function useWorkspace() {
 
   const interruptTask = useCallback(async (taskId: string, text: string): Promise<boolean> => {
     setError('');
+    updateStatusKind('idle');
     try {
-      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/interrupt`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-      const payload = await response.json();
-      if (!response.ok) { setError(payload.message ?? 'Could not send instruction.'); return false; }
-      if (payload.workspace) apply(payload.workspace, true);
+      const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/interrupt`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        code?: string;
+        workspace?: WorkspaceEnvelope;
+      } | null;
+      if (!response.ok) {
+        setError(payload?.message ?? 'Could not send instruction.');
+        updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
+        return false;
+      }
+      if (payload?.workspace) apply(payload.workspace, true);
       return true;
-    } catch { setError('Could not reach the local service.'); return false; }
-  }, [apply]);
+    } catch {
+      setError('Could not reach the local service.');
+      updateStatusKind('error');
+      return false;
+    }
+  }, [apply, updateStatusKind]);
 
   const dispatchInstruction = useCallback(
     async (params: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): Promise<ActiveRunSummary | null> => {
@@ -615,10 +636,10 @@ export function useWorkspace() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(params),
         });
-        const payload = (await response.json().catch(() => null)) as { run?: ActiveRunSummary; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        const payload = (await response.json().catch(() => null)) as { run?: ActiveRunSummary; runtime?: WorkspaceEnvelope['runtime']; code?: string; message?: string } | null;
         if (!response.ok || !payload?.run) {
           setError(payload?.message ?? 'Could not dispatch instruction.');
-          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
           return null;
         }
         if (payload.runtime) {
@@ -645,10 +666,10 @@ export function useWorkspace() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items }),
         });
-        const payload = (await response.json().catch(() => null)) as { runs?: ActiveRunSummary[]; runtime?: WorkspaceEnvelope['runtime']; message?: string } | null;
+        const payload = (await response.json().catch(() => null)) as { runs?: ActiveRunSummary[]; runtime?: WorkspaceEnvelope['runtime']; code?: string; message?: string } | null;
         if (!response.ok || !payload?.runs) {
           setError(payload?.message ?? 'Could not start parallel runs.');
-          updateStatusKind(response.status === 409 ? 'conflict' : 'error');
+          updateStatusKind(payload?.code === 'VERSION_CONFLICT' ? 'conflict' : 'error');
           return null;
         }
         if (payload.runtime) {
@@ -845,7 +866,7 @@ export function useWorkspace() {
           return null;
         }
         if (payload?.workspace) {
-          setSnapshot(payload.workspace);
+          apply(payload.workspace, true);
         }
         if (!payload?.message || typeof payload.message === 'string' || !payload.workspace) return null;
         return {
@@ -859,7 +880,7 @@ export function useWorkspace() {
         return null;
       }
     },
-    [updateStatusKind],
+    [apply, updateStatusKind],
   );
 
   const stopRoomTurns = useCallback(

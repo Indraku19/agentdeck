@@ -185,6 +185,8 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .knowledge-card-head {
@@ -212,12 +214,16 @@
 }
 
 .meta-tag {
+  display: inline-block;
   font-size: 10px;
   border: 1px solid var(--border-default);
   color: var(--text-muted);
   border-radius: var(--radius-xs);
   padding: 2px 6px;
   max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meta-tag.is-custom {

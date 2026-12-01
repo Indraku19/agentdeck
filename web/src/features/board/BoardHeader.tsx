@@ -162,7 +162,7 @@ export function BoardHeader({
 
       {currentWorkflowMode === "Automatic" && <p className="hint-inline">PM delegates · Developers implement · Reviewers approve · Approved changes merge locally</p>}
       <div className="board-toolbar">
-        <label className="board-search">
+        <div className="board-search">
           <Search size={13} />
           <input
             aria-label="Search tasks"
@@ -172,6 +172,7 @@ export function BoardHeader({
           />
           {search && (
             <button
+              type="button"
               className="icon-button"
               onClick={() => onSearchChange("")}
               aria-label="Clear task search"
@@ -179,7 +180,7 @@ export function BoardHeader({
               <X size={12} />
             </button>
           )}
-        </label>
+        </div>
         <button
           className={`button sm subtle ${filterOpen || filterCount ? "chosen" : ""}`}
           onClick={onToggleFilter}
@@ -200,7 +201,9 @@ export function BoardHeader({
           Has threads
         </button>
         <button
+          type="button"
           className={`button sm subtle ${compact ? "chosen" : ""}`}
+          aria-pressed={compact}
           onClick={onToggleCompact}
           disabled={saving}
           title="Toggle compact card density"

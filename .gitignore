@@ -1,16 +1,47 @@
-.research/
+# Local AgentDeck private state, profiles, worktrees, and research
 .agentdeck/
+.agentdeck*
+.research/
+
+# Build, dependencies, and OS metadata
 node_modules/
 dist/
+coverage/
+*.tsbuildinfo
 .DS_Store
+
+# Databases and logs
 *.db
 *.db-*
-*.log
-.env*
-!.env.example
 *.sqlite
 *.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Environment files and secrets
+.env
+.env.*
+.env*
+!.env.example
+secrets/
+*.secret
+*secrets*.json
+credentials.json
+*credentials*.json
+auth.json
+.auth*
+*.token
+*token*.json
+cookies.txt
+.npmrc
+
+# Private keys and certificates
 *.pem
 *.key
-credentials.json
-auth.json
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*

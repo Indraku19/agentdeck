@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" role="img" aria-label="AgentDeck monochrome mark">
+  <path d="M4.13 14.72 L10.31 3.47 L11.44 3.47 L11.44 7.89 L7.69 14.72 Z" fill="currentColor" />
+  <path d="M19.88 14.72 L13.69 3.47 L12.56 3.47 L12.56 7.89 L16.31 14.72 Z" fill="currentColor" />
+  <rect x="9.94" y="12.28" width="4.13" height="1.8" rx="0.9" fill="currentColor" />
+  <rect x="4.13" y="16.41" width="15.75" height="1.69" rx="0.84" fill="currentColor" />
+  <rect x="6.75" y="19.22" width="10.5" height="1.31" rx="0.66" fill="currentColor" opacity="0.55" />
+</svg>

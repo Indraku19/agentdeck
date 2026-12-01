@@ -18,7 +18,7 @@ export function ActivityPage({ activity }: { activity: Activity[] }) {
         badge={<span className="badge neutral">{activity.length}</span>}
         actions={
           activity.length > 0 ? (
-            <label className="board-search">
+            <div className="board-search">
               <Search size={13} />
               <input
                 aria-label="Filter activity"
@@ -36,7 +36,7 @@ export function ActivityPage({ activity }: { activity: Activity[] }) {
                   <X size={12} />
                 </button>
               )}
-            </label>
+            </div>
           ) : undefined
         }
       />

@@ -50,12 +50,20 @@
 
 .task-status {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
   align-items: center;
+  min-width: 0;
   font-size: 11.5px;
   font-weight: 520;
   color: var(--text-secondary);
   margin-bottom: 8px;
+}
+
+.task-status .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .task-title h2 {
@@ -64,6 +72,7 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .task-repo {
@@ -75,6 +84,8 @@
   color: var(--text-muted);
   margin-top: 9px;
   flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .task-tabs {
@@ -83,6 +94,7 @@
   padding: 0 22px;
   gap: 18px;
   flex-shrink: 0;
+  overflow-x: auto;
 }
 
 .task-tabs button {
@@ -94,6 +106,8 @@
   display: inline-flex;
   gap: 6px;
   align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .task-tabs button:hover {
@@ -150,12 +164,23 @@
 }
 
 .task-properties label,
-.dialog-form label {
+.dialog-form label:not(.checkbox-label) {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-secondary);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
+}
+
+.task-properties select,
+.dialog-form select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-properties select {
@@ -207,6 +232,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--text-secondary);
   text-align: left;
@@ -298,6 +325,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+.worktree-box p {
+  overflow-wrap: anywhere;
 }
 
 .worktree-header {
@@ -334,16 +366,22 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  min-width: 0;
 }
 
 .message-heading strong {
   font-weight: 560;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .message-heading time {
   margin-left: auto;
   font-size: 11px;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .message p {
@@ -459,14 +497,20 @@
   gap: 6px;
   align-items: center;
   font-size: 12px;
+  min-width: 0;
 }
 
 .composer-route strong {
   font-weight: 560;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-route .badge {
   margin-left: auto;
+  flex-shrink: 0;
 }
 
 .composer-context {
@@ -526,6 +570,7 @@
 
 .blocked-composer {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   background: var(--amber-surface);
@@ -533,6 +578,16 @@
   padding: 12px 14px;
   border-radius: var(--radius-md);
   color: var(--amber);
+}
+
+.blocked-composer > svg {
+  flex-shrink: 0;
+}
+
+.blocked-composer > div {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .blocked-composer strong {
@@ -582,6 +637,8 @@
   border-radius: var(--radius-sm);
   background: var(--amber-surface);
   border: 1px solid var(--amber-border);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .diff-preview {
@@ -676,6 +733,12 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.check-run-head code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .check-output-details summary {
@@ -765,6 +828,13 @@
   padding: 11px 0;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
+  min-width: 0;
+}
+
+.context-source > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .context-source strong {

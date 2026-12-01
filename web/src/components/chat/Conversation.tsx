@@ -55,6 +55,8 @@ export function Conversation({
   const taskAgent = task.agentId
     ? agentsList.find((a) => a.id === task.agentId)
     : undefined;
+  const pmHandle =
+    agentsList.find((a) => a.active && a.role === "orchestrator")?.handle ?? "pm";
   const canDispatch = runtimeConnected && taskAccount?.authState === "user-confirmed";
 
   return (
@@ -176,9 +178,13 @@ export function Conversation({
           <AlertCircle size={18} />
           <div>
             <strong>{task.blocked}</strong>
-            <p>Review a handoff to continue with another account.</p>
+            <p>
+              {task.blocked === "Account limit"
+                ? "Review a handoff to continue with another account."
+                : "Send a new instruction below to retry, or review a handoff."}
+            </p>
           </div>
-          <button className="button" onClick={onHandoff}>
+          <button type="button" className="button" onClick={onHandoff}>
             Review handoff
           </button>
         </div>
@@ -203,7 +209,7 @@ export function Conversation({
           </button>
           <textarea
             aria-label="Instruction to task agent"
-            placeholder="Direct this task, or @pm to change the plan…"
+            placeholder={`Direct this task, or @${pmHandle} to change the plan…`}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={(e) => {
@@ -215,10 +221,11 @@ export function Conversation({
             }}
           />
           <div className="composer-footer">
-            <span>{activeRun ? "Enter to interrupt & send" : task.automation ? "Enter to send" : "Enter to queue"} · @pm to direct PM · Shift+↵ new line</span>
+            <span>{activeRun ? "Enter to interrupt & send" : task.automation ? "Enter to send" : "Enter to queue"} · @{pmHandle} to direct PM · Shift+↵ new line</span>
             <button
+              type="button"
               className="send-button"
-              aria-label="Queue instruction"
+              aria-label={activeRun ? "Interrupt and send" : task.automation ? "Send instruction" : "Queue instruction"}
               disabled={saving || !draft.trim()}
               onClick={() => void send()}
             >

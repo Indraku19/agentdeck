@@ -7,6 +7,7 @@ import {
   GitBranch,
   MessageSquare,
   MoreHorizontal,
+  Trash2,
 } from "lucide-react";
 import { columns, providerDisplayName } from "../../model";
 import type {
@@ -22,21 +23,25 @@ export function TaskCard({
   accountsList,
   agentsList,
   isRunning,
+  isCheckRunning,
   unresolvedDependencies,
   selected,
   onOpen,
   onDrag,
   onMove,
+  onDelete,
 }: {
   task: Task;
   accountsList: AccountProfile[];
   agentsList: WorkspaceAgent[];
   isRunning: boolean;
+  isCheckRunning: boolean;
   unresolvedDependencies: string[];
   selected: boolean;
   onOpen: () => void;
   onDrag: (id: string | null) => void;
   onMove: (status: Status) => void;
+  onDelete: () => void;
 }) {
   const assignedAgent = task.agentId
     ? agentsList.find((a) => a.id === task.agentId)
@@ -44,6 +49,17 @@ export function TaskCard({
   const assignedAccount = task.account
     ? accountsList.find((a) => a.id === task.account)
     : undefined;
+  const hasPendingMessages = task.messages.some(
+    (m) => m.delivery === "queued" || m.delivery === "running",
+  );
+  const deleteBlockedReason =
+    isRunning || task.status === "In progress"
+      ? "Pause or move out of In progress before deleting"
+      : isCheckRunning
+        ? "Stop or wait for running check before deleting"
+        : hasPendingMessages
+          ? "Cancel queued instructions before deleting"
+          : undefined;
 
   return (
     <article
@@ -125,9 +141,9 @@ export function TaskCard({
             {assignedAgent
               ? `@${assignedAgent.handle}`
               : assignedAccount
-                ? `${providerDisplayName(assignedAccount.provider)} · ${assignedAccount.letter}`
+                ? `${providerDisplayName(assignedAccount.provider)} · ${assignedAccount.name}`
                 : task.account
-                  ? task.account
+                  ? `Removed account (${task.account})`
                   : "Unassigned"}
           </span>
           <span className="toolbar-spacer" />
@@ -152,8 +168,8 @@ export function TaskCard({
 
       <details className="card-menu">
         <summary
-          aria-label={`Move ${task.id} to another column`}
-          title="Move task"
+          aria-label={`Task actions for ${task.id}`}
+          title="Task actions"
         >
           <MoreHorizontal size={14} />
         </summary>
@@ -171,6 +187,20 @@ export function TaskCard({
               {c}
             </button>
           ))}
+          <div className="card-menu-divider" role="separator" />
+          <button
+            type="button"
+            className="card-menu-danger"
+            disabled={Boolean(deleteBlockedReason)}
+            title={deleteBlockedReason ?? "Delete task"}
+            onClick={(e) => {
+              e.currentTarget.closest("details")?.removeAttribute("open");
+              onDelete();
+            }}
+          >
+            <Trash2 size={13} />
+            Delete task
+          </button>
         </div>
       </details>
     </article>

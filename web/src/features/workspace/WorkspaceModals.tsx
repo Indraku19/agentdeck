@@ -69,6 +69,7 @@ export function WorkspaceModals({
           <Search size={18} />
           <input
             autoFocus
+            aria-label="Search tasks, projects, and pages"
             placeholder="Search tasks, projects, pages…"
             value={paletteSearch}
             onChange={(e) => onPaletteSearchChange(e.target.value)}

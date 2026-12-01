@@ -506,6 +506,19 @@ test('HTTP service enforces Host/Origin, auth, size limits, and path safety', as
     assert.equal(protoRelative.status, 400);
     assert.equal(protoRelative.body.code, 'INVALID_COMMAND');
 
+    // Malformed path that throws in new URL() -> 400 (never crashes server)
+    const malformedUrl = await new Promise<{ status: number; body: { code: string } }>((resolve, reject) => {
+      const req = httpRequest({ hostname: '127.0.0.1', port, path: '/\\[::1', headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(Buffer.from(c)));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(malformedUrl.status, 400);
+    assert.equal(malformedUrl.body.code, 'INVALID_COMMAND');
+
     // Bad Origin -> 403
     const badOrigin = await fetch(`${origin}/api/session`, {
       method: 'POST',

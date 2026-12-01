@@ -1,5 +1,6 @@
 import type { ConnectionState, CommandResult } from "../../api/useWorkspace";
 import type { RuntimeStatus, WorkspaceCommand } from "../../../../shared/types/commands.ts";
+import { AgentDeckLogo } from "../../components/common/BrandMark";
 import { PageHeading } from "../../components/common/ui";
 
 export function SettingsPage({
@@ -22,6 +23,18 @@ export function SettingsPage({
   return (
     <div className="content-page settings-page">
       <PageHeading title="Settings" />
+      <section className="settings-section settings-brand-card" aria-label="About AgentDeck">
+        <AgentDeckLogo size={44} variant="tile" className="settings-brand-logo" />
+        <div className="settings-brand-copy">
+          <div className="settings-brand-title">
+            <strong>
+              Agent<span>Deck</span>
+            </strong>
+            <span className="badge neutral">local</span>
+          </div>
+          <p>Local-first multi-account AI coding workspace with isolated parallel worktrees.</p>
+        </div>
+      </section>
       <section className="settings-section">
         <h2>Appearance</h2>
         <div className="settings-row">
@@ -89,7 +102,7 @@ export function SettingsPage({
             <strong>Concurrent agent limit</strong>
             <p>Shared across planner and workers</p>
           </div>
-          <span className="badge neutral">2 agents</span>
+          <span className="badge neutral">{runtime.maxConcurrency} agents</span>
         </div>
         <div className="settings-row">
           <div>
@@ -99,7 +112,7 @@ export function SettingsPage({
           <span className={`badge ${runtime.connected ? "mint" : "amber"}`}>
             {runtime.connected
               ? `Ready (${runtime.mode})`
-              : Object.values(runtime.providers).some((p) => p.available)
+              : Object.values(runtime.providers).some((p) => p.available && p.cli !== "http")
                 ? "Login unconfirmed"
                 : "Not connected"}
           </span>

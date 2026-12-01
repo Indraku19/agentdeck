@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Check,
+  GitBranch,
   Play,
   Plus,
   ShieldCheck,
@@ -50,6 +51,9 @@ export function BoardModals({
   defaultPrimaryAccount,
   handoffAgentId,
   handoffText,
+  deleteTarget,
+  deleteDirtyWarning,
+  deleteForceWorktree,
   onClose,
   onEditDescriptionChange,
   onEditCriteriaChange,
@@ -67,6 +71,8 @@ export function BoardModals({
   onHandoffAgentChange,
   onHandoffTextChange,
   onConfirmHandoff,
+  onDeleteForceWorktreeChange,
+  onConfirmDeleteTask,
   onExecute,
   onStopRun,
   onDispatchParallel,
@@ -97,6 +103,9 @@ export function BoardModals({
   defaultPrimaryAccount: AccountId;
   handoffAgentId: string;
   handoffText: string;
+  deleteTarget: Task | null;
+  deleteDirtyWarning: boolean;
+  deleteForceWorktree: boolean;
   onClose: () => void;
   onEditDescriptionChange: (value: string) => void;
   onEditCriteriaChange: (value: string) => void;
@@ -114,6 +123,8 @@ export function BoardModals({
   onHandoffAgentChange: (value: string) => void;
   onHandoffTextChange: (value: string) => void;
   onConfirmHandoff: () => Promise<void>;
+  onDeleteForceWorktreeChange: (value: boolean) => void;
+  onConfirmDeleteTask: () => Promise<void>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onStopRun: (runId: string) => Promise<boolean>;
   onDispatchParallel: (items: { taskId: string; dispatchId: string }[]) => Promise<ActiveRunSummary[] | null>;
@@ -511,12 +522,12 @@ export function BoardModals({
               <span>{error}</span>
             </div>
           )}
-          {current?.messages.some((m) => m.delivery === "queued") && (
+          {current?.messages.some((m) => m.delivery === "queued" || m.delivery === "running") && (
             <div className="dialog-alert" role="alert">
               <AlertCircle size={15} />
               <span>
-                This task has queued instructions bound to the current account.
-                Cancel queued instructions before approving a handoff.
+                This task has active or queued instructions bound to the current account.
+                Wait for or cancel pending instructions before approving a handoff.
               </span>
             </div>
           )}
@@ -527,13 +538,20 @@ export function BoardModals({
               onChange={(e) => onHandoffAgentChange(e.target.value)}
             >
               {agents
-                .filter((ag) => ag.id !== current?.agentId)
+                .filter((ag) => {
+                  if (ag.id === current?.agentId || ag.role === "orchestrator") return false;
+                  if (!current?.automation) return true;
+                  if (ag.role === "reviewer") return ag.id !== current.automation.developerAgentId;
+                  return ["developer", "custom"].includes(ag.role) && ag.id !== current.automation.reviewerAgentId;
+                })
                 .map((ag) => {
                   const hostAcc = accounts.find((a) => a.id === ag.accountId);
                   return (
                     <option key={ag.id} value={ag.id}>
-                      @{ag.handle} · {ag.name} ({providerDisplayName(hostAcc?.provider)} ·{" "}
-                      {hostAcc?.name ?? ag.accountId}
+                      @{ag.handle} · {ag.name} (
+                      {hostAcc
+                        ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name}`
+                        : "Account missing"}
                       {ag.model ? ` · ${ag.model}` : ""}
                       {ag.active ? "" : " · Paused"})
                     </option>
@@ -554,13 +572,24 @@ export function BoardModals({
               <BookOpen size={14} />
               {currentProject.name} revision {taskProjectRevision}
             </span>
-            <button
-              className="button primary"
-              onClick={() => void onConfirmHandoff()}
-              disabled={saving || !handoffAgentId || !handoffText.trim()}
-            >
-              {saving ? "Saving…" : "Approve handoff context"}
-            </button>
+            <div className="dialog-footer-actions">
+              <button type="button" className="button" onClick={onClose}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => void onConfirmHandoff()}
+                disabled={
+                  saving ||
+                  !handoffAgentId ||
+                  !handoffText.trim() ||
+                  Boolean(current?.messages.some((m) => m.delivery === "queued" || m.delivery === "running"))
+                }
+              >
+                {saving ? "Saving…" : "Approve handoff context"}
+              </button>
+            </div>
           </div>
         </div>
       </Modal>
@@ -622,10 +651,15 @@ export function BoardModals({
           })}
         </div>
         {(() => {
+          const runningRoomTurns = runtime.activeRoomTurns.filter((t) => t.state === "running");
+          const runningSlots = runtime.activeRuns.length + runningRoomTurns.length;
           const candidates: { taskId: string; dispatchId: string; accountId: string }[] = [];
-          const seenAccounts = new Set(runtime.activeRuns.map((r) => r.accountId));
+          const seenAccounts = new Set([
+            ...runtime.activeRuns.map((r) => r.accountId),
+            ...runningRoomTurns.map((t) => t.accountId),
+          ]);
           for (const t of tasks) {
-            if (candidates.length >= 2 - runtime.activeRuns.length) break;
+            if (candidates.length >= runtime.maxConcurrency - runningSlots) break;
             if (!t.account || t.blocked || seenAccounts.has(t.account)) continue;
             const acc = accounts.find((a) => a.id === t.account);
             if (!acc || acc.authState !== "user-confirmed" || acc.quotaStatus === "limited") continue;
@@ -636,14 +670,14 @@ export function BoardModals({
             candidates.push({ taskId: t.id, dispatchId: queuedMsg.id, accountId: t.account });
           }
           const readyProviders = Object.values(runtime.providers)
-            .filter((p) => p.available)
+            .filter((p) => p.available && p.cli !== "http")
             .map((p) => `${p.cli}${p.version ? ` ${p.version}` : ""}`)
             .join(" · ");
           return (
             <div className="dialog-footer">
               <span>
-                {runtime.activeRuns.length}/2 slots running ·{" "}
-                {readyProviders || "no provider CLI found"}
+                {runningSlots}/{runtime.maxConcurrency} slots running ·{" "}
+                {readyProviders || "no CLI runtime detected"}
               </span>
               <div className="dialog-footer-actions">
                 {candidates.length >= 2 && (
@@ -672,6 +706,82 @@ export function BoardModals({
                 >
                   Manage accounts
                 </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+      <Modal
+        open={dialog === "delete-task" && !!deleteTarget}
+        onClose={onClose}
+        title="Delete task"
+      >
+        {deleteTarget && (() => {
+          const dependents = tasks.filter((item) => item.dependencies.includes(deleteTarget.id));
+          return (
+            <div className="dialog-form">
+              {error && (
+                <div className="dialog-alert" role="alert">
+                  <AlertCircle size={15} />
+                  <span>{error}</span>
+                </div>
+              )}
+              <p className="muted-sm">
+                Permanently delete <strong>{deleteTarget.id} · {deleteTarget.title}</strong> ({deleteTarget.status})? This removes the task card, its conversation history, and any recorded check runs.
+              </p>
+              {dependents.length > 0 && (
+                <p className="muted-sm">
+                  Dependencies referencing this task on{" "}
+                  <strong>{dependents.map((item) => item.id).join(", ")}</strong> will be cleared automatically.
+                </p>
+              )}
+              {deleteTarget.worktree?.path && (
+                <div className="permission-preview">
+                  <GitBranch size={15} />
+                  <span>
+                    The isolated Git worktree <code>{deleteTarget.worktree.branch}</code> will also be removed from disk.
+                  </span>
+                </div>
+              )}
+              {deleteDirtyWarning && (
+                <div className="dialog-alert" role="alert">
+                  <AlertCircle size={15} />
+                  <div>
+                    <p style={{ margin: "0 0 8px" }}>
+                      This worktree has uncommitted changes that have not been merged.
+                    </p>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={deleteForceWorktree}
+                        onChange={(e) => onDeleteForceWorktreeChange(e.target.checked)}
+                      />
+                      <span>Discard uncommitted changes and force-remove the worktree</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+              <div className="dialog-footer">
+                <span />
+                <div className="dialog-footer-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={saving}
+                    onClick={onClose}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="button danger"
+                    disabled={saving || (deleteDirtyWarning && !deleteForceWorktree)}
+                    onClick={() => void onConfirmDeleteTask()}
+                  >
+                    <Trash2 size={14} />
+                    {saving ? "Deleting…" : "Delete task"}
+                  </button>
+                </div>
               </div>
             </div>
           );

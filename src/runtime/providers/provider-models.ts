@@ -5,6 +5,7 @@ import type { AccountModelsResponse, ProviderModelOption } from '../../../shared
 import type { AccountProvider } from '../../../shared/types/workspace.ts';
 import { executable } from '../../core/doctor.ts';
 import { candidateEnvironment, prepareProfile } from '../../core/profiles.ts';
+import { redactSecrets } from '../../server/validation.ts';
 
 const DEFAULT_MODELS_TIMEOUT_MS = 12_000;
 const MAX_OUTPUT_BYTES = 262_144;
@@ -279,7 +280,9 @@ export async function fetchHttpProviderModels(input: {
     const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ''}`);
+      const cleanBody = body ? redactSecrets(body.slice(0, 200)) : '';
+      const safeBody = input.apiKey && cleanBody ? cleanBody.split(input.apiKey).join('[REDACTED]') : cleanBody;
+      throw new Error(`HTTP ${res.status}${safeBody ? `: ${safeBody}` : ''}`);
     }
     const parsed = (await res.json()) as { data?: unknown; models?: unknown };
     const list = Array.isArray(parsed.data) ? parsed.data : Array.isArray(parsed.models) ? parsed.models : [];

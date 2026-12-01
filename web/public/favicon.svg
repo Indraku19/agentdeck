@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="AgentDeck macOS app icon">
+  <defs>
+    <linearGradient id="ad-tile-bg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1a1f29" />
+      <stop offset="48%" stop-color="#11151d" />
+      <stop offset="100%" stop-color="#0b0d10" />
+    </linearGradient>
+    <linearGradient id="ad-tile-rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.16)" />
+      <stop offset="35%" stop-color="rgba(255,255,255,0.06)" />
+      <stop offset="100%" stop-color="rgba(255,255,255,0.03)" />
+    </linearGradient>
+    <radialGradient id="ad-emerald-glow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.16" />
+      <stop offset="65%" stop-color="#10b981" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#0b0d10" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ad-icon-lane-l" x1="20" y1="9" x2="20" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4adeaa" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <linearGradient id="ad-icon-lane-r" x1="44" y1="9" x2="44" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <linearGradient id="ad-icon-pill" x1="26.5" y1="35" x2="37.5" y2="35" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a7f3d0" />
+      <stop offset="100%" stop-color="#4adeaa" />
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#ad-tile-bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#ad-emerald-glow)" />
+  <rect x="24.75" y="24.75" width="462.5" height="462.5" rx="107.25" stroke="url(#ad-tile-rim)" stroke-width="1.5" />
+  <g transform="translate(96 96) scale(5)">
+    <path d="M11 39.25 L27.5 9.25 L30.5 9.25 L30.5 21.05 L20.5 39.25 Z" fill="url(#ad-icon-lane-l)" />
+    <path d="M53 39.25 L36.5 9.25 L33.5 9.25 L33.5 21.05 L43.5 39.25 Z" fill="url(#ad-icon-lane-r)" />
+    <rect x="26.5" y="32.75" width="11" height="4.8" rx="2.4" fill="url(#ad-icon-pill)" />
+    <rect x="11" y="43.75" width="42" height="4.5" rx="2.25" fill="#eef1f6" />
+    <rect x="18" y="51.25" width="28" height="3.5" rx="1.75" fill="#6f7887" />
+  </g>
+</svg>

@@ -14,6 +14,7 @@ import {
   GitBranch,
   LoaderCircle,
   Maximize2,
+  Minimize2,
   Pause,
   Play,
   Square,
@@ -76,6 +77,7 @@ export function TaskDrawer({
   onOpenTask,
   onOpenEditBrief,
   onOpenHandoff,
+  onRequestDeleteTask,
   onOpenEditProject,
   onComposerDraftChange,
   onSendMessage,
@@ -119,6 +121,7 @@ export function TaskDrawer({
   onOpenTask: (taskId: string, initialTab?: string) => void;
   onOpenEditBrief: () => void;
   onOpenHandoff: (task: Task) => void;
+  onRequestDeleteTask: (task: Task) => void;
   onOpenEditProject: () => void;
   onComposerDraftChange: (value: string) => void;
   onSendMessage: (text: string) => Promise<boolean>;
@@ -128,17 +131,26 @@ export function TaskDrawer({
   onOpenContextPacket: (contextId: string) => Promise<void>;
   onToast: (message: string) => void;
 }) {
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [worktreeDirty, setWorktreeDirty] = useState(false);
 
   useEffect(() => {
-    setConfirmDelete(false);
-  }, [current.id]);
+    setWorktreeDirty(false);
+  }, [current.id, current.worktree?.path]);
 
-  const canDeleteTask =
-    !saving &&
-    current.status !== "In progress" &&
-    !current.worktree?.path &&
-    !current.messages.some((m) => m.delivery === "queued" || m.delivery === "running");
+  const hasActiveRun = runtime.activeRuns.some((r) => r.taskId === current.id);
+  const hasActiveCheck = runtime.activeChecks.some((c) => c.taskId === current.id);
+  const hasPendingMessages = current.messages.some(
+    (m) => m.delivery === "queued" || m.delivery === "running",
+  );
+  const deleteBlockedReason =
+    hasActiveRun || current.status === "In progress"
+      ? "Move out of In progress before deleting"
+      : hasActiveCheck
+        ? "Stop or wait for running check before deleting"
+        : hasPendingMessages
+          ? "Cancel queued instructions before deleting"
+          : undefined;
+  const canDeleteTask = !saving && !deleteBlockedReason;
 
   return (
     <aside
@@ -153,13 +165,15 @@ export function TaskDrawer({
         </span>
         <span className="toolbar-spacer" />
         <button
-          className="icon-button"
+          type="button"
+          className="icon-button task-full-toggle"
+          aria-pressed={fullTask}
           aria-label={
             fullTask ? "Exit full task view" : "Open full task view"
           }
           onClick={onToggleFullTask}
         >
-          <Maximize2 size={15} />
+          {fullTask ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
         <button
           className="icon-button"
@@ -243,14 +257,16 @@ export function TaskDrawer({
                   value={current.account ?? ""}
                   disabled={
                     saving ||
+                    Boolean(current.automation) ||
                     current.status === "In progress" ||
                     current.status === "Done" ||
                     current.messages.length > 0
                   }
                   title={
+                    current.automation ||
                     current.status === "In progress" ||
                     current.messages.length > 0
-                      ? "Use Hand off task to change the account of an active task or conversation."
+                      ? "Use Hand off task to change the account of an active, autonomous, or conversing task."
                       : undefined
                   }
                   onChange={(e) =>
@@ -278,9 +294,17 @@ export function TaskDrawer({
                   value={current.agentId ?? ""}
                   disabled={
                     saving ||
+                    Boolean(current.automation) ||
                     current.status === "In progress" ||
                     current.status === "Done" ||
                     current.messages.length > 0
+                  }
+                  title={
+                    current.automation ||
+                    current.status === "In progress" ||
+                    current.messages.length > 0
+                      ? "Use Hand off task to change the agent of an active, autonomous, or conversing task."
+                      : undefined
                   }
                   onChange={(e) =>
                     void onExecute({
@@ -321,18 +345,24 @@ export function TaskDrawer({
                 </select>
               </label>
             </div>
-            {(current.status === "In progress" ||
+            {(current.automation ||
+              current.status === "In progress" ||
               current.messages.length > 0) &&
               current.status !== "Done" && (
                 <p className="hint-inline">
-                  Account changes on active conversations require an explicit handoff.
+                  {current.automation
+                    ? "Autonomous task ownership changes require an explicit handoff."
+                    : "Account changes on active conversations require an explicit handoff."}
                 </p>
               )}
             {current.automation && <p className="hint-inline">Division workflow · {current.automation.phase} · review round {current.automation.round}</p>}
             <div className="brief-heading">
               <h3>Description</h3>
               <button
+                type="button"
                 className="text-button"
+                disabled={saving || current.status === "Done"}
+                title={current.status === "Done" ? "Reopen task to edit brief" : undefined}
                 onClick={onOpenEditBrief}
               >
                 Edit brief
@@ -430,60 +460,25 @@ export function TaskDrawer({
                 </button>
               )}
               <button
+                type="button"
                 className="button"
+                disabled={saving || current.status === "Done"}
+                title={current.status === "Done" ? "Reopen task before handing off" : undefined}
                 onClick={() => onOpenHandoff(current)}
               >
                 <Users size={14} />
                 Hand off task
               </button>
-              {!confirmDelete ? (
-                <button
-                  type="button"
-                  className="button subtle"
-                  disabled={!canDeleteTask}
-                  title={
-                    current.status === "In progress"
-                      ? "Move out of In progress before deleting"
-                      : current.worktree?.path
-                        ? "Remove worktree before deleting"
-                        : "Delete task"
-                  }
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  <Trash2 size={14} />
-                  Delete
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="button danger"
-                    disabled={!canDeleteTask}
-                    onClick={async () => {
-                      const deletedId = current.id;
-                      const res = await onExecute({
-                        type: "task.delete",
-                        taskId: deletedId,
-                      });
-                      if (res.ok) {
-                        setConfirmDelete(false);
-                        onClose();
-                        onToast(`Deleted ${deletedId}.`);
-                      }
-                    }}
-                  >
-                    Confirm delete
-                  </button>
-                  <button
-                    type="button"
-                    className="button subtle"
-                    disabled={saving}
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                className="button subtle"
+                disabled={!canDeleteTask}
+                title={deleteBlockedReason ?? "Delete task"}
+                onClick={() => onRequestDeleteTask(current)}
+              >
+                <Trash2 size={14} />
+                Delete
+              </button>
             </div>
             <details className="demo-controls">
               <summary>Demo scenarios</summary>
@@ -532,11 +527,35 @@ export function TaskDrawer({
                               type: "task.worktree.remove",
                               taskId: current.id,
                             });
-                            if (res.ok) onToast("Task worktree removed.");
+                            if (res.ok) {
+                              setWorktreeDirty(false);
+                              onToast("Task worktree removed.");
+                            } else if (res.code === "WORKTREE_DIRTY") {
+                              setWorktreeDirty(true);
+                            }
                           }}
                         >
                           Remove worktree
                         </button>
+                        {worktreeDirty && (
+                          <button
+                            className="button danger"
+                            disabled={saving}
+                            onClick={async () => {
+                              const res = await onExecute({
+                                type: "task.worktree.remove",
+                                taskId: current.id,
+                                force: true,
+                              });
+                              if (res.ok) {
+                                setWorktreeDirty(false);
+                                onToast("Task worktree force-removed.");
+                              }
+                            }}
+                          >
+                            Force remove worktree
+                          </button>
+                        )}
                       </div>
                     </>
                   ) : (
@@ -580,7 +599,15 @@ export function TaskDrawer({
                 dispatchId: instructionId,
                 taskId: current.id,
               });
-              if (run) onToast(`Started ${current.id} on ${run.profileId}.`);
+              if (run) {
+                const runAgent = current.agentId
+                  ? agents.find((a) => a.id === current.agentId)
+                  : undefined;
+                const runAcc = accounts.find((a) => a.id === run.accountId);
+                onToast(
+                  `Started ${current.id} on ${runAgent ? `@${runAgent.handle}` : runAcc?.name ?? run.profileId}.`,
+                );
+              }
             }}
             onStop={async (runId) => {
               if (await onStopRun(runId)) onToast(`Stop signal sent for ${current.id}.`);
@@ -595,7 +622,7 @@ export function TaskDrawer({
           <>
             {changesLoading ? (
               <div className="notice">
-                <LoaderCircle size={17} />
+                <LoaderCircle size={17} className="spin" />
                 <p>Inspecting isolated worktree changes…</p>
               </div>
             ) : taskChanges?.mode === "git-worktree" ? (

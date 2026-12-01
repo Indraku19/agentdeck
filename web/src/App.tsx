@@ -178,6 +178,9 @@ export function App() {
 
   const [handoffAgentId, setHandoffAgentId] = useState("");
   const [handoffText, setHandoffText] = useState("");
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleteDirtyWarning, setDeleteDirtyWarning] = useState(false);
+  const [deleteForceWorktree, setDeleteForceWorktree] = useState(false);
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [contextPacket, setContextPacket] = useState<ContextPacket | null>(null);
   const [packetLoading, setPacketLoading] = useState(false);
@@ -351,6 +354,9 @@ export function App() {
   };
 
   const current = state.tasks.find((t) => t.id === selected);
+  const deleteTarget = deleteTargetId
+    ? state.tasks.find((t) => t.id === deleteTargetId) ?? null
+    : null;
   const currentProject = current
     ? state.projects.find((item) => item.id === current.project) ?? p
     : p;
@@ -359,6 +365,9 @@ export function App() {
     : projectRevision;
   const tasks = state.tasks.filter((t) => t.project === activeProjectId);
   const effectiveNewRepo = p.repos.includes(newRepo) ? newRepo : p.repos[0];
+  const effectiveNewAccount =
+    newAccount && state.accounts.some((a) => a.id === newAccount) ? newAccount : null;
+  const activePmAgent = state.agents.find((a) => a.active && a.role === "orchestrator");
   const filtered = tasks.filter(
     (t) =>
       (!search ||
@@ -522,7 +531,7 @@ export function App() {
   }, [dialog]);
 
   const projectActiveRoomTurns = runtime.activeRoomTurns.filter(
-    (t) => t.projectId === project,
+    (t) => t.projectId === activeProjectId,
   );
   const activeAgents = state.agents.filter((a) => a.active);
   const mentionMatch = roomInput.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
@@ -541,7 +550,7 @@ export function App() {
         ].filter((item) => item.handle.startsWith(mentionPrefix))
       : [];
 
-  const refreshRoom = async (targetProject = project) => {
+  const refreshRoom = async (targetProject = activeProjectId) => {
     const res = await fetchRoomMessages(targetProject);
     if (res) {
       setRoomMessages(res.messages);
@@ -549,10 +558,14 @@ export function App() {
   };
 
   useEffect(() => {
+    setRoomMessages([]);
+  }, [activeProjectId]);
+
+  useEffect(() => {
     if (page !== "Team room") return;
     let active = true;
     setRoomLoading((prev) => (roomMessages.length === 0 ? true : prev));
-    void fetchRoomMessages(project).then((res) => {
+    void fetchRoomMessages(activeProjectId).then((res) => {
       if (!active) return;
       setRoomLoading(false);
       if (res) setRoomMessages(res.messages);
@@ -560,7 +573,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [page, project, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
+  }, [page, activeProjectId, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
 
   useEffect(() => {
     if (page !== "Team room" || !roomFeedRef.current) return;
@@ -587,11 +600,11 @@ export function App() {
     const text = (overrideText ?? roomInput).trim();
     if (!text || roomSending) return;
     setRoomSending(true);
-    const res = await postRoomMessage(project, text, overrideAuto ?? roomAutoDelegate);
+    const res = await postRoomMessage(activeProjectId, text, overrideAuto ?? roomAutoDelegate);
     setRoomSending(false);
     if (res) {
       if (!overrideText) setRoomInput("");
-      await refreshRoom(project);
+      await refreshRoom(activeProjectId);
     }
   }
 
@@ -611,14 +624,26 @@ export function App() {
   async function moveTask(task: Task, to: Status) {
     if (to === task.status) return;
     const res = await execute({ type: "task.move", taskId: task.id, status: to });
-    if (!res.ok) {
-      setToast(res.message);
-      return;
-    }
+    if (!res.ok) return;
     setToast(`${task.id} moved to ${to}.`);
   }
 
+  function clearDismissibleError() {
+    if (statusKind !== "unknown") clearError();
+  }
+
+  function openDialog(next: string) {
+    clearDismissibleError();
+    setDialog(next);
+  }
+
+  function closeDialog() {
+    clearDismissibleError();
+    setDialog(null);
+  }
+
   function navigate(next: Page) {
+    clearDismissibleError();
     setPage(next);
     setSelected(null);
     setFullTask(false);
@@ -626,6 +651,7 @@ export function App() {
   }
 
   function switchProject(next: string) {
+    clearDismissibleError();
     setProject(next);
     if (
       page === "Accounts" ||
@@ -685,7 +711,7 @@ export function App() {
       project: activeProjectId,
       title: newTitle.trim(),
       repo: effectiveNewRepo,
-      account: newAccount,
+      account: effectiveNewAccount,
     });
     if (!res.ok) return;
     const created = res.envelope.state.tasks.find((t) => !beforeIds.has(t.id));
@@ -743,9 +769,15 @@ export function App() {
   }
 
   function openHandoff(task: Task) {
+    clearDismissibleError();
     const rev = state.contextRevisions[task.project] ?? 1;
     const proj = state.projects.find((item) => item.id === task.project) ?? p;
-    const eligible = state.agents.filter((ag) => ag.id !== task.agentId);
+    const eligible = state.agents.filter((ag) => {
+      if (ag.id === task.agentId || ag.role === "orchestrator") return false;
+      if (!task.automation) return true;
+      if (ag.role === "reviewer") return ag.id !== task.automation.developerAgentId;
+      return ["developer", "custom"].includes(ag.role) && ag.id !== task.automation.reviewerAgentId;
+    });
     const nextAgent =
       (task.blocked === "Account limit"
         ? eligible.find((ag) => ag.active && ag.accountId !== task.account) ??
@@ -759,6 +791,44 @@ export function App() {
       `Goal: ${task.title}\n\nProject: ${proj.name}\nRepository: ${task.repo}\nContext revision: ${rev}\n\nProgress: ${task.messages.length ? "See the source conversation for the latest reported progress." : "No work has been reported yet."}\nChecks recorded: ${task.checks}\n\nRemaining: complete the acceptance criteria and record evidence. Changes in the source worktree are not assumed merged.`,
     );
     setDialog("handoff");
+  }
+
+  function openDeleteTask(task: Task) {
+    clearDismissibleError();
+    setDeleteTargetId(task.id);
+    setDeleteDirtyWarning(false);
+    setDeleteForceWorktree(false);
+    openDialog("delete-task");
+  }
+
+  async function confirmDeleteTask() {
+    if (!deleteTarget || saving) return;
+    const deletedId = deleteTarget.id;
+    const hasWorktree = Boolean(deleteTarget.worktree?.path);
+    const res = await execute({
+      type: "task.delete",
+      taskId: deletedId,
+      ...(hasWorktree
+        ? {
+            removeWorktree: true,
+            ...(deleteForceWorktree ? { forceWorktree: true } : {}),
+          }
+        : {}),
+    });
+    if (res.ok) {
+      if (selected === deletedId) {
+        setSelected(null);
+        setFullTask(false);
+      }
+      setDialog(null);
+      setDeleteTargetId(null);
+      setDeleteDirtyWarning(false);
+      setDeleteForceWorktree(false);
+      setToast(`Deleted ${deletedId}.`);
+    } else if (res.code === "WORKTREE_DIRTY") {
+      clearError();
+      setDeleteDirtyWarning(true);
+    }
   }
 
   async function confirmHandoff() {
@@ -784,9 +854,12 @@ export function App() {
       setToast("Assign an account in Overview first.");
       return false;
     }
-    if (current.automation || runtime.activeRuns.some(r => r.taskId === current.id) || /^@pm\b/i.test(text.trim())) {
+    const pmHandle = activePmAgent?.handle ?? "pm";
+    const escapedPmHandle = pmHandle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const isPmDirection = new RegExp(`^@${escapedPmHandle}(?=$|[\\s,:])`, "i").test(text.trim());
+    if (current.automation || runtime.activeRuns.some(r => r.taskId === current.id) || isPmDirection) {
       const ok = await interruptTask(current.id, text);
-      if (ok) setToast(/^@pm\b/i.test(text.trim()) ? "Direction sent to PM." : "Human instruction sent. Earlier work is superseded.");
+      if (ok) setToast(isPmDirection ? `Direction sent to @${pmHandle}.` : "Human instruction sent. Earlier work is superseded.");
       return ok;
     }
     const res = await execute({
@@ -794,10 +867,7 @@ export function App() {
       taskId: current.id,
       text: text.trim(),
     });
-    if (!res.ok) {
-      setToast(res.message);
-      return false;
-    }
+    if (!res.ok) return false;
     setToast("Instruction queued.");
     return true;
   }
@@ -808,10 +878,7 @@ export function App() {
       type: "instruction.cancel",
       instructionId,
     });
-    if (!res.ok) {
-      setToast(res.message);
-      return;
-    }
+    if (!res.ok) return;
     setToast("Instruction cancelled.");
   }
 
@@ -856,8 +923,8 @@ export function App() {
         navIcon={navIcon}
         onNavigate={navigate}
         onSwitchProject={switchProject}
-        onAddProject={() => setDialog("new-project")}
-        onOpenSearch={() => setDialog("search")}
+        onAddProject={() => openDialog("new-project")}
+        onOpenSearch={() => openDialog("search")}
       />
 
       <div className="workspace">
@@ -872,7 +939,7 @@ export function App() {
           activeRunsCount={runtime.activeRuns.length + runtime.activeRoomTurns.filter(t => t.state === "running").length}
           maxConcurrency={runtime.maxConcurrency}
           onReconnect={reconnect}
-          onOpenAgentsModal={() => setDialog("agents")}
+          onOpenAgentsModal={() => openDialog("agents")}
         />
         <main id="main-content" className="main-content">
           {(connection === "offline" || error) && (
@@ -889,7 +956,7 @@ export function App() {
               role="alert"
             >
               <AlertCircle size={16} />
-              <div>
+              <div className="service-banner-body">
                 <strong>
                   {statusKind === "unknown"
                     ? "Save outcome unknown"
@@ -897,7 +964,7 @@ export function App() {
                       ? "Workspace conflict"
                       : connection === "offline"
                         ? "Local service offline"
-                        : "Request could not be saved"}
+                        : "Action could not be completed"}
                 </strong>
                 <p>
                   {error ||
@@ -929,6 +996,7 @@ export function App() {
               filtered={filtered}
               selected={selected}
               activeRuns={runtime.activeRuns}
+              activeChecks={runtime.activeChecks}
               activeChecksCount={runtime.activeChecks.length}
               currentWorkflowMode={currentWorkflowMode}
               isSchedulerActive={isSchedulerActive}
@@ -947,11 +1015,12 @@ export function App() {
               onOpenPlan={() => {
                 setGoal("");
                 setMode(currentWorkflowMode);
-                setDialog("plan");
+                openDialog("plan");
               }}
-              onNewTask={() => setDialog("new")}
+              onNewTask={() => openDialog("new")}
               onOpenTask={openTask}
               onMoveTask={moveTask}
+              onDeleteTask={openDeleteTask}
               onExecute={execute}
               onPauseScheduler={pauseWorkflowScheduler}
               onStartScheduler={startWorkflowScheduler}
@@ -994,7 +1063,7 @@ export function App() {
               saving={saving}
               quotaRefreshing={quotaRefreshing}
               onTriggerQuotaRefresh={triggerQuotaRefresh}
-              onOpenNewAccount={() => setDialog("new-account")}
+              onOpenNewAccount={() => openDialog("new-account")}
               onOpenAccountLogin={openAccountLogin}
               onOpenEditAccount={openEditAccount}
               onExecute={execute}
@@ -1006,8 +1075,8 @@ export function App() {
 
           {page === "Team room" && (
             <TeamRoomPage
-              projectId={project}
-              currentProject={currentProject}
+              projectId={activeProjectId}
+              currentProject={p}
               accounts={state.accounts}
               agents={state.agents}
               activeAgents={activeAgents}
@@ -1026,7 +1095,7 @@ export function App() {
               onSetRoomAutoDelegate={setRoomAutoDelegate}
               onSetRoomInput={setRoomInput}
               onOpenDelegateModal={() => {
-                clearError();
+                clearDismissibleError();
                 setRoomDelegateGoal("");
                 setDialog("room-delegate");
               }}
@@ -1041,10 +1110,10 @@ export function App() {
               onInsertMention={insertMention}
               onCreateTasksFromRoomMessage={async (messageId) => {
                 setRoomCreatingTaskMsgId(messageId);
-                const res = await createTasksFromRoomMessage(project, messageId);
+                const res = await createTasksFromRoomMessage(activeProjectId, messageId);
                 setRoomCreatingTaskMsgId(null);
                 if (res) {
-                  await refreshRoom(project);
+                  await refreshRoom(activeProjectId);
                   setToast(
                     `Created ${res.createdTasks.length} Kanban ${
                       res.createdTasks.length === 1 ? "task" : "tasks"
@@ -1082,7 +1151,7 @@ export function App() {
               connection={connection}
               runtime={runtime}
               onExecute={execute}
-              onOpenReset={() => setDialog("reset")}
+              onOpenReset={() => openDialog("reset")}
             />
           )}
         </main>
@@ -1133,12 +1202,14 @@ export function App() {
           onMoveTask={moveTask}
           onOpenTask={openTask}
           onOpenEditBrief={() => {
+            clearDismissibleError();
             setEditDescription(current.description);
             setEditCriteria(current.acceptance.join("\n"));
             setEditDependencies([...current.dependencies]);
             setDialog("edit-task");
           }}
           onOpenHandoff={openHandoff}
+          onRequestDeleteTask={openDeleteTask}
           onOpenEditProject={openEditProject}
           onComposerDraftChange={(value) =>
             setComposerDrafts((prev) => ({ ...prev, [current.id]: value }))
@@ -1169,7 +1240,7 @@ export function App() {
         editDependencies={editDependencies}
         newTitle={newTitle}
         effectiveNewRepo={effectiveNewRepo}
-        newAccount={newAccount}
+        newAccount={effectiveNewAccount}
         goal={goal}
         mode={mode}
         effectivePlannerAccount={effectivePlannerAccount}
@@ -1177,7 +1248,10 @@ export function App() {
         defaultPrimaryAccount={defaultPrimaryAccount}
         handoffAgentId={handoffAgentId}
         handoffText={handoffText}
-        onClose={() => setDialog(null)}
+        deleteTarget={deleteTarget}
+        deleteDirtyWarning={deleteDirtyWarning}
+        deleteForceWorktree={deleteForceWorktree}
+        onClose={closeDialog}
         onEditDescriptionChange={setEditDescription}
         onEditCriteriaChange={setEditCriteria}
         onEditDependenciesChange={setEditDependencies}
@@ -1194,6 +1268,8 @@ export function App() {
         onHandoffAgentChange={setHandoffAgentId}
         onHandoffTextChange={setHandoffText}
         onConfirmHandoff={confirmHandoff}
+        onDeleteForceWorktreeChange={setDeleteForceWorktree}
+        onConfirmDeleteTask={confirmDeleteTask}
         onExecute={execute}
         onStopRun={stopRun}
         onDispatchParallel={dispatchParallel}
@@ -1209,7 +1285,7 @@ export function App() {
         saving={saving}
         error={error}
         onClose={() => {
-          setDialog(null);
+          closeDialog();
           setPaletteSearch("");
         }}
         onPaletteSearchChange={setPaletteSearch}
@@ -1231,6 +1307,8 @@ export function App() {
         }}
         onExecute={execute}
         onResetComplete={() => {
+          setProject(state.projects[0]?.id ?? "commerce");
+          setRoomMessages([]);
           setComposerDrafts({});
           setSelected(null);
         }}
@@ -1260,7 +1338,7 @@ export function App() {
         newAccountLabel={newAccountLabel}
         newAccountProvider={newAccountProvider}
         newAccountProExpires={newAccountProExpires}
-        onCloseDialog={() => setDialog(null)}
+        onCloseDialog={closeDialog}
         onSetLoginAccountId={setLoginAccountId}
         onSetLoginProvider={setLoginProvider}
         onSetLoginMethod={setLoginMethod}
@@ -1306,7 +1384,7 @@ export function App() {
         editProjectDesc={editProjectDesc}
         editProjectMode={editProjectMode}
         editProjectRepos={editProjectRepos}
-        onCloseDialog={() => setDialog(null)}
+        onCloseDialog={closeDialog}
         onBrowseRepoFolder={handleBrowseRepoFolder}
         onCreateProject={createProject}
         onSetNewProjectName={setNewProjectName}
@@ -1356,7 +1434,7 @@ export function App() {
         editAgentSpecialty={editAgentSpecialty}
         editAgentPrompt={editAgentPrompt}
         editAgentActive={editAgentActive}
-        onCloseDialog={() => setDialog(null)}
+        onCloseDialog={closeDialog}
         onSetNewAgentHandle={setNewAgentHandle}
         onSetNewAgentName={setNewAgentName}
         onSetNewAgentRole={setNewAgentRole}
@@ -1382,19 +1460,20 @@ export function App() {
 
       <RoomDelegateModal
         open={dialog === "room-delegate"}
-        projectName={currentProject?.name ?? project}
+        projectName={p.name}
+        workflowMode={currentWorkflowMode}
         roomDelegateGoal={roomDelegateGoal}
         roomAutoDelegate={roomAutoDelegate}
         roomSending={roomSending}
         error={error}
-        onClose={() => setDialog(null)}
+        onClose={closeDialog}
         onSetGoal={setRoomDelegateGoal}
         onSetAutoDelegate={setRoomAutoDelegate}
         onSubmit={async () => {
           if (!roomDelegateGoal.trim() || roomSending) return;
           setRoomSending(true);
           const res = await delegateToPmInRoom(
-            project,
+            activeProjectId,
             roomDelegateGoal.trim(),
             roomAutoDelegate,
           );
@@ -1402,7 +1481,7 @@ export function App() {
           if (!res) return;
           setDialog(null);
           setRoomDelegateGoal("");
-          await refreshRoom(project);
+          await refreshRoom(activeProjectId);
           setToast(`Delegation started with @${res.pmAgent.handle}.`);
         }}
       />

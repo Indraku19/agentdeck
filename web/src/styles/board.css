@@ -108,8 +108,14 @@
 }
 
 /* Board Toolbar */
+.board-header > .hint-inline {
+  margin: 0;
+  padding: 0 24px 10px;
+}
+
 .board-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 0 24px 10px;
@@ -436,11 +442,20 @@
 .blocked-label {
   display: flex;
   gap: 5px;
-  align-items: center;
+  align-items: flex-start;
   font-size: 10.5px;
   color: var(--text-secondary);
   margin-top: 8px;
   line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dependency-label > svg,
+.blocked-label > svg,
+.card-repo > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .blocked-label {
@@ -459,6 +474,8 @@
   color: var(--text-muted);
   margin: 9px 0 8px;
   font-family: var(--font-mono);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .card-footer {
@@ -570,6 +587,26 @@
 .card-menu-content button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.07);
   color: var(--text-primary);
+}
+
+.card-menu-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 2px;
+}
+
+.card-menu-content button.card-menu-danger {
+  color: var(--danger);
+}
+
+.card-menu-content button.card-menu-danger:hover:not(:disabled) {
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+
+.card-menu-content button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .add-task-inline {

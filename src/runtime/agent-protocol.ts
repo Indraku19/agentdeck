@@ -25,7 +25,7 @@ export function parseAgentPlan(text: string): AgentTaskSpec[] | null {
     if (!Array.isArray(t.acceptance) || !t.acceptance.length || t.acceptance.length > 12) return fail('Each PM task needs acceptance criteria.');
     const dependsOn = t.dependsOn ?? [];
     if (!Array.isArray(dependsOn)) return fail('Invalid plan dependencies.');
-    return { key, title: str(t.title, 160), agent: str(t.agent, 25).replace(/^@/, ''), repo: str(t.repo, 80), description: str(t.description, 8000), acceptance: t.acceptance.map(x => str(x, 1000)), dependsOn: dependsOn.map(x => str(x, 40)) };
+    return { key, title: str(t.title, 160), agent: str(t.agent, 25).replace(/^@/, '').toLowerCase(), repo: str(t.repo, 80), description: str(t.description, 8000), acceptance: t.acceptance.map(x => str(x, 1000)), dependsOn: dependsOn.map(x => str(x, 40)) };
   });
   const byKey = new Map(tasks.map(t => [t.key, t]));
   if (byKey.size !== tasks.length) return fail('PM task keys must be unique.');

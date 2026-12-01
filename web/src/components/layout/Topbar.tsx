@@ -41,7 +41,8 @@ export function Topbar({
     <header className="topbar">
       <div className="breadcrumbs">
         <button
-          className="icon-button"
+          type="button"
+          className="icon-button sidebar-collapse-btn"
           onClick={onToggleCollapse}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={collapsed ? "Expand sidebar" : "Collapse sidebar"}

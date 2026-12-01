@@ -1,9 +1,11 @@
 import { AlertCircle, Sparkles } from "lucide-react";
+import type { WorkflowMode } from "../../model";
 import { Modal } from "../../components/common/ui";
 
 export function RoomDelegateModal({
   open,
   projectName,
+  workflowMode,
   roomDelegateGoal,
   roomAutoDelegate,
   roomSending,
@@ -15,6 +17,7 @@ export function RoomDelegateModal({
 }: {
   open: boolean;
   projectName: string;
+  workflowMode?: WorkflowMode;
   roomDelegateGoal: string;
   roomAutoDelegate: boolean;
   roomSending: boolean;
@@ -24,12 +27,17 @@ export function RoomDelegateModal({
   onSetAutoDelegate: (checked: boolean) => void;
   onSubmit: () => Promise<void>;
 }) {
+  const isAutomatic = workflowMode === "Automatic";
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Ask PM to delegate"
-      description="@pm splits this goal and tags developers in Team room."
+      description={
+        isAutomatic
+          ? "@pm plans tasks, assigns developers, and starts autonomous execution."
+          : "@pm splits this goal and tags developers in Team room."
+      }
     >
       <form
         className="dialog-form"
@@ -61,18 +69,25 @@ export function RoomDelegateModal({
             checked={roomAutoDelegate}
             onChange={(e) => onSetAutoDelegate(e.target.checked)}
           />
-          Auto-trigger developer handles tagged by @pm (depth 1)
+          {isAutomatic
+            ? "Apply validated PM plan to Board and dispatch assigned developers"
+            : "Auto-trigger developer handles tagged by @pm (depth 1)"}
         </label>
         <div className="dialog-footer">
           <span>Project: {projectName}</span>
-          <button
-            className="button primary"
-            disabled={roomSending || !roomDelegateGoal.trim()}
-            type="submit"
-          >
-            <Sparkles size={14} />
-            {roomSending ? "Sending…" : "Delegate to @pm"}
-          </button>
+          <div className="dialog-footer-actions">
+            <button type="button" className="button" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="button primary"
+              disabled={roomSending || !roomDelegateGoal.trim()}
+              type="submit"
+            >
+              <Sparkles size={14} />
+              {roomSending ? "Sending…" : "Delegate to @pm"}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>
