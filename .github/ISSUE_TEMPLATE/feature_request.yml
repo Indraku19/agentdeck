@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose an improvement around a concrete user problem.
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Explain who is affected and the current workflow or workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the user-visible outcome and important boundaries.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and tradeoffs
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How would we verify it?
+      description: Suggest concrete acceptance criteria, including relevant failure cases.
+  - type: markdown
+    attributes:
+      value: Requests are proposals; they do not establish implementation or release commitments.

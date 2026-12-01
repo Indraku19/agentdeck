@@ -1,0 +1,22 @@
+name: Documentation improvement
+description: Report confusing, missing or outdated documentation.
+title: "[Docs]: "
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Document or URL
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is unclear or incorrect?
+      description: Include the relevant section and what you were trying to do.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: Include the expected wording, command or missing explanation if known.

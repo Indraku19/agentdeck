@@ -1,88 +1,122 @@
 # AgentDeck
 
-Lightweight, local-first multi-account AI coding agent manager untuk macOS Apple Silicon. **UI Kanban kini terhubung ke local application service dan SQLite (`workspace.db`), mendukung multi-provider (Gemini / Antigravity `agy`, Claude Code `claude`, dan OpenAI Codex `codex`), eksekusi paralel 2 agent (mis. Backend + Frontend pada worktree terpisah), dan monitoring penggunaan token serta rate limit per akun. Isolasi Keychain macOS penuh untuk akun personal tetap memerlukan konfirmasi pengguna setelah login resmi; jalur packaging Tauri menyusul.**
+**Your agents work together. You set the direction.**
 
-## Menjalankan UI & Local Workspace Service
+AgentDeck is a local-first workspace for an AI development team. Give a project manager agent a goal, let developers implement tasks in parallel, and route their work to an independent reviewer. Follow the work on a Kanban Board and interrupt a developer or redirect the PM whenever priorities change.
+
+AgentDeck is in active, pre-release development. The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.
+
+## What you can do
+
+- **Coordinate a team:** configure PM, developer and reviewer roles across authenticated accounts.
+- **Delegate through the PM:** turn a goal into complete task briefs, acceptance criteria, file ownership and dependencies.
+- **Work in parallel:** run up to two active executions globally, with one execution per account and separate Git worktrees for task work.
+- **Review automatically:** developers submit work to Review; the reviewer requests revisions or approves it. Approved work receives a fresh recorded check before local integration and Done.
+- **Keep human control:** send instructions from a task's Conversation, interrupt active work, or use `@pm` to update the existing plan.
+- **Inspect the evidence:** read conversations, immutable context packets, actual Git diffs, recorded check output and account usage.
+
+Supported integrations include the official Gemini/Antigravity (`agy`), Claude Code (`claude`) and Codex (`codex`) CLIs, plus OpenAI-compatible and Anthropic-compatible API endpoints. Model availability depends on the selected provider and account.
+
+## Quick start
+
+### Prerequisites
+
+- Node.js **24 or newer**, npm and Git.
+- macOS Apple Silicon for native provider/login and Finder integration testing.
+- An installed official provider CLI and an authenticated account for the CLI integration you use, or an API-compatible endpoint and API key.
+- The experimental cmux CLI workflow additionally requires a separately installed [cmux](https://github.com/manaflow-ai/cmux).
+
+Clone the repository using an account with access, then install and start the development servers:
 
 ```sh
+git clone https://github.com/Indraku19/agentdeck.git
+cd agentdeck
 npm ci --ignore-scripts
 npm run dev
 ```
 
-`npm run dev` menjalankan local workspace service (`http://127.0.0.1:4317`) dan Vite dev server (`http://127.0.0.1:5173`) bersama-sama dengan proxy `/api` dan `/healthz`. Untuk build produksi dan single-origin serving:
+Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)**. The local workspace service listens on **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The Vite development server proxies `/api` and `/healthz` to the service.
+
+To build and serve the application from one origin:
 
 ```sh
 npm run build
 npm run serve
 ```
 
-Lalu buka `http://127.0.0.1:4317/`. Semua listener hanya mengikat loopback (`127.0.0.1`), bukan LAN. Opsional: atur `AGENTDECK_ALLOWED_ROOTS` (dipisahkan `:` / `;`) untuk membatasi direktori tempat repository Git lokal dapat ditautkan.
+Open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The application service binds to loopback.
 
-## Status Implementasi Saat Ini
+### Create your first project
 
-### 1. Yang sudah berfungsi (UI + Local Service + SQLite + Parallel Runtime)
+1. Add or verify your provider accounts using their official authentication flow.
+2. Create a project and link a local Git repository with a clean working tree and a real default check command, such as `npm test`.
+3. Configure a PM/orchestrator, implementation developers and an independent reviewer. Different accounts allow parallel execution; agents sharing an account queue behind its active work.
+4. Publish project context describing the goal, architecture, file boundaries and acceptance expectations.
+5. Select **Automatic**, then give the PM a goal in Team room. Inspect its generated tasks on the Board.
+6. Follow implementation, review, checks and local integration. Use the task Conversation for instructions or `@pm` directions.
 
-- **Multi-Account & Multi-Provider Login (Gemini, Claude, Codex)**: profil terisolasi (`account-a`, `account-b`, atau profil tambahan via UI) dengan direktori privat `0700` dan environment `env -i` terpisah (`HOME`/`GEMINI_HOME`/`CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`XDG`). Saat login dari UI, pengguna dapat memilih **Gemini (`agy acp --login`)**, **Claude (`claude auth login`)**, atau **Codex (`codex login` / `--device-auth`)** secara terisolasi tanpa menyimpan URL OAuth, kode otorisasi, atau token mentah, serta opsi `cmux`/terminal manual di panel collapsible; dispatch menolak akun `unverified` (`AUTH_UNVERIFIED`) atau `collision-detected` (`AUTH_COLLISION`) sampai dikonfirmasi.
-- **Multi-Agent per Akun Gemini Pro (`Agents`)**: satu akun Gemini Pro dapat menghosting lebih dari satu agent spesialis (mis. `@pm`, `@reviewer`, `@backend`, `@frontend`, atau agent kustom) dengan role (`orchestrator`, `developer`, `reviewer`), specialty, dan system prompt masing-masing; agent pada akun berbeda dapat berjalan paralel (maks 2 slot global), sedangkan agent pada akun yang sama antri sekuensial.
-- **Group Chat Room (`Team room`) & PM `@tag` Delegation ([src/runtime/room.ts](src/runtime/room.ts))**: ruang obrolan grup per project antara pengguna dan seluruh agent aktif lintas akun. Menyapa tanpa `@tag` atau dengan `@all` memicu balasan dari tiap agent aktif; `@handle` menargetkan agent tertentu; fitur **Ask PM to delegate** membiarkan `@pm` membagi tugas sambil men-tag `@developer` (auto-trigger depth-1 anti-loop), mengonversi delegasi PM menjadi kartu Kanban (`Create Kanban tasks`), dan menyinkronkan pengumuman `plan.approve` / `workflow.step` otomatis ke Team room.
-- **Eksekusi Paralel 2 Agent ([src/runtime/providers/agy-adapter.ts](src/runtime/providers/agy-adapter.ts), [src/runtime/runtime.ts](src/runtime/runtime.ts))**: menjalankan hingga 2 proses `agy --print --output-format stream-json` secara bersamaan lewat `POST /api/runtime/dispatch` atau `POST /api/runtime/dispatch-parallel` dengan batasan ketat: maks 2 slot aktif (`CAPACITY`), 1 run per akun (`ACCOUNT_BUSY`), dan larangan berbagi direktori kerja (`WORKDIR_COLLISION` — tiap task memakai worktree Git terisolasi).
-- **Recorded Check Runner ([src/runtime/checks.ts](src/runtime/checks.ts))**: mengeksekusi command test/lint nyata di worktree atau repo task dengan environment allowlist terisolasi dan redaksi secret otomatis (`workspace_check_runs`), memperbarui `task.checks` dari hasil `passed` nyata untuk membuka transisi `Review → Done`.
-- **DAG Workflow Engine & Scheduler**: mendukung `Manual workflow`, `Plan & approve` (eksekusi batch task DAG-ready lewat tombol **Run ready batch**), dan `Automatic` (scheduler event-driven yang mempromosikan task setelah dependensi `Done`, membuat worktree, mengirim giliran agent, lalu menjalankan `checkCommand` repo secara otomatis sebelum human acceptance).
-- **Monitoring Token & Rate Limit (`workspace_usage_ledger`)**: mencatat input/output/cache/total token, model terakhir, jumlah turn, dan hit `429` rate limit per akun secara persisten di SQLite. Mendukung soft token budget per akun (status `warning` pada >=80%) dan isolasi `429` (`limited` + `task.blocked = 'Account limit'`) **tanpa auto-rotation antar akun** — handoff ke akun lain tetap eksplisit oleh pengguna.
-- **Git worktree terisolasi & real Diff/Indexer**: buat/hapus worktree per task (`agentdeck/<task-id>`) di `.agentdeck/worktrees/`, inspeksi diff nyata tanpa file sensitif, dan indexing repository nyata untuk `ContextPacket` immutable.
-- **Persisten di SQLite (`.agentdeck/workspace.db`)**: schema v5 (migrasi non-destruktif dari v1–v4, termasuk `workspace_agents` dan `workspace_room_messages`), `workspace.reset` mempertahankan akun dan daftar agent yang sudah terdaftar/dikonfirmasi, optimistic version checking (`409 VERSION_CONFLICT`), command idempotency, dan SSE invalidation antar-tab (`/api/events`).
+Automatic mode commits and merges approved changes **into the linked local repository**. Publishing or pushing that repository to a remote is a separate action. See the [autonomous division guide](docs/autonomous-division.md) for the full protocol, blockers and recovery behavior.
 
-### 2. Data sample & batas yang masih berlaku
+## Workflow modes
 
-- **Data sample bawaan**: project seed awal (`Commerce Platform`, `Developer Docs`, `Playground`) berstatus `sample-fixture` sampai ditautkan ke repo Git lokal; check command hanya berjalan pada project yang sudah menautkan repo/worktree Git lokal.
-- **Batasan isolasi & kebijakan consumer**: `HOME`/`GEMINI_HOME` memisahkan file profil lokal saja dan tidak menjamin isolasi macOS Keychain; status akun mengandalkan konfirmasi pengguna setelah login resmi. Lihat [two-account-protocol.md](docs/research/two-account-protocol.md) dan [FAQ Google](https://antigravity.google/docs/faq).
+| Mode | How work moves |
+| --- | --- |
+| Manual workflow | The user directs task progression and execution. |
+| Plan & approve | Review a plan and explicitly dispatch ready work. |
+| Automatic | PM delegation, dependency-aware scheduling, independent review, fresh checks and local integration are coordinated by the runtime. |
 
-### 3. Yang masih pending (Milestone berikutnya)
+Missing reviewers, failed checks, stale decisions, dirty linked repositories and merge conflicts remain visible as blockers. A successful provider process alone is not acceptance evidence.
 
-- **Desktop Tauri & soak test macOS ARM64**.
+## Local data and operational boundaries
 
-[Panduan UI dan alur persistence](docs/ui-prototype.md).
+Workspace state is stored in `.agentdeck/workspace.db`; the experimental CLI uses a separate metadata database. Profiles, local API-key files and task worktrees also live under the data directory. Treat this directory as private and keep it out of commits and support attachments.
 
-## Experimental CLI Core
+Workspace storage is local. Agent execution sends prompts and selected repository context to the configured provider. Git worktrees and profile directories organize work; processes running as the same OS user retain that user's filesystem and credential-store access. In particular, separate profile directories do not prove macOS Keychain identity isolation.
 
-Node.js 24+. Core CLI memakai module bawaan Node; frontend memakai React, Radix Dialog, dan Lucide, dengan Vite untuk build lokal. `agy` harus berasal dari instalasi resmi Google. cmux menjadi execution layer; AgentDeck tidak membuat terminal atau IDE.
+Rate limits remain attached to the affected account. AgentDeck does not automatically rotate accounts to bypass limits. Use official provider installations and follow the terms applicable to your account.
+
+Optional service configuration:
+
+| Variable | Purpose |
+| --- | --- |
+| `AGENTDECK_PORT` | Local service port; defaults to `4317`. |
+| `AGENTDECK_DATA_DIR` | Service data directory; defaults to this checkout's `.agentdeck`. |
+| `AGENTDECK_ALLOWED_ROOTS` | Allowed linked-repository roots, separated by the platform path delimiter (`:` on macOS). |
+
+See [security guidance](SECURITY.md) before collecting logs or testing authentication changes.
+
+## Development
 
 ```sh
-npm ci --ignore-scripts
+npm run check
 npm run build
 npm test
-npm run doctor
-npm run agentdeck -- init
-npm run agentdeck -- start account-a --experimental
-npm run agentdeck -- start account-b --experimental
-npm run agentdeck -- sessions
 ```
 
-**[Ikuti panduan tes manual](docs/manual-testing.md)** untuk login, popup Keychain, restart, concurrency, dan hasil yang perlu dilaporkan. Terminal yang sudah dibuka manual tidak diimpor/dihentikan oleh manager.
+The repository's GitHub `Checks / verify` job runs dependency installation, build and tests. These checks use local fixtures and test doubles; live provider execution needs separate, explicitly authorized validation. See [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
 
-## Dokumen
+## Documentation and community
 
-- [Hasil riset dan keputusan feasibility](docs/research/phase-0.md)
-- [Panduan tes manual](docs/manual-testing.md)
-- [Protokol uji dua akun](docs/research/two-account-protocol.md)
-- [PRD](docs/PRD.md)
-- [System architecture](docs/architecture.md)
-- [Technical specification](docs/technical-specification.md)
-- [Implementation roadmap](docs/roadmap.md)
-- [Snapshot source referensi](docs/research/references.json)
+| Document | Purpose |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Current modules, storage and execution boundaries. |
+| [Autonomous division](docs/autonomous-division.md) | PM/developer/reviewer coordination and decision protocol. |
+| [Testing](docs/testing.md) | Automated checks and focused manual verification. |
+| [Experimental CLI testing](docs/manual-testing.md) | Separate cmux/session-manager workflow. |
+| [Contributing](CONTRIBUTING.md) | Setup, issue triage and pull requests. |
+| [Reviewing](REVIEWING.md) | Repository PR review responsibilities and evidence. |
+| [Commenting](COMMENTING.md) | Actionable issue and PR comments, including AI-assisted reviews. |
+| [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and reporting. |
+| [Security](SECURITY.md) | Vulnerability disclosure and sensitive-data handling. |
+| [Support](SUPPORT.md) | Questions, bug reports and troubleshooting. |
+| [Governance](GOVERNANCE.md) / [Maintainers](MAINTAINERS.md) | Decisions, ownership and contact routes. |
+| [Changelog](CHANGELOG.md) | Unreleased work and release-history policy. |
+| [Credits](CREDITS.md) | Dependencies and research acknowledgments. |
 
-Salinan referensi berada di `.research/references/`, diabaikan Git dan tidak dieksekusi. Tidak ada kode, installer, login helper, atau auto-switch dari referensi yang dijalankan.
+The [PRD](docs/PRD.md), [technical specification](docs/technical-specification.md), [roadmap](docs/roadmap.md) and [Phase 0 research](docs/research/phase-0.md) preserve planning context. Historical plans can predate the current implementation; use source, tests and the current workflow documentation when assessing shipped behavior.
 
-## Credits & research references
+## License
 
-- [Orca — stablyai/orca](https://github.com/stablyai/orca): ACP integration, prompt delivery, and session lifecycle research.
-- [Orca Antigravity Flow — mqnoy/orca-antigravity-flow](https://github.com/mqnoy/orca-antigravity-flow): account profile and orchestration workflow inspiration.
-- [cmux — manaflow-ai/cmux](https://github.com/manaflow-ai/cmux): external terminal execution layer and workspace control.
-- [Herdr — herdrdev/herdr](https://github.com/herdrdev/herdr): agent lifecycle, readiness and recovery research.
-- [agm — shyim/agm](https://github.com/shyim/agm): credential-store and switching behavior research. No code copied; the audited snapshot had no LICENSE file.
+Copyright (C) 2026 AgentDeck contributors.
 
-Exact audited commits are recorded in [references.json](docs/research/references.json). These are research credits, not claims of affiliation or official provider support. No source code from these applications has been copied into the current implementation; cmux is invoked as a separately installed application.
-
-## Autonomous project division
-
-Mode **Automatic** kini menghubungkan PM → developer → reviewer → integrasi Git lokal. PM membuat task dengan instruksi dan acceptance criteria lengkap; developer mengirim hasil ke Review; reviewer dapat meminta revisi atau menyetujui. Hasil baru menjadi Done setelah review independen, recorded check terbaru, dan integrasi branch berhasil. Human tetap bisa menginterupsi agent melalui Conversation di Kanban, atau memakai `@pm` untuk mengarahkan ulang rencana. Lihat [alur divisi otonom](docs/autonomous-division.md).
+AgentDeck is licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the complete terms, including distribution and corresponding-source requirements. Dependencies retain their own licenses; acknowledgments are in [CREDITS.md](CREDITS.md).
