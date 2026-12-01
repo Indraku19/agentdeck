@@ -1,12 +1,12 @@
-# Panduan tes manual AgentDeck
+# Experimental CLI manual testing
 
-Build ini adalah **PoC CLI eksperimental**, tanpa dashboard. Login A pernah berhasil dan bertahan setelah restart; Anda melaporkan tiga terminal dengan akun berbeda. Refresh, isolasi backend, dispatch paralel dan resource load belum diverifikasi. Lakukan tes berikut sebelum menyatakan multi-account stabil.
+This guide covers the separate **experimental cmux/session-manager CLI**. For the current web application and task runtime, use [testing.md](testing.md). Historical authentication observations are recorded in [Phase 0 research](research/phase-0.md); repeat the relevant checks before claiming that a new provider/CLI version preserves account isolation.
 
-## 1. Persiapan
+## 1. Prepare a test environment
 
-Gunakan **satu tab terminal kontrol di cmux**. Socket default menolak proses dari luar cmux, termasuk terminal Codex. Tidak perlu login cmux cloud dan jangan melonggarkan socket security.
+Use one control terminal inside an authorized cmux workspace. The default cmux socket can reject processes that were not launched inside cmux; do not weaken that access policy to make an external terminal work.
 
-Tutup proses uji lama memakai Ctrl-C di terminal masing-masing, tanpa `/logout`. AgentDeck hanya mengetahui sesi yang dibuat melalui registry-nya; tiga terminal yang sebelumnya dibuka manual tidak diimpor dan tidak akan dihentikan oleh manager. Ini menghindari dua proses memakai profil yang sama di luar registry.
+Stop only old test processes you own with Ctrl-C, without logging out. The manager tracks sessions created through its registry. Existing manually opened terminals are not imported or stopped automatically. Avoid running two test processes against the same profile outside the registry.
 
 ```sh
 cd /path/to/agentdeck
@@ -18,52 +18,56 @@ npm run agentdeck -- init
 npm run agentdeck -- profiles
 ```
 
-Expected: agy dan cmux tersedia; `socketReachable: true` bila dijalankan di terminal cmux yang diizinkan. Profil `account-a` dan `account-b` berstatus `unverified`. Node mungkin menampilkan experimental warning untuk SQLite; itu bukan error login.
+Check that the official `agy` executable and cmux are available. `socketReachable` should be true in an authorized cmux terminal. Newly initialized test profiles require identity verification. A Node SQLite experimental warning is not itself a login failure.
 
-## 2. Buka akun pertama
+## 2. Start the first account
 
 ```sh
 npm run agentdeck -- start account-a --experimental
 ```
 
-Kembali ke tab kontrol setelah workspace baru dibuat. Output memberi `session.id`, `workspace_id`, `window_id`, `surface_id` dan state `workspace-open`. State ini hanya berarti cmux mengonfirmasi workspace dibuat, **bukan** agent sudah login/ready.
+Return to the control terminal after the workspace opens. The reported session ID, workspace/window/surface IDs and `workspace-open` state establish that cmux created a workspace. They do not prove that the provider is authenticated or ready.
 
-Di workspace berjudul `AgentDeck:<session-id>`, selesaikan login resmi menggunakan akun A jika diminta. Periksa email pada header CLI secara manual. Jangan masukkan password/token/code di chat atau database AgentDeck. Jangan rename workspace, tambah tab lain, atau pindahkan workspace ke window berbeda selama tes ownership awal.
+In the workspace titled `AgentDeck:<session-id>`, complete official login if requested. Verify the identity in the provider's own interface. Do not put passwords, tokens or authentication codes in a chat, issue or registry. Keep the workspace title and placement unchanged during the initial ownership check.
 
-Jika ada popup Keychain Reset/Cancel, jangan pilih Reset sebagai workaround. Pada uji awal Cancel diikuti login yang berhasil; keberhasilan tersebut tidak membuktikan Keychain dipakai. Bila masalah berulang, catat teks dialog dan berhenti sebelum mengubah Keychain global.
+If a Keychain dialog appears, record its sanitized text. Do not reset Keychain or change global credentials as a workaround. A successful login after dismissing a dialog does not establish which credential store was used.
 
-## 3. Buka akun kedua
+## 3. Start the second account
 
 ```sh
 npm run agentdeck -- start account-b --experimental
 npm run agentdeck -- sessions
 ```
 
-Login resmi dengan akun B. Pastikan B berbeda dari A, lalu kembali ke A dan pastikan headernya tetap A. Jika B otomatis memakai A atau login B mengubah A, catat **FAIL — identity collision**, stop tes. Jangan melakukan token swapping.
+Use an authorized, distinct test identity for B. After B logs in, return to A and verify that A is still A. If B adopts A's identity or changes A's session, record an identity collision and stop the test. Do not swap tokens to conceal the result.
 
-Expected registry: dua session ID dan workspace UUID berbeda. Batas dua sesi berlaku pada sesi **yang dikelola registry**, bukan semua proses di mesin. Profil tambahan bisa didaftarkan, tetapi start ketiga akan ditolak `CAPACITY` selama dua reservasi masih aktif:
+Expected ownership evidence includes separate session IDs and cmux workspace UUIDs. The two-session capacity applies to sessions managed by this registry, not every process on the machine. To test capacity in a disposable setup:
 
 ```sh
 npm run agentdeck -- profile-add account-c
 npm run agentdeck -- start account-c --experimental
 ```
 
-## 4. Uji prompt
+The third start should be rejected with `CAPACITY` while two reservations remain active.
 
-Di A ketik `Reply exactly A_READY. Do not use tools or access any files.` Di B ketik versi `B_READY`. Untuk menguji initial prompt pada launch baru, setelah akun terkait sudah pernah login dan sesi lama dihentikan:
+## 4. Verify prompt delivery and overlap
+
+In A, send: `Reply exactly A_READY. Do not use tools or access any files.` In B, use `B_READY`. These marker responses verify delivery; account identity must still be checked through the provider's own interface.
+
+For an initial prompt on a fresh launch of an already authenticated test profile:
 
 ```sh
 npm run agentdeck -- start account-a --experimental --prompt-file examples/prompt-a.txt
 npm run agentdeck -- start account-b --experimental --prompt-file examples/prompt-b.txt
 ```
 
-File dibaca shell sesaat sebelum launch, maksimal ukuran yang dicek 64 KiB. Tidak disalin ke DB/log aplikasi. Gunakan prompt nonsensitif: isinya masuk argv provider dan dapat terlihat oleh inspeksi proses atau history/transcript provider. Path file dapat tersimpan dalam command/session metadata cmux. Jangan mengubah/menghapus file sebelum provider dimulai. Shell command substitution membuang newline terakhir. Jika login menghalangi initial prompt, kirim marker manual dan catat delivery awal sebagai belum terbukti.
+The experimental CLI reads the file at launch with a 64 KiB limit. It does not copy the content into its metadata database. However, the launch mechanism can expose the prompt through provider process arguments or provider-owned history/transcripts, and its file path can appear in cmux metadata. Use nonsensitive test prompts. Do not change the file before the provider starts; shell command substitution removes trailing newlines. If login prevents initial delivery, send a manual marker and record initial delivery as unverified.
 
-Untuk concurrency, kirim prompt ke A lalu B saat A masih working. Catat waktu mulai/selesai dan pastikan ada overlap; dua respons yang berurutan tidak membuktikan concurrency. Marker hanya membuktikan pengiriman/respons, bukan identitas akun. Periksa header resmi secara terpisah.
+To establish concurrency, send work to B while A is still active and record the overlapping time interval. Two sequential replies do not prove parallel execution.
 
-## 5. Focus, stop, restart
+## 5. Focus, stop and restart
 
-Ganti `SESSION_A` dan `SESSION_B` berikut dengan UUID dari `sessions`:
+Replace `SESSION_A` and `SESSION_B` with the UUIDs returned by `sessions`:
 
 ```sh
 npm run agentdeck -- focus SESSION_A
@@ -71,9 +75,9 @@ npm run agentdeck -- stop SESSION_A
 npm run agentdeck -- start account-a --experimental
 ```
 
-Stop menutup **seluruh workspace milik sesi itu**, termasuk proses/tab yang ada di dalamnya. Pastikan pekerjaan penting sudah disimpan. Logout tidak dipanggil. Verifikasi B tetap aktif dan restart A tetap memakai akun A tanpa login ulang atau popup. Ulangi untuk B. Jangan menganggap database registry sebagai bukti identitas.
+Stop closes the entire workspace owned by that session, including its processes and tabs. Save test work first. It does not request provider logout. Verify that B remains active and that restarting A preserves the correct identity. Repeat for B.
 
-CLI tidak berjalan sebagai daemon. Menutup tab kontrol tidak otomatis menghentikan agent. Saat membuka kembali tab kontrol:
+The CLI is not a daemon. Closing the control terminal does not automatically stop the agent workspaces. When returning:
 
 ```sh
 cd /path/to/agentdeck
@@ -81,50 +85,52 @@ npm run agentdeck -- reconcile
 npm run agentdeck -- sessions
 ```
 
-`reconcile` mengecek keberadaan workspace dan judul ownership. Workspace masih ada tidak berarti proses agy masih hidup; bila Anda keluar dari agy lewat Ctrl-C, close workspace tersebut dengan `stop` untuk membebaskan reservasi. Window yang hilang/tidak dapat di-query menghasilkan `unknown`, bukan tebakan bahwa sesi sudah selesai.
+Reconciliation checks workspace presence and ownership title. A workspace can exist after the provider process exits. Use `stop` for the owned workspace to release its reservation. An unavailable or ambiguous workspace is `unknown`, not assumed complete.
 
-## 6. Kegagalan yang perlu diuji
+## 6. Failure and ownership scenarios
 
-| Skenario | Hasil yang diharapkan |
-|---|---|
-| Start tanpa `--experimental` | Ditolak; tidak meluncurkan agent |
-| Start profil yang sudah aktif di registry | `PROFILE_BUSY` |
-| Start sesi ketiga | `CAPACITY` |
-| Akses socket dari luar cmux | `CMUX_UNAVAILABLE`, tanpa reservation baru |
-| Workspace di-rename manual | Focus/stop ditolak `OWNERSHIP_MISMATCH` |
-| cmux tidak merespons saat create | Sesi `unknown`, tidak retry launch otomatis |
-| Workspace ditutup manual | `reconcile` menandai closed bila list berhasil |
-| ID dari terminal manual/unregistered | `SESSION_NOT_FOUND` |
+| Scenario | Expected result |
+| --- | --- |
+| Start without `--experimental` | Rejected without launching the provider. |
+| Start a profile already active in the registry | `PROFILE_BUSY`. |
+| Start a third managed session | `CAPACITY`. |
+| Use an unauthorized cmux socket context | `CMUX_UNAVAILABLE`, without a new reservation. |
+| Rename a managed workspace manually | Focus/stop rejected with `OWNERSHIP_MISMATCH`. |
+| cmux times out during creation | Session becomes `unknown`; no automatic duplicate launch. |
+| Close a workspace manually | Reconciliation marks it closed when listing succeeds. |
+| Request an unregistered session ID | `SESSION_NOT_FOUND`. |
 
-Jika create timeout dan tidak ada UUID target, inspeksi cmux secara manual. Cari workspace berjudul `AgentDeck:<session-id>`, hentikan/tutup jika ada. Hanya **setelah memastikan tidak ada workspace/proses terkait**:
+If creation times out without a known target UUID, inspect cmux manually for the session's ownership title. Only after confirming that no associated workspace/process remains:
 
 ```sh
 npm run agentdeck -- resolve-unknown SESSION_ID --confirmed-closed
 ```
 
-Ini mencatat konfirmasi manual dan membebaskan reservasi. Perintah ini tidak menghentikan proses, tidak memperbaiki credential, dan tidak menandai autentikasi berhasil. Jika manager crash saat `launching`, jalankan `reconcile` dahulu agar status menjadi `unknown`.
+This records a manual closure confirmation and releases the reservation. It does not stop a process, repair credentials or verify authentication. Reconcile an interrupted launch before resolving it.
 
-## 7. Refresh dan resource
+## 7. Refresh and resource use
 
-Biarkan dua sesi tetap hidup sampai melewati refresh alami provider, lalu kirim marker lagi dan periksa A/B. Tidak perlu membaca atau mengubah token. Masa refresh tidak diketahui berarti hasil tetap `NOT TESTED`. Uji revoke/logout hanya di akun uji disposable setelah memahami dampak global.
+Keep both test sessions alive through the provider's natural refresh interval, then repeat marker and identity checks. If the refresh interval was not observed, record `NOT TESTED`. Logout/revocation scenarios require separately authorized disposable accounts because they can affect shared provider credentials.
 
-Di Activity Monitor ukur RSS seluruh process tree, CPU idle/peak, memory pressure dan swap; jangan hitung shared backend dua kali. Target manager idle <100 MiB dan CPU <1% adalah target desain; total dua agent pada M4 16 GiB belum diukur. Karena CLI keluar setelah command selesai, ia tidak memiliki daemon idle.
+Use Activity Monitor to measure the complete process tree, idle/peak CPU, memory pressure and swap. Avoid counting a shared backend twice. Historical resource targets are design goals, not measurements of the current machine or release.
 
-## 8. Laporkan hasil
+## 8. Report results
 
-Gunakan alias A/B, tanpa email atau secret:
+Use account aliases rather than real identities:
 
 ```text
+AgentDeck commit:
+macOS / CPU / Node:
 agy version:
 cmux version:
 A login / restart:
 B login / restart:
-A tetap A setelah B login:
-Parallel marker + waktu overlap:
+A remained A after B login:
+Overlapping execution interval:
 Refresh:
-Popup Keychain (teks tanpa password):
+Sanitized Keychain dialog:
 RSS / CPU / memory pressure:
-Case FAIL / UNKNOWN:
+FAIL / UNKNOWN / NOT TESTED cases:
 ```
 
-Referensi lengkap acceptance gate: [two-account-protocol.md](research/two-account-protocol.md). Dukungan produk terpisah: [FAQ Google](https://antigravity.google/docs/faq) menyatakan wrapper aplikasi/agent pihak ketiga pada consumer plan tidak didukung; technical PASS tidak otomatis menjadikan build ini MVP yang didukung resmi.
+See the [two-account protocol](research/two-account-protocol.md) for the original acceptance gate. Re-check the provider's current official documentation and account terms before treating a technical test as evidence of official third-party integration support.

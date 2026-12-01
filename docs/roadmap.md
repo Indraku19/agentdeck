@@ -1,35 +1,49 @@
 # Implementation roadmap
 
-## Status prototype UI
+> Historical planning document. Some milestones below predate the current implementation. See [README](../README.md), [architecture](architecture.md) and [autonomous division](autonomous-division.md) for current behavior. All time ranges below are original planning estimates, not current delivery commitments.
 
-Atas keputusan desain pengguna, Kanban dijadikan pusat workspace dengan chat per task, warna minimal gelap dan label English. Prototype React/Vite sudah mengimplementasikan interaksi demo, shared context inspector, review backlog, handoff, akun/activity dan responsive layouts. Ini berjalan terpisah dari core CLI. Integrasi service/ACP, autentikasi nyata, context indexing, scheduler/workflow engine dan packaging Tauri tetap pekerjaan berikutnya; tidak dianggap selesai oleh simulasi UI.
+## Original UI prototype status
 
-## Phase 0 — Research & Authentication Feasibility (aktif)
+The initial design placed Kanban at the center of the workspace, with per-task chat, a restrained dark palette and English interface labels. The early React/Vite prototype covered demonstration interactions, shared context inspection, backlog review, handoff, accounts/activity and responsive layouts, separately from the experimental CLI.
 
-Audit lima repository terpin, dokumentasi resmi dan executable lokal. Siapkan command plan dua profil dan tests tanpa token. Jalankan PoC dua login melalui cmux; ukur identity collision, backend reuse, restart, refresh, revoke dan resource usage. Deliverables: research report, evidence matrix, PoC dan dokumen desain.
+At that planning stage, the service/runtime connection, real authentication, indexing, scheduling and desktop packaging were subsequent milestones. The current source now includes the local service, provider runtime and autonomous coordination described in the current architecture; simulated prototype interactions were never sufficient evidence of those integrations.
 
-Exit: acceptance gate dua akun PASS **dan** jalur produk didukung provider. Saat ini keduanya belum terpenuhi; akun pengguna personal dan FAQ membatasi consumer wrapper. Jika collision, hentikan jalur profil filesystem dan evaluasi mekanisme resmi lain. Jangan memperbaiki collision dengan token swapping.
+## Phase 0 — Research and authentication feasibility
 
-## Phase 1 — Headless MVP core (setelah GO)
+Audit pinned reference repositories, official documentation and locally installed executables. Prepare a two-profile command plan and tests without credentials. Use authorized manual logins to investigate identity collisions, backend reuse, restart, refresh, revocation and resource use.
 
-Atas arahan pengguna untuk build dahulu dan tes manual nanti, sebagian core dibuat sebagai **prototype eksperimental**: SQLite profile/session registry, cmux launch/list/focus/stop/reconcile, dua reservasi maksimum, initial prompt file, dan recovery unknown. Ini bukan pernyataan authentication gate lulus atau rilis MVP stabil. Manual runtime verification masih diperlukan.
+Original deliverables: research report, evidence matrix, proof of concept and design documents.
 
-SQLite registry/migrations, provider auth capability gate, cmux adapter tervalidasi, explicit account/workspace binding, start/list/focus/stop, dua sesi maksimum dan ownership reconciliation. Estimasi awal 3–5 hari kerja setelah auth contract stabil.
+Original exit gate: two-account acceptance passes and an integration path compatible with provider support and account terms is established. If identities collide, stop the filesystem-profile approach and investigate an official alternative; do not conceal a collision with token swapping. Historical feasibility constraints remain in the research record and must be reassessed for each supported provider/version.
 
-Exit: dua sesi nyata bisa dikelola setelah restart manager tanpa salah target, metadata tanpa credential, overhead manager diukur.
+## Phase 1 — Headless experimental core
 
-## Phase 2 — Prompt dan session reliability
+The initial experimental implementation included a SQLite profile/session registry, cmux launch/list/focus/stop/reconcile operations, two reservations, an initial prompt file and unknown-state recovery. Building these mechanisms did not establish that authentication isolation or a stable MVP had been verified.
 
-Dispatch idempotency, explicit conversation resume, readiness detection, failure/unknown recovery, bounded queues per akun dan version compatibility checks. Estimasi 3–5 hari; stop/reconnect/limit tidak merotasi akun.
+Original scope: registry/migrations, provider authentication capability gates, validated cmux ownership, explicit account/workspace binding and restart-safe reconciliation.
 
-Exit: integration tests serta real two-account regression lulus; tidak ada duplicate dispatch saat reconnect.
+Original estimate: 3–5 working days after the authentication contract stabilized.
 
-## Phase 3 — Minimal local interface
+Original exit gate: two real sessions remain manageable after the control process restarts, ownership targets remain correct, metadata excludes credentials and manager overhead is measured.
 
-Local status view opsional setelah core teruji. Identitas, status, pilih workspace, focus cmux. Tidak menambahkan terminal renderer atau IDE. Estimasi 2–4 hari, disesuaikan hasil core dan pilihan UX pengguna.
+## Phase 2 — Prompt and session reliability
 
-## Phase 4 — Packaging dan hardening
+Original scope: idempotent dispatch, explicit conversation resumption, readiness detection, failure/unknown recovery, bounded account queues and version compatibility checks. Stop, reconnect and quota handling should preserve account boundaries.
 
-macOS ARM64 distribution, permissions, crash/log review, dependency/license inventory, resource soak test dan update policy. Estimasi 2–4 hari. Rilis hanya dengan batas versi yang didukung serta dokumentasi kelemahan isolasi UID yang jelas.
+Original estimate: 3–5 working days.
 
-Estimasi adalah planning ranges, bukan komitmen. Phase 0 bergantung pada dua login manual, cmux, dan waktu refresh alami; tidak dapat dipercepat dengan mengasumsikan keberhasilan.
+Original exit gate: integration tests and a real two-account regression pass without duplicate dispatch after reconnection. Current task-runtime interruption and restart behavior is documented separately in the autonomous division guide.
+
+## Phase 3 — Local interface
+
+The original minimal interface proposal covered identities, status, workspace selection and cmux focus after the core was verified. It did not include building another terminal renderer or IDE.
+
+Original estimate: 2–4 working days, adjusted to the core findings and UX direction. The current web workspace has grown beyond this original minimal interface; use current source and documentation when assessing it.
+
+## Phase 4 — Packaging and hardening
+
+Planned areas include macOS ARM64 distribution, permissions, crash/log review, dependency/license inventory, resource soak testing and an update policy. Releases should state supported versions and known same-user isolation limits.
+
+Original estimate: 2–4 working days. Native desktop/Tauri packaging and wider native-platform validation remain future work in the current project.
+
+The original feasibility phase depended on authorized manual logins, cmux availability and natural provider refresh timing. Those observations cannot be replaced by assuming a successful result.

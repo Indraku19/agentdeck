@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Usage and troubleshooting
+    url: https://github.com/Indraku19/agentdeck/blob/main/SUPPORT.md
+    about: Read the support routes and diagnostic guidance.
+  - name: Security reporting guidance
+    url: https://github.com/Indraku19/agentdeck/blob/main/SECURITY.md
+    about: Arrange a private reporting channel before sharing vulnerability details.
