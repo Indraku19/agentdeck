@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { ActiveLoginSummary, LoginFlowPhase, LoginMethod, LoginSessionState } from '../../../shared/types/commands.ts';
-import { providerDisplayName } from '../../../shared/types/workspace.ts';
+import { isApiKeyProvider, providerDisplayName } from '../../../shared/types/workspace.ts';
 import type { AccountProvider } from '../../../shared/types/workspace.ts';
 import { executable } from '../../core/doctor.ts';
 import { DeckError } from '../../core/errors.ts';
@@ -308,6 +308,9 @@ export class OfficialLoginManager {
   }
 
   private resolveBinaryAndArgs(provider: AccountProvider, method: LoginMethod): { binary: string; args: string[] } {
+    if (isApiKeyProvider(provider)) {
+      throw new DeckError('INVALID_COMMAND', 'API-key providers are configured with an API key, not CLI sign-in.');
+    }
     if (provider === 'claude') {
       const binary = this.claudePath === undefined ? executable('claude') : this.claudePath;
       if (!binary) {

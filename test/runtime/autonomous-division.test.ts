@@ -370,3 +370,62 @@ test('an incompatible role change cannot submit work or leak an execution slot o
     assert.equal(t.adapter.turns.length, 2);
   } finally { await t.close(); }
 });
+
+test('parseAgentPlan normalizes capitalized @handles and failed check keeps checks=0 while handoff recovers blocked autonomous task', async () => {
+  const parsed = parseAgentPlan(envelope({ tasks: [{ key: 'a', title: 'Test case', agent: '@Backend', repo: 'app', description: 'Do work', acceptance: ['Pass'], dependsOn: [] }] }))!;
+  assert.equal(parsed[0].agent, 'backend');
+
+  const t = setup();
+  try {
+    const task = t.plan();
+    await until(() => t.adapter.turns.length === 2, 'developer');
+    t.implement(t.adapter.turns[1]);
+    t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'reviewer');
+    t.decision(t.adapter.turns[2], 'revise', 'Add missing edge case');
+    await until(() => t.adapter.turns.length === 4, 'revision developer');
+
+    const revisedTask = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(revisedTask.checks, 0);
+    assert.equal(revisedTask.automation?.round, 1);
+
+    // Failed check run after resetChecks must not restore prior passed check count
+    const check = {
+      id: randomUUID(),
+      taskId: task.id,
+      projectId: 'division',
+      repo: 'app',
+      command: 'npm test',
+      cwd: revisedTask.worktree!.path,
+      status: 'running' as const,
+      exitCode: null,
+      durationMs: null,
+      outputPreview: '',
+      truncated: false,
+      startedAt: new Date().toISOString(),
+    };
+    t.store.startCheckRun(check);
+    t.store.finishCheckRun({
+      checkId: check.id,
+      taskId: task.id,
+      status: 'failed',
+      exitCode: 1,
+      durationMs: 10,
+      outputPreview: 'Assertion failed',
+      truncated: false,
+      finishedAt: new Date().toISOString(),
+    });
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)!.checks, 0);
+
+    // Simulate blocked autonomous task and recover via handoff.approve to another developer
+    t.adapter.turns[3].finish('', 1);
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase === 'blocked', 'blocked');
+    t.command({ type: 'agent.update', agentId: 'frontend', accountId: 'personal' });
+    t.command({ type: 'handoff.approve', taskId: task.id, agentId: 'frontend', text: 'Continue with frontend' });
+    const recovered = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(recovered.blocked, undefined);
+    assert.equal(recovered.agentId, 'frontend');
+    assert.equal(recovered.automation?.developerAgentId, 'frontend');
+    assert.equal(recovered.automation?.phase, 'implementing');
+  } finally { await t.close(); }
+});

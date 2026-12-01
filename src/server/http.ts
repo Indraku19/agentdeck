@@ -19,6 +19,7 @@ import {
   parseCheckRunBody,
   parseDispatchItem,
   parseDispatchParallelBody,
+  parseInterruptBody,
   parseLoginCancelBody,
   parseLoginCompleteBody,
   parseLoginLaunchBody,
@@ -174,7 +175,13 @@ export function createWorkspaceService(options: {
       json(res, 400, { code: 'INVALID_COMMAND', message: 'Invalid request path.' });
       return;
     }
-    const url = new URL(req.url, 'http://' + req.headers.host);
+    let url: URL;
+    try {
+      url = new URL(req.url, 'http://' + req.headers.host);
+    } catch {
+      json(res, 400, { code: 'INVALID_COMMAND', message: 'Invalid request path.' });
+      return;
+    }
     try {
       if (url.pathname === '/healthz' && req.method === 'GET') {
         const status = runtime.status();
@@ -228,7 +235,7 @@ export function createWorkspaceService(options: {
           try {
             const result = await folderPicker({
               defaultPath: body.defaultPath,
-              allowedRepoRoots: options.allowedRepoRoots,
+              allowedRepoRoots: store.allowedRepoRoots,
             });
             json(res, 200, result);
           } finally {
@@ -337,8 +344,10 @@ export function createWorkspaceService(options: {
         }
         const interruptMatch = /^\/api\/tasks\/([^/]+)\/interrupt$/.exec(url.pathname);
         if (interruptMatch && req.method === 'POST') {
-          const body = parseRoomMessageBody(await readJsonBody(req));
-          const result = runtime.interruptTask(decodePathSegment(interruptMatch[1]), body.text);
+          const taskId = decodePathSegment(interruptMatch[1]);
+          if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
+          const body = parseInterruptBody(await readJsonBody(req));
+          const result = runtime.interruptTask(taskId, body.text);
           json(res, 200, { ...result, workspace: { ...store.snapshot(), runtime: runtime.status() } });
           return;
         }
@@ -478,6 +487,16 @@ export function createWorkspaceService(options: {
         }
         if (url.pathname === '/api/commands' && req.method === 'POST') {
           const input = await readJsonBody(req);
+          const preAction = (input as { action?: { type?: unknown; taskId?: unknown } })?.action;
+          if (preAction?.type === 'task.delete' && typeof preAction.taskId === 'string') {
+            const status = runtime.status();
+            if (
+              status.activeRuns.some(r => r.taskId === preAction.taskId) ||
+              status.activeChecks.some(c => c.taskId === preAction.taskId)
+            ) {
+              throw new DeckError('TASK_BUSY', 'Stop the active run or check before deleting this task.');
+            }
+          }
           const beforeTaskIds = new Set(store.snapshot().state.tasks.map(t => t.id));
           let snapshot = store.command(input);
           if (!snapshot.duplicate) {

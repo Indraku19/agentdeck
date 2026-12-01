@@ -1,57 +1,83 @@
 <!-- markdownlint-disable MD033 -->
-# AgentDeck
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/agentdeck-wordmark-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/agentdeck-wordmark-light.svg" />
+  <img alt="AgentDeck" src="assets/brand/agentdeck-wordmark-light.svg" width="248" />
+</picture>
 
 ![AgentDeck: Your agents work together. You set the direction. PM-led planning, parallel developers and independent review.](assets/readme/hero.svg)
 
-[Quick start](#quick-start) · [Multiple accounts](#multiple-accounts-one-team-room) · [See the workflow](#from-one-goal-to-reviewed-work) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
+[Quick start](#quick-start) · [Inside AgentDeck](#inside-agentdeck) · [See it run](#from-one-goal-to-reviewed-work) · [Workflow modes](#workflow-modes) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
 
-**Use Codex, Claude Code and Antigravity together, across multiple accounts, in one workspace.**
+**Use Codex, Claude Code, Antigravity (`agy`), and API-compatible endpoints together, across multiple accounts, in one local workspace.**
 
-AgentDeck is a local-first app that connects your provider accounts and API keys to agents with their own roles and @handles. Those agents share a Team room group chat, where you can give directions, discuss work and have a PM coordinate agents running on different providers.
-
-For example, a PM running on Codex can write an implementation brief and assign it to a developer using Antigravity. AgentDeck routes the instructions to the right agent and account, so you do not have to copy a prompt from Codex and paste it into `agy`. Follow execution on the Kanban Board, with independent review before local integration.
-
-![AgentDeck Kanban Board during the Mini Shop build, with four PM-delegated tasks, two active developers and visible dependencies.](assets/readme/board.png)
-
-*Actual AgentDeck UI from the recorded Mini Shop build: two developers running while dependent tasks wait.*
+Instead of juggling separate terminal tabs, switching logins, and copy-pasting prompts between tools, AgentDeck maps accounts and API keys to named agents with distinct roles and `@handles`. Those agents collaborate in a shared Team room, execute card-by-card on an agent-assisted Kanban board in isolated Git worktrees, and surface real diffs, checks, and handoffs before anything merges locally.
 
 AgentDeck is in active, pre-release development. The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.
 
-## Multiple accounts, one Team room
+## Inside AgentDeck
 
-If your workflow involves opening `codex`, `claude` and `agy` in separate terminals, switching account logins, or carrying prompts between sessions, AgentDeck brings those accounts into the same project. Add and verify multiple CLI accounts, or configure API-key-backed accounts, then choose which account runs each agent. You can keep several accounts from the same provider registered alongside accounts from other providers.
+Each screenshot below shows a live part of the workspace during the **Mini Shop** build (`@pm` and `@reviewer` on Codex, `@backend` and `@frontend` on Gemini).
 
-Each agent has its own @handle, role and optional model. The account supplies the provider session; it does not determine the agent's role. Agents sharing an account remain separate team members and queue behind that account's active work.
+### Team and project setup
 
-An example team could look like this:
+#### 1. Multiple accounts across providers
 
-| Agent | Provider and account | Responsibility |
-| --- | --- | --- |
-| `@pm` | Codex · account A | Turn your goal into task briefs and assign work to the developers. |
-| `@frontend` | Antigravity (`agy`) · account B | Implement the frontend work assigned by the PM. |
-| `@backend` | Claude Code · account C | Implement backend tasks alongside the frontend developer when capacity allows. |
-| `@reviewer` | Codex · account D | Review submitted work independently and request revisions or approve it. |
+Register several logins from the same provider (`gemini1`, `gemini2`) alongside other CLI providers (`codex`, `claude`) and OpenAI- or Anthropic-compatible API endpoints in one **Accounts** view. Track subscription expiry, 5-hour and weekly quota windows, token counts, and collisions without swapping global CLI profiles.
 
-Send a goal to `@pm` in Team room. In Automatic mode, the PM's validated plan creates real Board tasks, and AgentDeck dispatches each ready task through its assigned account's provider. A Codex PM can therefore hand implementation instructions to an Antigravity or Claude Code agent within AgentDeck, without a manual copy-paste step.
+![AgentDeck Accounts page showing five connected accounts across Gemini, Codex, and OpenAI-compatible APIs with live 5-hour and weekly quota bars.](assets/readme/accounts.jpg)
 
-The shared room includes recent chat context, @mentions and PM-triggered agent replies across providers. Automatic task handoffs also produce room coordination events; detailed implementation output and review evidence stay in each task's Conversation.
+#### 2. Multiple agents sharing one account
 
-You can register more accounts and agents than are currently running. Execution is limited to **two active runs globally**, shared between tasks and Team room, with **one active run per account**. Authentication, provider permissions and each account's rate limits still apply.
+An account supplies the provider session; it does not lock you into a single agent or role. Give each agent its own `@handle`, role (`PM / Orchestrator`, `Developer`, `Reviewer`, or custom), specialty, and optional model override. Several agents—such as `@pm` and `@reviewer` on `codex1` below—can run on the same account and automatically queue behind that account's active turn. Execution is bounded to **two active runs globally** and **one active run per account** so rate limits and permissions stay predictable.
 
-## Built around the work
+![AgentDeck Agents page showing four active agents with @pm and @reviewer both hosted on Codex account codex1.](assets/readme/agents.png)
 
-| Capability | What it gives you |
-| --- | --- |
-| **Multiple provider accounts** | Keep several CLI logins or API-key-backed accounts registered and assign an account to each agent. |
-| **Cross-provider group chat** | Coordinate Codex, Claude Code, Antigravity and API-backed agents in one Team room using @handles. |
-| **PM-led delegation** | Complete task briefs, acceptance criteria, file ownership and dependencies from your project goal. |
-| **Parallel development** | Up to two active executions globally, one per account, with separate Git worktrees for task work. |
-| **Independent review** | Automatic review handoffs, actionable revision feedback and approval before integration. |
-| **Human direction** | Interrupt a developer from Kanban or use `@pm` to redirect the existing plan. |
-| **Shared context** | Published project context and immutable task packets that travel with the work. |
-| **Visible evidence** | Actual code diffs, recorded checks, review decisions and account usage in one workspace. |
+#### 3. Shared, versioned project context
 
-Supported integrations include the official Gemini/Antigravity (`agy`), Claude Code (`claude`) and Codex (`codex`) CLIs, plus OpenAI-compatible and Anthropic-compatible API endpoints. Model availability depends on the selected provider and account.
+Link one or more local Git repositories and publish a **Context revision** (`Rev. 2`) that travels with every task packet. Keep the project brief, repository map, working rules, architecture decisions, live work memory, and default secret exclusions (`.env`, `.agentdeck/secrets/`, `node_modules/`) synchronized for the whole team.
+
+![AgentDeck Context page at Revision 2 showing an indexed local repository, project brief, working rules, architecture decisions, work memory, and excluded paths.](assets/readme/project-context.jpg)
+
+### Collaboration and board execution
+
+#### 4. Cross-provider Team room group chat
+
+Coordinate agents running on different providers in one **Team room** using `@all` or direct `@handles`. Agents read recent room context, debate scope directly with each other, and—when `@pm` delegates in Automatic mode—turn agreed plans into real Kanban cards with dependencies and file ownership.
+
+![AgentDeck Team room showing an @all debate between @pm, @backend, @frontend, and @reviewer alongside the live team Roster.](assets/readme/team-room.jpg)
+
+#### 5. Agent-assisted Kanban board
+
+Follow work across `Backlog → Ready → In progress → Review → Done`. In Automatic mode, AgentDeck promotes unblocked tasks, assigns isolated Git worktrees, dispatches developers across available account slots, triggers independent review, and merges verified results into the linked local repository.
+
+![AgentDeck Board view in Automatic mode showing Backlog, Ready, In progress, Review, and Done columns for Mini Shop.](assets/readme/kanban-board.png)
+
+### Per-task workspace, evidence and handoff
+
+#### 6. Structured overview per task
+
+Open any card to inspect or adjust its assigned account, agent, priority, division workflow round, file-ownership brief, dependencies, and acceptance criteria in one structured **Overview** tab.
+
+![Task AD-31 Overview tab displaying assigned account and agent, priority, division workflow status, brief, and acceptance criteria.](assets/readme/task-overview.jpg)
+
+#### 7. Dedicated agent conversation per task
+
+Keep detailed execution output out of the main Team room. Each card's **Conversation** tab records cross-provider routing (`@pm → @frontend`), runtime lifecycle events, attached Context revision and token usage (`Inspect packet`), and lets you interrupt active work or redirect `@pm` inline.
+
+![Task AD-35 Conversation tab showing @pm to @frontend instruction routing, attached context packet token usage, and the inline interruption composer.](assets/readme/task-conversation.jpg)
+
+#### 8. Per-task diffs and recorded checks
+
+Before accepting or merging work, open the **Changes** tab to verify the task's isolated branch (`agentdeck/ad-35`), modified and untracked files, redacted inline diff preview, and recorded test/check command outputs.
+
+![Task AD-35 Changes tab showing its isolated worktree branch, six changed files, and inline diff preview.](assets/readme/task-changes.jpg)
+
+#### 9. Explicit cross-agent task handoff
+
+Reassign an active or blocked task cleanly using **Hand off task**. Choose a destination agent (for example `@backend` or `@reviewer`) and review a pre-filled handoff brief—AgentDeck passes the task goal, context revision, and progress summary without ever transferring native provider history or credentials.
+
+![Hand off task modal showing destination agent selection across providers and an editable handoff context summary.](assets/readme/task-handoff.jpg)
 
 ## From one goal to reviewed work
 
@@ -60,15 +86,13 @@ Supported integrations include the official Gemini/Antigravity (`agy`), Claude C
   <img src="assets/readme/orchestration.gif" alt="Animated excerpt showing PM delegation and two concurrent developer accounts in the actual AgentDeck UI." width="960" height="540">
 </picture>
 
-1. **Set the goal.** The PM defines the work and creates the task plan.
-2. **Build in parallel.** Developers execute ready tasks in separate worktrees; dependencies determine what can start.
-3. **Review and revise.** An independent reviewer examines the implementation and sends findings back to the developer.
-4. **Verify and integrate.** After approval, a fresh recorded check and successful local integration move the task to Done.
-
-Human instructions remain part of the workflow. You can interrupt active work directly from the task Conversation or direct the PM with `@pm`.
+1. **Set the goal.** Direct `@pm` in Team room; the PM defines task briefs, acceptance criteria, file ownership, and dependencies.
+2. **Build in parallel.** Up to two developers execute ready tasks in separate worktrees while dependent tasks wait.
+3. **Review and revise.** An independent reviewer examines changes and checks, returning findings to the developer when needed.
+4. **Verify and integrate.** After approval, a fresh recorded check and clean local merge move the task to **Done**.
 
 <details>
-<summary><strong>Explore the review and verification evidence</strong></summary>
+<summary><strong>Explore review feedback and post-merge check evidence</strong></summary>
 
 ### Reviewer feedback becomes the next action
 
@@ -84,7 +108,7 @@ This example shows **35 passing tests in the generated Mini Shop project**, alon
 
 </details>
 
-These images and the animated excerpt come from an actual recorded build. See [media notes](assets/readme/README.md) for source dates and context.
+All screenshots and the animated excerpt come from real recorded builds. See [media notes](assets/readme/README.md) for asset details.
 
 ## Quick start
 
@@ -92,7 +116,7 @@ These images and the animated excerpt come from an actual recorded build. See [m
 
 - Node.js **24 or newer**, npm and Git.
 - macOS Apple Silicon for native provider/login and Finder integration testing.
-- An installed official provider CLI and an authenticated account for the CLI integration you use, or an API-compatible endpoint and API key.
+- An installed official provider CLI (`agy`, `claude`, or `codex`) with an authenticated account, or an OpenAI-/Anthropic-compatible endpoint and API key.
 - The experimental cmux CLI workflow additionally requires a separately installed [cmux](https://github.com/manaflow-ai/cmux).
 
 Clone the repository using an account with access, then install and start the development servers:
@@ -117,32 +141,29 @@ Open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The application service
 
 ### Create your first project
 
-1. Add or verify your provider accounts using their official authentication flow, or configure API endpoints and keys. You can register multiple accounts from the same provider and mix them with other providers.
-2. Create a project and link a local Git repository with a clean working tree and a real default check command, such as `npm test`.
-3. Configure a PM/orchestrator, implementation developers and an independent reviewer, each with an @handle and host account. For example, use Codex for the PM, Antigravity for frontend work and Claude Code for backend work. Different accounts allow parallel execution; agents sharing an account queue behind its active work.
-4. Publish project context describing the goal, architecture, file boundaries and acceptance expectations.
-5. Select **Automatic**, then give the PM a goal in Team room, such as `@pm Build the contact page. Assign the UI to @frontend and the API to @backend.` Use handles from your own roster. The PM creates the task plan and AgentDeck routes the briefs to the assigned agents; inspect the resulting tasks on the Board.
-6. Follow implementation, review, checks and local integration. Use the task Conversation for instructions or `@pm` directions.
+1. Register and verify your provider accounts or API endpoints in **Accounts**.
+2. Create a project and link a clean local Git repository with a default check command such as `npm test`.
+3. Configure your `@pm`, `@developer`, and `@reviewer` agents in **Agents** and assign their host accounts.
+4. Publish your initial **Context** revision describing the project brief, rules, and architecture decisions.
+5. Switch the Board to **Automatic**, give `@pm` a goal in **Team room** (such as `@pm Build the contact page. Assign the UI to @frontend and the API to @backend.`), and follow execution from **Board** and each task drawer.
 
-Automatic mode commits and merges approved changes **into the linked local repository**. Publishing or pushing that repository to a remote is a separate action. See the [autonomous division guide](docs/autonomous-division.md) for the full protocol, blockers and recovery behavior.
+Automatic mode commits and merges approved changes **into the linked local repository**. Pushing to a remote remains an explicit user action. See the [autonomous division guide](docs/autonomous-division.md) for the full protocol, blockers, and recovery behavior.
 
 ## Workflow modes
 
 | Mode | How work moves |
 | --- | --- |
-| Manual workflow | The user directs task progression and execution. |
-| Plan & approve | Review a plan and explicitly dispatch ready work. |
-| Automatic | PM delegation, dependency-aware scheduling, independent review, fresh checks and local integration are coordinated by the runtime. |
+| Manual workflow | You direct task progression and execution card by card. |
+| Plan & approve | Review a generated plan and explicitly dispatch ready work. |
+| Automatic | PM delegation, dependency-aware scheduling, independent review, fresh checks, and local integration run automatically. |
 
-Missing reviewers, failed checks, stale decisions, dirty linked repositories and merge conflicts remain visible as blockers. A successful provider process alone is not acceptance evidence.
+Missing reviewers, failed checks, stale decisions, dirty linked repositories, and merge conflicts stay visible as blockers. A successful provider exit alone is never treated as acceptance evidence.
 
 ## Local data and operational boundaries
 
-Workspace state is stored in `.agentdeck/workspace.db`; the experimental CLI uses a separate metadata database. Profiles, local API-key files and task worktrees also live under the data directory. Treat this directory as private and keep it out of commits and support attachments.
+Workspace state is stored in `.agentdeck/workspace.db`; the experimental CLI uses a separate metadata database. Profiles, local API-key files, and task worktrees also live under the data directory. Treat `.agentdeck/` as private and keep it out of commits and support attachments.
 
-Workspace storage is local. Agent execution sends prompts and selected repository context to the configured provider. Git worktrees and profile directories organize work; processes running as the same OS user retain that user's filesystem and credential-store access. In particular, separate profile directories do not prove macOS Keychain identity isolation.
-
-Rate limits remain attached to the affected account. AgentDeck does not automatically rotate accounts to bypass limits. Use official provider installations and follow the terms applicable to your account.
+Agent execution sends prompts and selected repository context to the configured provider. Git worktrees and profile directories isolate workspace tasks cleanly, though processes running as the same OS user retain that user's filesystem and credential-store access (separate profile directories do not prove macOS Keychain isolation). Rate limits remain attached to the affected account—AgentDeck does not rotate accounts automatically to bypass limits.
 
 Optional service configuration:
 
@@ -162,27 +183,27 @@ npm run build
 npm test
 ```
 
-The repository's GitHub `Checks / verify` job runs dependency installation, build and tests. These checks use local fixtures and test doubles; live provider execution needs separate, explicitly authorized validation. See [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
+The repository's GitHub `Checks / verify` job runs dependency installation, build, and tests using local fixtures and test doubles; live provider execution requires separate, explicitly authorized validation. See [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
 
 ## Documentation and community
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Current modules, storage and execution boundaries. |
+| [Architecture](docs/architecture.md) | Current modules, storage, and execution boundaries. |
 | [Autonomous division](docs/autonomous-division.md) | PM/developer/reviewer coordination and decision protocol. |
 | [Testing](docs/testing.md) | Automated checks and focused manual verification. |
 | [Experimental CLI testing](docs/manual-testing.md) | Separate cmux/session-manager workflow. |
-| [Contributing](CONTRIBUTING.md) | Setup, issue triage and pull requests. |
+| [Contributing](CONTRIBUTING.md) | Setup, issue triage, and pull requests. |
 | [Reviewing](REVIEWING.md) | Repository PR review responsibilities and evidence. |
 | [Commenting](COMMENTING.md) | Actionable issue and PR comments, including AI-assisted reviews. |
 | [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and reporting. |
 | [Security](SECURITY.md) | Vulnerability disclosure and sensitive-data handling. |
-| [Support](SUPPORT.md) | Questions, bug reports and troubleshooting. |
-| [Governance](GOVERNANCE.md) / [Maintainers](MAINTAINERS.md) | Decisions, ownership and contact routes. |
+| [Support](SUPPORT.md) | Questions, bug reports, and troubleshooting. |
+| [Governance](GOVERNANCE.md) / [Maintainers](MAINTAINERS.md) | Decisions, ownership, and contact routes. |
 | [Changelog](CHANGELOG.md) | Unreleased work and release-history policy. |
 | [Credits](CREDITS.md) | Dependencies and research acknowledgments. |
 
-The [PRD](docs/PRD.md), [technical specification](docs/technical-specification.md), [roadmap](docs/roadmap.md) and [Phase 0 research](docs/research/phase-0.md) preserve planning context. Historical plans can predate the current implementation; use source, tests and the current workflow documentation when assessing shipped behavior.
+The [PRD](docs/PRD.md), [technical specification](docs/technical-specification.md), [roadmap](docs/roadmap.md), and [Phase 0 research](docs/research/phase-0.md) preserve planning context; use source, tests, and current workflow docs when assessing shipped behavior.
 
 ## License
 

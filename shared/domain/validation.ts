@@ -199,7 +199,8 @@ export function isState(value: unknown): value is State {
           (t.automation.verdict === undefined || t.automation.verdict === "approve") &&
           (t.automation.summary === undefined || typeof t.automation.summary === "string") &&
           (t.automation.worktreeFingerprint === undefined || /^[a-f0-9]{64}$/.test(t.automation.worktreeFingerprint)) &&
-          (t.automation.integratedCommit === undefined || /^[a-f0-9]{40,64}$/.test(t.automation.integratedCommit)))) &&
+          (t.automation.integratedCommit === undefined || /^[a-f0-9]{40,64}$/.test(t.automation.integratedCommit)) &&
+          (t.automation.checksBaseline === undefined || (Number.isSafeInteger(t.automation.checksBaseline) && t.automation.checksBaseline >= 0)))) &&
         columns.includes(t.status) &&
         Array.isArray(t.tags) &&
         t.tags.every((x) => typeof x === "string") &&

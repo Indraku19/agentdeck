@@ -185,3 +185,15 @@ test("agent replies resolve @handle even when agent.id differs from agent.handle
   };
   assert.equal(resolveMessageHeading(replyMsg, task, accounts, agents), "@frontend");
 });
+
+test("generic Runtime event system messages do not retroactively append current task agent", () => {
+  const task = makeTask({ agentId: "agent-fe" });
+  const eventMsg: Message = {
+    id: "m4",
+    role: "system",
+    text: "Developer submitted to Review",
+    revision: 2,
+    time: "2026-12-02T02:56:00.000Z",
+  };
+  assert.equal(resolveMessageHeading(eventMsg, task, accounts, agents), "Runtime event");
+});

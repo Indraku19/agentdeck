@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { transitionError } from '../../shared/domain/transitions.ts';
 import { DeckError } from '../core/errors.ts';
 import type { RoomMessage, WorkspaceCommand } from '../../shared/types/commands.ts';
 import type { Task, TaskAutomation, WorkspaceAgent } from '../../shared/types/workspace.ts';
@@ -22,14 +23,13 @@ export class AutonomyCoordinator {
   constructor(h: Hooks) { this.h = h; }
   private task(id: string) { return this.h.store.snapshot().state.tasks.find(t => t.id === id); }
   private active(task: Task) { return this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode === 'Automatic'; }
-  private command(action: WorkspaceCommand) {
+  private command(action: WorkspaceCommand, authorAgentId?: string | null) {
     const result = this.h.store.command({ id: randomUUID(), baseVersion: this.h.store.snapshot().version, action });
     this.h.changed(result.version);
-    if (action.type === 'instruction.queue') {
+    if (action.type === 'instruction.queue' && authorAgentId !== undefined) {
       const task = result.state.tasks.find(t => t.id === action.taskId);
-      const author = result.state.agents.find(a => a.active && a.role === (task?.automation?.phase === 'revising' ? 'reviewer' : 'orchestrator'));
       const message = task?.messages.at(-1);
-      if (author && message) this.h.changed(this.h.store.attributeInstruction(action.taskId, message.id, author.id));
+      if (message) this.h.changed(this.h.store.attributeInstruction(action.taskId, message.id, authorAgentId));
     }
     return result;
   }
@@ -99,7 +99,7 @@ export class AutonomyCoordinator {
         const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
         if (!agent?.active || agent.role !== 'reviewer' || agent.accountId !== task.account || agent.id !== task.automation.reviewerAgentId || agent.id === task.automation.developerAgentId) throw new Error('Independent reviewer required.');
         if (worktreeFingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed after submission. The developer must resubmit before independent approval.');
-        if (decision.action === 'revise') { this.revise(task, decision.summary); return; }
+        if (decision.action === 'revise') { this.revise(task, decision.summary, task.automation.reviewerAgentId); return; }
         if (decision.action !== 'approve') throw new Error('Reviewer must approve or request revisions.');
         this.update(task, { phase: 'checking', verdict: 'approve', summary: decision.summary }, `Reviewer approved: ${decision.summary}`, { resetChecks: true });
       } else {
@@ -118,32 +118,36 @@ export class AutonomyCoordinator {
     if (!task?.automation || !this.active(task) || task.automation.generation !== generation || task.automation.phase !== 'checking') return;
     try {
       if (worktreeFingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed during verification. Previous check/review is superseded.');
-      if (!passed) { this.revise(task, 'Recorded checks failed. Inspect the latest check output, fix the failure and resubmit.'); return; }
+      if (!passed) { this.revise(task, 'Recorded checks failed. Inspect the latest check output, fix the failure and resubmit.', null); return; }
       if (task.automation.verdict === 'approve') {
+        const moveErr = transitionError(task, 'Done', this.h.store.snapshot().state.tasks);
+        if (moveErr) throw new Error(moveErr);
         const commit = integrateReviewedTask(task);
         this.update(task, { phase: 'approved', integratedCommit: commit }, 'Independent review and fresh checks passed. Reviewed changes integrated.');
         this.command({ type: 'task.move', taskId, status: 'Done' });
         this.announce(task.project, `${task.id} is Done after independent review, passing checks and Git integration.`, [task.id]);
       } else {
-        const reviewer = this.h.store.snapshot().state.agents.find(a => a.id === task.automation!.reviewerAgentId && a.active && a.role === 'reviewer');
+        const snap = this.h.store.snapshot();
+        const reviewer = snap.state.agents.find(a => a.id === task.automation!.reviewerAgentId && a.active && a.role === 'reviewer');
         if (!reviewer) throw new Error('Assigned reviewer is unavailable.');
-        this.update(task, { phase: 'reviewing', round: task.automation.round + 1 }, `Automatic handoff to @${reviewer.handle} for independent review.`, { reviewAssignment: reviewer.id });
-        this.command({ type: 'instruction.queue', taskId, text: `Review ${task.title}. Inspect the real Git diff, read acceptance criteria and check output. Approve or request actionable revisions using your Board decision. Developer summary: ${task.automation.summary ?? ''}` });
+        const pm = snap.state.agents.find(a => a.active && a.role === 'orchestrator');
+        this.update(task, { phase: 'reviewing' }, `Automatic handoff to @${reviewer.handle} for independent review.`, { reviewAssignment: reviewer.id });
+        this.command({ type: 'instruction.queue', taskId, text: `Review ${task.title}. Inspect the real Git diff, read acceptance criteria and check output. Approve or request actionable revisions using your Board decision. Developer summary: ${task.automation.summary ?? ''}` }, pm?.id ?? null);
         this.announce(task.project, `${task.id} entered Review and was handed to @${reviewer.handle}.`, [task.id]);
         this.pumpReviews();
       }
     } catch (error) { this.block(this.task(taskId) ?? task, error instanceof Error ? error.message : 'Review failed.'); }
   }
-  private revise(task: Task, summary: string) {
+  private revise(task: Task, summary: string, authorAgentId: string | null = null) {
     const meta = task.automation!;
     if (meta.round >= 3) { this.block(task, `Revision limit reached. PM attention needed: ${summary}`); return; }
-    const developer = this.h.store.snapshot().state.agents.find(a => a.id === meta.developerAgentId && a.active);
+    const developer = this.h.store.snapshot().state.agents.find(a => a.id === meta.developerAgentId && a.active && ['developer', 'custom'].includes(a.role));
     if (!developer) { this.block(task, 'Assigned developer is unavailable.'); return; }
     if (task.agentId !== developer.id) this.command({ type: 'handoff.approve', taskId: task.id, agentId: developer.id, text: summary });
     else if (task.status === 'Review') this.command({ type: 'task.move', taskId: task.id, status: 'Ready' });
     const fresh = this.task(task.id)!;
     this.update(fresh, { phase: 'revising', round: meta.round + 1, generation: meta.generation + 1, verdict: undefined, worktreeFingerprint: undefined, summary }, `Revision requested for @${developer.handle}: ${summary}`, { resetChecks: true });
-    this.command({ type: 'instruction.queue', taskId: task.id, text: `Revise this task based on reviewer/check feedback: ${summary}. Run checks and resubmit for independent review.` });
+    this.command({ type: 'instruction.queue', taskId: task.id, text: `Revise this task based on reviewer/check feedback: ${summary}. Run checks and resubmit for independent review.` }, authorAgentId);
     this.announce(task.project, `${task.id} returned to @${developer.handle} for revision: ${summary}`, [task.id]);
   }
   block(task: Task, summary: string) {
@@ -151,11 +155,19 @@ export class AutonomyCoordinator {
     this.update(task, { phase: 'blocked', summary }, summary);
     this.announce(task.project, `${task.id} needs PM/human attention: ${summary}`, [task.id]);
   }
-  resume() {
+  resume(projectId?: string) {
     for (const task of this.h.store.snapshot().state.tasks) {
+      if (projectId && task.project !== projectId) continue;
       if (!task.automation || !this.active(task) || task.blocked || task.status === 'Done') continue;
       if (task.automation.phase === 'checking') this.pendingChecks.add(task.id);
-      if (task.automation.phase === 'reviewing' && !task.messages.some(m => ['queued', 'running'].includes(m.delivery ?? ''))) this.command({ type: 'instruction.queue', taskId: task.id, text: 'Resume independent review after service restart. Inspect the real diff and submit approve/revise.' });
+      const lastDelivery = task.messages.at(-1)?.delivery;
+      if (
+        task.automation.phase === 'reviewing' &&
+        !task.messages.some(m => ['queued', 'running'].includes(m.delivery ?? '')) &&
+        !['cancelled', 'failed'].includes(lastDelivery ?? '')
+      ) {
+        this.command({ type: 'instruction.queue', taskId: task.id, text: 'Resume independent review after service restart. Inspect the real diff and submit approve/revise.' }, null);
+      }
     }
     this.pumpReviews();
   }

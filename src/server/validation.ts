@@ -155,6 +155,11 @@ export function parseRoomMessageBody(input: unknown): { text: string; autoDelega
     ...(typeof data.autoDelegate === 'boolean' ? { autoDelegate: data.autoDelegate } : {}),
   };
 }
+export function parseInterruptBody(input: unknown): { text: string } {
+  const data = object(input);
+  keys(data, ['text']);
+  return { text: text(data.text, 16000) };
+}
 export function parseRoomDelegateBody(input: unknown): { goal: string; autoDelegate?: boolean } {
   const data = object(input);
   keys(data, ['goal', 'autoDelegate']);
@@ -570,9 +575,20 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'taskId', 'status']);
       if (!columns.includes(data.status as never)) invalid();
       return { type, taskId: text(data.taskId, 80), status: data.status as import('../../shared/types/workspace.ts').Status };
-    case 'task.delete':
-      keys(data, ['type', 'taskId']);
-      return { type, taskId: text(data.taskId, 80) };
+    case 'task.delete': {
+      keys(data, ['type', 'taskId', 'removeWorktree', 'forceWorktree']);
+      if ('removeWorktree' in data && typeof data.removeWorktree !== 'boolean') invalid();
+      if ('forceWorktree' in data && typeof data.forceWorktree !== 'boolean') invalid();
+      if (data.forceWorktree === true && !data.removeWorktree) {
+        invalid('forceWorktree requires removeWorktree.');
+      }
+      return {
+        type,
+        taskId: text(data.taskId, 80),
+        ...(typeof data.removeWorktree === 'boolean' ? { removeWorktree: data.removeWorktree } : {}),
+        ...(typeof data.forceWorktree === 'boolean' ? { forceWorktree: data.forceWorktree } : {}),
+      };
+    }
     case 'task.blocker':
       keys(data, ['type', 'taskId', 'blocked']);
       if (typeof data.blocked !== 'boolean') invalid();

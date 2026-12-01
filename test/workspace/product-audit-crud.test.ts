@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -269,6 +270,149 @@ test('handoff.approve accepts destination agentId, updates task agentId and acco
     assert.equal(updated.account, agentB.accountId);
     assert.equal(updated.messages.at(-1)!.targetAgentId, agentB.id);
     assert.match(updated.messages.at(-1)!.text, new RegExp(`@${agentB.handle}`));
+
+    // Active In progress task blocks agent.delete and running dispatch blocks task.move
+    for (const activeTask of snap.state.tasks.filter((t) => t.status === 'In progress')) {
+      snap = await client.command(snap.version, { type: 'task.move', taskId: activeTask.id, status: 'Ready' });
+    }
+    snap = await client.command(snap.version, { type: 'account.auth.set', accountId: agentB.accountId, authState: 'user-confirmed' });
+    snap = await client.command(snap.version, { type: 'task.move', taskId: updated.id, status: 'Ready' });
+    snap = await client.command(snap.version, { type: 'task.move', taskId: updated.id, status: 'In progress' });
+    const busyAgentDel = await client.commandRaw(snap.version, { type: 'agent.delete', agentId: agentB.id });
+    assert.equal(busyAgentDel.status, 409);
+    assert.equal(busyAgentDel.body.code, 'ACCOUNT_IN_USE');
+
+    snap = await client.command(snap.version, { type: 'instruction.queue', taskId: updated.id, text: 'Run check' });
+    const msgId = snap.state.tasks.find((t) => t.id === updated.id)!.messages.at(-1)!.id;
+    service.store.markDispatchRunning(msgId, updated.id, new Date().toISOString());
+    const runningSnap = service.store.snapshot();
+    const moveRunning = await client.commandRaw(runningSnap.version, { type: 'task.move', taskId: updated.id, status: 'Ready' });
+    assert.equal(moveRunning.status, 409);
+    assert.equal(moveRunning.body.code, 'TASK_BUSY');
+  } finally {
+    await service.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task.delete optionally removes clean or dirty worktrees safely and validates flags', async () => {
+  const root = makeTempRoot('agentdeck-delete-wt-');
+  const repoDir = join(root, 'repo');
+  const dataRoot = join(root, 'data');
+  mkdirSync(repoDir, { recursive: true });
+  execFileSync('git', ['init'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir });
+  writeFileSync(join(repoDir, 'README.md'), '# Repo\n');
+  execFileSync('git', ['add', 'README.md'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+  let { service, origin } = await startService(dataRoot);
+  try {
+    const client = new Client(origin);
+    await client.login();
+    let snap = await client.workspace();
+
+    snap = await client.command(snap.version, {
+      type: 'project.create',
+      name: 'Delete Test Project',
+      description: 'Test worktree cleanup on delete',
+      repositories: [{ name: 'app', path: repoDir, checkCommand: 'npm test' }],
+    });
+    const proj = snap.state.projects.find((item) => item.name === 'Delete Test Project')!;
+
+    // 1. Validation rejects forceWorktree without removeWorktree
+    snap = await client.command(snap.version, {
+      type: 'task.create',
+      project: proj.id,
+      title: 'Dirty worktree task',
+      repo: 'app',
+      account: 'personal',
+    });
+    const dirtyTask = snap.state.tasks.find((t) => t.title === 'Dirty worktree task')!;
+    const invalidFlagRes = await client.commandRaw(snap.version, {
+      type: 'task.delete',
+      taskId: dirtyTask.id,
+      forceWorktree: true,
+    });
+    assert.equal(invalidFlagRes.status, 400);
+    assert.equal(invalidFlagRes.body.code, 'INVALID_COMMAND');
+
+    // Create worktree for dirtyTask and make an uncommitted change
+    snap = await client.command(snap.version, { type: 'task.worktree.create', taskId: dirtyTask.id });
+    const dirtyWtPath = snap.state.tasks.find((t) => t.id === dirtyTask.id)!.worktree!.path;
+    assert.equal(existsSync(dirtyWtPath), true);
+    writeFileSync(join(dirtyWtPath, 'uncommitted.txt'), 'wip\n');
+
+    // Dependent task referencing dirtyTask
+    snap = await client.command(snap.version, {
+      type: 'task.create',
+      project: proj.id,
+      title: 'Dependent after dirty task',
+      repo: 'app',
+      account: 'personal',
+      dependencies: [dirtyTask.id],
+    });
+    const depTask = snap.state.tasks.find((t) => t.title === 'Dependent after dirty task')!;
+
+    // 2. Delete without removeWorktree -> 409 WORKTREE_ACTIVE
+    const activeWtRes = await client.commandRaw(snap.version, {
+      type: 'task.delete',
+      taskId: dirtyTask.id,
+    });
+    assert.equal(activeWtRes.status, 409);
+    assert.equal(activeWtRes.body.code, 'WORKTREE_ACTIVE');
+
+    // 3. Delete with removeWorktree: true on dirty worktree -> 409 WORKTREE_DIRTY (task & worktree preserved)
+    const dirtyRes = await client.commandRaw(snap.version, {
+      type: 'task.delete',
+      taskId: dirtyTask.id,
+      removeWorktree: true,
+    });
+    assert.equal(dirtyRes.status, 409);
+    assert.equal(dirtyRes.body.code, 'WORKTREE_DIRTY');
+    assert.equal(existsSync(dirtyWtPath), true);
+
+    // 4. Delete with removeWorktree: true, forceWorktree: true -> removes worktree + task + dependency
+    snap = await client.command(snap.version, {
+      type: 'task.delete',
+      taskId: dirtyTask.id,
+      removeWorktree: true,
+      forceWorktree: true,
+    });
+    assert.equal(existsSync(dirtyWtPath), false);
+    assert.equal(snap.state.tasks.some((t) => t.id === dirtyTask.id), false);
+    assert.deepEqual(snap.state.tasks.find((t) => t.id === depTask.id)!.dependencies, []);
+
+    // 5. Clean worktree task deletes cleanly with removeWorktree: true (no forceWorktree needed)
+    snap = await client.command(snap.version, {
+      type: 'task.create',
+      project: proj.id,
+      title: 'Clean worktree task',
+      repo: 'app',
+      account: 'personal',
+    });
+    const cleanTask = snap.state.tasks.find((t) => t.title === 'Clean worktree task')!;
+    snap = await client.command(snap.version, { type: 'task.worktree.create', taskId: cleanTask.id });
+    const cleanWtPath = snap.state.tasks.find((t) => t.id === cleanTask.id)!.worktree!.path;
+    assert.equal(existsSync(cleanWtPath), true);
+
+    snap = await client.command(snap.version, {
+      type: 'task.delete',
+      taskId: cleanTask.id,
+      removeWorktree: true,
+    });
+    assert.equal(existsSync(cleanWtPath), false);
+    assert.equal(snap.state.tasks.some((t) => t.id === cleanTask.id), false);
+
+    // Verify persistence across service restart
+    await service.close();
+    ({ service, origin } = await startService(dataRoot));
+    const client2 = new Client(origin);
+    await client2.login();
+    const restarted = await client2.workspace();
+    assert.equal(restarted.state.tasks.some((t) => t.id === dirtyTask.id), false);
+    assert.equal(restarted.state.tasks.some((t) => t.id === cleanTask.id), false);
   } finally {
     await service.close();
     rmSync(root, { recursive: true, force: true });

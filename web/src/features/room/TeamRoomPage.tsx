@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import {
   LoaderCircle,
@@ -87,6 +88,18 @@ export function TeamRoomPage({
   onManageAgents: () => void;
   onToast: (message: string) => void;
 }) {
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+
+  useEffect(() => {
+    setMentionIdx(0);
+    setMentionDismissed(false);
+  }, [mentionPrefix, mentionSuggestions.length]);
+
+  const showSuggestions = !mentionDismissed && mentionPrefix !== null && mentionSuggestions.length > 0;
+  const activeMentionIndex = mentionSuggestions.length > 0 ? Math.min(mentionIdx, mentionSuggestions.length - 1) : 0;
+
   return (
     <div className="team-room-shell">
       <div className="room-main">
@@ -133,19 +146,40 @@ export function TeamRoomPage({
               </button>
             )}
             {roomMessages.length > 0 && (
-              <button
-                className="button subtle sm"
-                disabled={saving}
-                onClick={async () => {
-                  const ok = await onClearRoomMessages(projectId);
-                  if (ok) {
-                    onToast("Messages cleared.");
-                  }
-                }}
-              >
-                <Trash2 size={13} />
-                Clear
-              </button>
+              confirmClear ? (
+                <div style={{ display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="button danger sm"
+                    disabled={saving}
+                    onClick={async () => {
+                      const ok = await onClearRoomMessages(projectId);
+                      setConfirmClear(false);
+                      if (ok) onToast("Messages cleared.");
+                    }}
+                  >
+                    Confirm clear
+                  </button>
+                  <button
+                    type="button"
+                    className="button subtle sm"
+                    disabled={saving}
+                    onClick={() => setConfirmClear(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="button subtle sm"
+                  disabled={saving}
+                  onClick={() => setConfirmClear(true)}
+                >
+                  <Trash2 size={13} />
+                  Clear
+                </button>
+              )
             )}
           </div>
         </header>
@@ -164,11 +198,12 @@ export function TeamRoomPage({
               <p>Tag @pm to delegate or greet the team.</p>
               <div className="room-empty-actions">
                 <button
+                  type="button"
                   className="button primary"
                   disabled={roomSending}
                   onClick={() =>
                     void onSendRoomMessage(
-                      "Hello everyone! Please introduce your role and focus for this project.",
+                      "@all Hello everyone! Please introduce your role and focus for this project.",
                       false,
                     )
                   }
@@ -195,7 +230,7 @@ export function TeamRoomPage({
               m.delivery === "completed" &&
               (!m.delegatedTaskIds || m.delegatedTaskIds.length === 0) &&
               m.mentions.some((h) =>
-                activeAgents.some((a) => a.handle === h && a.role !== "orchestrator"),
+                activeAgents.some((a) => a.handle === h && ["developer", "custom"].includes(a.role)),
               );
             const deliveryBadge =
               m.delivery === "queued" ? (
@@ -335,13 +370,15 @@ export function TeamRoomPage({
               </button>
             ))}
           </div>
-          {mentionPrefix !== null && mentionSuggestions.length > 0 && (
+          {showSuggestions && (
             <div className="room-autocomplete" role="listbox" aria-label="Mention suggestions">
-              {mentionSuggestions.map((item) => (
+              {mentionSuggestions.map((item, idx) => (
                 <button
                   key={item.id}
                   type="button"
-                  className="room-autocomplete-item"
+                  role="option"
+                  aria-selected={idx === activeMentionIndex}
+                  className={`room-autocomplete-item ${idx === activeMentionIndex ? "is-active" : ""}`}
                   onClick={() => onInsertMention(item.handle)}
                 >
                   <span className="agent-handle-tag">@{item.handle}</span>
@@ -359,10 +396,29 @@ export function TeamRoomPage({
             onChange={(e) => onSetRoomInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
-              if (e.key === "Tab" && mentionSuggestions.length > 0) {
-                e.preventDefault();
-                onInsertMention(mentionSuggestions[0].handle);
-              } else if (e.key === "Enter" && !e.shiftKey) {
+              if (showSuggestions) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIdx((prev) => (prev + 1) % mentionSuggestions.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIdx((prev) => (prev - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMentionDismissed(true);
+                  return;
+                }
+                if (e.key === "Tab") {
+                  e.preventDefault();
+                  onInsertMention(mentionSuggestions[activeMentionIndex].handle);
+                  return;
+                }
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void onSendRoomMessage();
               }
@@ -370,8 +426,8 @@ export function TeamRoomPage({
           />
           <div className="composer-footer">
             <span>
-              {mentionSuggestions.length > 0
-                ? "Tab to complete · Enter to send · Shift+↵ new line"
+              {showSuggestions
+                ? "↑/↓ choose · Tab to complete · Esc dismiss · Enter to send"
                 : "Enter to send · Shift+↵ new line · @ to mention"}
             </span>
             <button

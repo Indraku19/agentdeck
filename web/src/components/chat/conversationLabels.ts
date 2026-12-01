@@ -51,10 +51,12 @@ export function resolveMessageTargetLabel(
     }
   }
 
-  if (task.agentId) {
-    const taskAgent = agentsList.find((a) => a.id === task.agentId);
-    if (taskAgent && (!message.account || taskAgent.accountId === message.account)) {
-      return `@${taskAgent.handle}`;
+  if (message.role !== "system" || message.authorAgentId || message.delivery === "context-approved") {
+    if (task.agentId) {
+      const taskAgent = agentsList.find((a) => a.id === task.agentId);
+      if (taskAgent && (!message.account || taskAgent.accountId === message.account)) {
+        return `@${taskAgent.handle}`;
+      }
     }
   }
 

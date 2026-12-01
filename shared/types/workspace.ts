@@ -182,6 +182,7 @@ export type TaskAutomation = {
   summary?: string;
   integratedCommit?: string;
   worktreeFingerprint?: string;
+  checksBaseline?: number;
 };
 
 export type Task = {

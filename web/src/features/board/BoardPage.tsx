@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { columns } from "../../model";
 import type {
   AccountProfile,
+  ActiveCheckSummary,
   ActiveRunSummary,
   Project,
   Status,
@@ -37,6 +38,7 @@ export function BoardPage({
   filtered,
   selected,
   activeRuns,
+  activeChecks,
   activeChecksCount,
   currentWorkflowMode,
   isSchedulerActive,
@@ -56,6 +58,7 @@ export function BoardPage({
   onNewTask,
   onOpenTask,
   onMoveTask,
+  onDeleteTask,
   onExecute,
   onPauseScheduler,
   onStartScheduler,
@@ -77,6 +80,7 @@ export function BoardPage({
   filtered: Task[];
   selected: string | null;
   activeRuns: ActiveRunSummary[];
+  activeChecks: ActiveCheckSummary[];
   activeChecksCount: number;
   currentWorkflowMode: WorkflowMode;
   isSchedulerActive: boolean;
@@ -96,6 +100,7 @@ export function BoardPage({
   onNewTask: () => void;
   onOpenTask: (taskId: string) => void;
   onMoveTask: (task: Task, to: Status) => Promise<void>;
+  onDeleteTask: (task: Task) => void;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onPauseScheduler: (projectId: string) => Promise<boolean>;
   onStartScheduler: (projectId: string) => Promise<WorkflowStepResult | null>;
@@ -256,6 +261,7 @@ export function BoardPage({
                       accountsList={accounts}
                       agentsList={agents}
                       isRunning={activeRuns.some((r) => r.taskId === task.id)}
+                      isCheckRunning={activeChecks.some((c) => c.taskId === task.id)}
                       unresolvedDependencies={task.dependencies.filter(
                         (dep) =>
                           allTasks.find((t) => t.id === dep)?.status !== "Done",
@@ -264,6 +270,7 @@ export function BoardPage({
                       onOpen={() => onOpenTask(task.id)}
                       onDrag={(value) => setDragged(value)}
                       onMove={(to) => void onMoveTask(task, to)}
+                      onDelete={() => onDeleteTask(task)}
                     />
                   ))}
                 {!filtered.some((t) => t.status === column) && (

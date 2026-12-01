@@ -3,11 +3,11 @@ import type { ReactNode } from "react";
 import {
   Check,
   ChevronsUpDown,
-  Layers,
   Plus,
   Search,
 } from "lucide-react";
 import type { Page, Project, Task } from "../../model";
+import { AgentDeckLogo } from "../common/BrandMark";
 
 const projectPages: Page[] = [
   "Team room",
@@ -79,9 +79,11 @@ export function Sidebar({
         title="AgentDeck workspace"
       >
         <span className="brand-mark">
-          <Layers size={15} />
+          <AgentDeckLogo size={26} variant="tile" />
         </span>
-        <span>AgentDeck</span>
+        <span className="brand-wordmark">
+          Agent<span className="brand-wordmark-deck">Deck</span>
+        </span>
         <span className="brand-meta">local</span>
       </button>
 
@@ -125,11 +127,13 @@ export function Sidebar({
         {switcherOpen && (
           <div
             className="project-switcher-menu"
-            role="listbox"
-            aria-label="Switch project"
           >
             <div className="project-switcher-menu-head">Switch project</div>
-            <div className="project-switcher-list">
+            <div
+              className="project-switcher-list"
+              role="listbox"
+              aria-label="Switch project"
+            >
               {projects.map((item) => {
                 const isSelected = item.id === activeProjectId;
                 return (
@@ -179,6 +183,7 @@ export function Sidebar({
           <button
             key={item}
             className={`nav-link ${page === item ? "active" : ""}`}
+            aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
             title={item}
           >
@@ -204,6 +209,7 @@ export function Sidebar({
           <button
             key={item}
             className={`nav-link ${page === item ? "active" : ""}`}
+            aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
             title={item === "Agent presets" ? "Agents" : item}
           >

@@ -321,12 +321,14 @@ export function ContextPage({
             <div className="indexed-repo-list">
               {projectIndex.repositories.map((repo) => (
                 <section className="knowledge-card" key={repo.repo}>
-                  <span className="knowledge-icon">
-                    <FolderGit2 />
-                  </span>
-                  <span className="meta-tag">
-                    {repo.branch} · {repo.headSha ?? "unborn"}
-                  </span>
+                  <div className="knowledge-card-head">
+                    <span className="knowledge-icon">
+                      <FolderGit2 />
+                    </span>
+                    <span className="meta-tag" title={`${repo.branch} · ${repo.headSha ?? "unborn"}`}>
+                      {repo.branch} · {repo.headSha ?? "unborn"}
+                    </span>
+                  </div>
                   <h3>{repo.repo}</h3>
                   <p>
                     {repo.files.length} files

@@ -496,9 +496,41 @@ export class WorkspaceStore {
         if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
         if (!task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Task does not have an active worktree.');
         removeTaskWorktree({ dataRoot: this.root, repoPath: task.worktree.repoPath, worktreePath: task.worktree.path, force: action.force });
+      } else if (action.type === 'task.delete') {
+        const task = current.state.tasks.find(t => t.id === action.taskId);
+        if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+        if (
+          task.status === 'In progress' ||
+          task.messages.some(m => m.delivery === 'queued' || m.delivery === 'running') ||
+          this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state IN ('queued','dispatching','running')").get(action.taskId)
+        ) {
+          throw new DeckError(
+            'TASK_BUSY',
+            'Move the task out of In progress and cancel queued instructions before deleting it.',
+          );
+        }
+        if (this.db.prepare("SELECT id FROM workspace_check_runs WHERE task_id=? AND status='running'").get(action.taskId)) {
+          throw new DeckError('TASK_BUSY', 'Wait for or stop the running check before deleting this task.');
+        }
+        if (action.removeWorktree && task.worktree?.path) {
+          removeTaskWorktree({
+            dataRoot: this.root,
+            repoPath: task.worktree.repoPath,
+            worktreePath: task.worktree.path,
+            force: action.forceWorktree,
+          });
+          runtimeContext.worktreeRemoved = true;
+        }
       }
 
       const { state, effects } = applyCommand(current.state, action, request.id, runtimeContext);
+      if (action.type === 'handoff.approve' || action.type === 'task.move') {
+        const prevTask = current.state.tasks.find(t => t.id === action.taskId);
+        const nextTask = state.tasks.find(t => t.id === action.taskId);
+        if (nextTask?.automation && nextTask.checks === 0 && (prevTask?.checks !== 0 || nextTask.automation.checksBaseline === undefined)) {
+          nextTask.automation.checksBaseline = this.countPassedChecks(nextTask.id);
+        }
+      }
       if (effects.createdProfileId) {
         prepareProfile(this.root, effects.createdProfileId);
       }
@@ -569,13 +601,19 @@ export class WorkspaceStore {
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
   }
 
-  attributeInstruction(taskId: string, instructionId: string, agentId: string): number {
+  private countPassedChecks(taskId: string): number {
+    const countRow = this.db.prepare("SELECT COUNT(*) AS count FROM workspace_check_runs WHERE task_id=? AND status='passed'").get(taskId) as { count: number } | undefined;
+    return Number(countRow?.count ?? 0);
+  }
+
+  attributeInstruction(taskId: string, instructionId: string, agentId: string | null): number {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const snap = this.readSnapshot();
       const message = snap.state.tasks.find(t => t.id === taskId)?.messages.find(m => m.id === instructionId);
-      if (!message || !snap.state.agents.some(a => a.id === agentId)) throw new DeckError('INVALID_COMMAND', 'Instruction author not found.');
-      message.authorAgentId = agentId;
+      if (!message || (agentId !== null && !snap.state.agents.some(a => a.id === agentId))) throw new DeckError('INVALID_COMMAND', 'Instruction author not found.');
+      if (agentId === null) delete message.authorAgentId;
+      else message.authorAgentId = agentId;
       message.role = 'system';
       const version = snap.version + 1;
       this.write(snap.state, version);
@@ -600,7 +638,10 @@ export class WorkspaceStore {
         if (task.status === 'Review') task.status = task.dependencies.some(id => snap.state.tasks.find(t => t.id === id)?.status !== 'Done') ? 'Backlog' : 'Ready';
       }
       task.automation = automation;
-      if (options.resetChecks) task.checks = 0;
+      if (options.resetChecks) {
+        task.checks = 0;
+        if (task.automation) task.automation.checksBaseline = this.countPassedChecks(task.id);
+      }
       if (options.resetConversation) task.conversationId = undefined;
       if (options.reviewAssignment) {
         const reviewer = snap.state.agents.find(a => a.id === options.reviewAssignment && a.active && a.role === 'reviewer');
@@ -746,6 +787,7 @@ export class WorkspaceStore {
             id: randomUUID(),
             role: 'system',
             account: params.accountId,
+            ...(userMsg?.targetAgentId ?? task.agentId ? { targetAgentId: userMsg?.targetAgentId ?? task.agentId ?? undefined } : {}),
             text: `${prefix} (${account?.name ?? params.accountId}): ${detail}`,
             revision: params.revision,
             time: now,
@@ -819,8 +861,10 @@ export class WorkspaceStore {
       const snap = this.readSnapshot();
       const task = snap.state.tasks.find(t => t.id === check.taskId);
       if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+      const safeCommand = redactSecrets(check.command);
       const cleanCheck: CheckRun = {
         ...check,
+        command: safeCommand,
         outputPreview: redactSecrets(check.outputPreview),
       };
       this.db.prepare('INSERT INTO workspace_check_runs(id,task_id,project_id,status,data,created_at) VALUES(?,?,?,?,?,?)')
@@ -869,12 +913,12 @@ export class WorkspaceStore {
       };
       this.db.prepare('UPDATE workspace_check_runs SET status=?,data=? WHERE id=?').run(params.status, JSON.stringify(updated), params.checkId);
 
-      const countRow = this.db.prepare("SELECT COUNT(*) AS count FROM workspace_check_runs WHERE task_id=? AND status='passed'").get(params.taskId) as { count: number } | undefined;
-      const passedCount = Number(countRow?.count ?? 0);
+      const passedCount = this.countPassedChecks(params.taskId);
 
       const task = snap.state.tasks.find(t => t.id === params.taskId);
       if (task) {
-        task.checks = passedCount;
+        const baseline = task.automation?.checksBaseline ?? 0;
+        task.checks = Math.max(0, passedCount - baseline);
       }
 
       const title =
@@ -888,7 +932,7 @@ export class WorkspaceStore {
       snap.state.activity.unshift({
         id: randomUUID(),
         title,
-        detail: `${params.taskId} · ${prev.command} · ${params.durationMs}ms`,
+        detail: `${params.taskId} · ${redactSecrets(prev.command)} · ${params.durationMs}ms`,
         time: params.finishedAt,
       });
       if (snap.state.activity.length > 200) snap.state.activity.length = 200;

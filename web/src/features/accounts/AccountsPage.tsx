@@ -46,7 +46,7 @@ export function AccountsPage({
   onToast: (message: string) => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const anyCliAvailable = Object.values(runtime.providers).some((p) => p.available);
+  const anyCliAvailable = Object.values(runtime.providers).some((p) => p.available && p.cli !== "http");
 
   return (
     <div className="content-page">

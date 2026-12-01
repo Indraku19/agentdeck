@@ -8,6 +8,7 @@ export type {
   WorkspaceAgent,
 } from "../../model";
 export type {
+  ActiveCheckSummary,
   ActiveRunSummary,
   CheckRun,
   ProjectIndexReport,

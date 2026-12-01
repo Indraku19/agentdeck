@@ -128,7 +128,7 @@ export function extractDelegationItems(
   repos: string[],
 ): ExtractedDelegationItem[] {
   const byHandle = new Map(
-    agents.filter((a) => a.active && a.role !== 'orchestrator').map((a) => [a.handle, a]),
+    agents.filter((a) => a.active && ['developer', 'custom'].includes(a.role)).map((a) => [a.handle, a]),
   );
   const fallbackRepo = repos[0] ?? 'app';
   const items: ExtractedDelegationItem[] = [];
@@ -396,6 +396,24 @@ export class GroupRoomCoordinator {
     const lead = snap.state.agents.find(a => a.active && a.role === 'orchestrator');
     const directedPm = proj.workflowMode === 'Automatic' && mentions[0] === lead?.handle ? [lead.handle] : undefined;
     const targets = resolveTargetAgents(snap.state.agents, input.text, input.explicitHandles ?? directedPm ?? implicitPm);
+    if (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !input.explicitHandles?.length) {
+      const notice: RoomMessage = {
+        id: randomUUID(),
+        projectId: proj.id,
+        senderType: 'system',
+        agentId: null,
+        accountId: null,
+        senderName: 'Team room',
+        kind: 'system',
+        text: `No active agent matched ${mentions.map((m) => `@${m}`).join(', ')}. Check Agents to verify active handles.`,
+        mentions: [],
+        replyToId: userMessage.id,
+        delivery: 'sent',
+        time: new Date().toISOString(),
+      };
+      const nv = this.store.appendRoomMessage(notice);
+      this.onStateChange?.(nv);
+    }
     const queuedAgents = this.enqueueTargets({
       projectId: proj.id,
       targets,
@@ -414,47 +432,51 @@ export class GroupRoomCoordinator {
     if (this.closed) return;
     let launchedAny = false;
 
-    // Drain any queued turns whose account became unverified or rate-limited.
+    // Drain any queued turns whose agent became paused/removed or account became unverified/rate-limited.
     const preSnap = this.store.snapshot();
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
       const q = this.pendingQueue[i];
-      const acc = preSnap.state.accounts.find((a) => a.id === q.accountId);
       const agent = preSnap.state.agents.find((a) => a.id === q.agentId);
+      if (!agent || !agent.active) {
+        this.pendingQueue.splice(i, 1);
+        continue;
+      }
+      const acc = preSnap.state.accounts.find((a) => a.id === agent.accountId);
       if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') {
         this.pendingQueue.splice(i, 1);
-        if (agent) {
-          try {
-            const sysMsg: RoomMessage = {
-              id: randomUUID(),
-              projectId: q.projectId,
-              senderType: 'system',
-              agentId: agent.id,
-              accountId: q.accountId,
-              senderName: agent.name,
-              senderHandle: agent.handle,
-              senderRole: agent.role,
-              kind: 'system',
-              text:
-                acc?.quotaStatus === 'limited'
-                  ? `@${agent.handle} skipped because ${acc.name} hit a provider rate limit (auto-rotation disabled).`
-                  : `@${agent.handle} skipped because account auth is not confirmed.`,
-              mentions: [],
-              replyToId: q.triggerMessage.id,
-              delivery: acc?.quotaStatus === 'limited' ? 'rate-limited' : 'standby',
-              time: new Date().toISOString(),
-            };
-            const v = this.store.appendRoomMessage(sysMsg);
-            this.onStateChange?.(v);
-            launchedAny = true;
-          } catch {}
-        }
+        try {
+          const sysMsg: RoomMessage = {
+            id: randomUUID(),
+            projectId: q.projectId,
+            senderType: 'system',
+            agentId: agent.id,
+            accountId: agent.accountId,
+            senderName: agent.name,
+            senderHandle: agent.handle,
+            senderRole: agent.role,
+            kind: 'system',
+            text:
+              acc?.quotaStatus === 'limited'
+                ? `@${agent.handle} skipped because ${acc.name} hit a provider rate limit (auto-rotation disabled).`
+                : `@${agent.handle} skipped because account auth is not confirmed.`,
+            mentions: [],
+            replyToId: q.triggerMessage.id,
+            delivery: acc?.quotaStatus === 'limited' ? 'rate-limited' : 'standby',
+            time: new Date().toISOString(),
+          };
+          const v = this.store.appendRoomMessage(sysMsg);
+          this.onStateChange?.(v);
+          launchedAny = true;
+        } catch {}
       }
     }
 
     while (this.getActiveTaskRunsCount() + this.activeTurns.size < 2) {
       const snap = this.store.snapshot();
       const idx = this.pendingQueue.findIndex((item) => {
-        const acc = snap.state.accounts.find((a) => a.id === item.accountId);
+        const agent = snap.state.agents.find((a) => a.id === item.agentId);
+        if (!agent || !agent.active) return false;
+        const acc = snap.state.accounts.find((a) => a.id === agent.accountId);
         if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') return false;
         if (this.isAccountBusy(acc.id) || this.isAccountBusyInTaskRun(acc.id)) return false;
         return true;
@@ -464,8 +486,8 @@ export class GroupRoomCoordinator {
       const [item] = this.pendingQueue.splice(idx, 1);
       const proj = snap.state.projects.find((p) => p.id === item.projectId);
       const agent = snap.state.agents.find((a) => a.id === item.agentId);
-      const account = snap.state.accounts.find((a) => a.id === item.accountId);
-      if (!proj || !agent || !account) continue;
+      const account = agent ? snap.state.accounts.find((a) => a.id === agent.accountId) : undefined;
+      if (!proj || !agent || !agent.active || !account) continue;
 
       const cwd = prepareProfile(this.store.root, account.profileId).workspace;
       const startedAt = new Date().toISOString();
@@ -638,13 +660,22 @@ export class GroupRoomCoordinator {
                 this.onRuntimeChange?.();
 
                 if (outcome === 'completed' && appendedMessage?.senderType === 'agent') {
-                  if (item.depth === 0 && item.autoDelegate && agent.role === 'orchestrator' && proj.workflowMode !== 'Automatic') {
-                    const devTargets = resolveTargetAgents(snap.state.agents, appendedMessage.text).filter(
-                      (target) => target.id !== agent.id && target.role !== 'orchestrator',
+                  const freshSnap = this.store.snapshot();
+                  const freshProj = freshSnap.state.projects.find((p) => p.id === item.projectId);
+                  if (
+                    item.depth === 0 &&
+                    item.autoDelegate &&
+                    agent.role === 'orchestrator' &&
+                    freshProj &&
+                    freshProj.workflowMode !== 'Automatic' &&
+                    appendedMessage.mentions.length > 0
+                  ) {
+                    const devTargets = resolveTargetAgents(freshSnap.state.agents, appendedMessage.text).filter(
+                      (target) => target.id !== agent.id && ['developer', 'custom'].includes(target.role),
                     );
                     if (devTargets.length > 0) {
                       this.enqueueTargets({
-                        projectId: proj.id,
+                        projectId: freshProj.id,
                         targets: devTargets,
                         triggerMessage: appendedMessage,
                         depth: 1,
@@ -653,7 +684,7 @@ export class GroupRoomCoordinator {
                     }
                   }
                   this.onAfterAgentReply?.({
-                    projectId: proj.id,
+                    projectId: freshProj?.id ?? proj.id,
                     agent,
                     message: appendedMessage,
                     depth: item.depth,
@@ -802,31 +833,25 @@ export class GroupRoomCoordinator {
   }): number | null {
     if (input.tasks.length === 0) return null;
     const snap = this.store.snapshot();
-    const pm =
-      snap.state.agents.find((a) => a.active && a.role === 'orchestrator') ??
-      snap.state.agents.find((a) => a.active) ??
-      snap.state.agents[0];
-    if (!pm) return null;
 
     const lines = [input.header];
     for (const task of input.tasks) {
       const assignedAgent =
         (task.agentId ? snap.state.agents.find((a) => a.id === task.agentId) : undefined) ??
-        snap.state.agents.find((a) => a.active && a.role !== 'orchestrator' && a.accountId === task.account) ??
-        snap.state.agents.find((a) => a.accountId === task.account);
-      const tag = assignedAgent ? `@${assignedAgent.handle}` : task.account ?? 'unassigned';
+        snap.state.agents.find((a) => a.active && ['developer', 'custom'].includes(a.role) && a.accountId === task.account);
+      const tag = assignedAgent
+        ? `@${assignedAgent.handle}`
+        : snap.state.accounts.find((a) => a.id === task.account)?.name ?? task.account ?? 'unassigned';
       lines.push(`- ${tag} [${task.repo}] (${task.id}): ${task.title}`);
     }
     const text = lines.join('\n');
     const msg: RoomMessage = {
       id: randomUUID(),
       projectId: input.projectId,
-      senderType: 'agent',
-      agentId: pm.id,
-      accountId: pm.accountId,
-      senderName: pm.name,
-      senderHandle: pm.handle,
-      senderRole: pm.role,
+      senderType: 'system',
+      agentId: null,
+      accountId: null,
+      senderName: 'Team coordination',
       kind: 'delegation',
       text,
       mentions: parseMentions(text),

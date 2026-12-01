@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -119,6 +119,42 @@ test('POST /api/fs/pick-folder returns picker selection and handles cancellation
     assert.equal(cancelRes.status, 200);
     const cancelled = (await cancelRes.json()) as FolderPickResult;
     assert.deepEqual(cancelled, { cancelled: true });
+
+    // Enforces store.allowedRepoRoots when AGENTDECK_ALLOWED_ROOTS is set
+    const prevAllowed = process.env.AGENTDECK_ALLOWED_ROOTS;
+    const allowedOnly = join(root, 'allowed-only');
+    mkdirSync(allowedOnly, { recursive: true });
+    process.env.AGENTDECK_ALLOWED_ROOTS = allowedOnly;
+    let receivedAllowedRoots: string[] | undefined;
+    const restrictedService = createWorkspaceService({
+      root: join(root, 'restricted-data'),
+      runtimeAdapter: new StubAdapter(),
+      folderPicker: async (opts) => {
+        receivedAllowedRoots = opts?.allowedRepoRoots;
+        return inspectPickedFolder(repoDir, opts?.allowedRepoRoots);
+      },
+    });
+    try {
+      await new Promise<void>((resolve) => restrictedService.server.listen(0, '127.0.0.1', resolve));
+      const rPort = (restrictedService.server.address() as AddressInfo).port;
+      const rBase = `http://127.0.0.1:${rPort}`;
+      const rSess = await fetch(`${rBase}/api/session`, { method: 'POST', headers: { Origin: rBase } });
+      const rCookie = rSess.headers.get('set-cookie')!.split(';')[0];
+      const blockedRes = await fetch(`${rBase}/api/fs/pick-folder`, {
+        method: 'POST',
+        headers: { Origin: rBase, 'Content-Type': 'application/json', Cookie: rCookie },
+        body: JSON.stringify({ defaultPath: root }),
+      });
+      assert.equal(blockedRes.status, 200);
+      const blockedBody = (await blockedRes.json()) as Exclude<FolderPickResult, { cancelled: true }>;
+      assert.deepEqual(receivedAllowedRoots, [realpathSync(allowedOnly)]);
+      assert.equal(blockedBody.isGitRepo, false);
+      assert.match(blockedBody.warning ?? '', /allowed/i);
+    } finally {
+      if (prevAllowed === undefined) delete process.env.AGENTDECK_ALLOWED_ROOTS;
+      else process.env.AGENTDECK_ALLOWED_ROOTS = prevAllowed;
+      await restrictedService.close();
+    }
   } finally {
     await service.close();
     rmSync(root, { recursive: true, force: true });

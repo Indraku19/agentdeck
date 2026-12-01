@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -81,9 +81,15 @@ class Client {
 
 test('worktree tools sandbox file reads, writes, edits, and block traversal/secrets', async () => {
   const repoDir = makeTempRoot('agentdeck-tools-');
+  const outsideDir = makeTempRoot('agentdeck-outside-');
   try {
     writeFileSync(join(repoDir, 'app.ts'), 'export const greeting = "hello";\n', 'utf8');
     writeFileSync(join(repoDir, '.env'), 'SECRET=topsecret\n', 'utf8');
+    writeFileSync(join(repoDir, 'notes.txt'), 'token=sk-1234567890abcdefghij\n', 'utf8');
+    writeFileSync(join(outsideDir, 'outside.txt'), 'outside-content\n', 'utf8');
+    mkdirSync(join(repoDir, 'sub'), { recursive: true });
+    symlinkSync(outsideDir, join(repoDir, 'link-dir'));
+    symlinkSync(join(repoDir, '.env'), join(repoDir, 'alias.txt'));
 
     const listed = await executeWorktreeTool(repoDir, 'list_files', {});
     assert.match(listed, /app\.ts/);
@@ -91,6 +97,15 @@ test('worktree tools sandbox file reads, writes, edits, and block traversal/secr
 
     const readEnv = await executeWorktreeTool(repoDir, 'read_file', { path: '.env' });
     assert.match(readEnv, /blocked/i);
+
+    const readSymlinkEnv = await executeWorktreeTool(repoDir, 'read_file', { path: 'alias.txt' });
+    assert.match(readSymlinkEnv, /blocked/i);
+
+    const readOutsideDir = await executeWorktreeTool(repoDir, 'read_file', { path: 'link-dir/outside.txt' });
+    assert.match(readOutsideDir, /escapes working directory/i);
+
+    const readNotes = await executeWorktreeTool(repoDir, 'read_file', { path: 'notes.txt' });
+    assert.doesNotMatch(readNotes, /sk-1234567890abcdefghij/);
 
     const traversal = await executeWorktreeTool(repoDir, 'write_file', {
       path: '../escape.txt',
@@ -107,6 +122,7 @@ test('worktree tools sandbox file reads, writes, edits, and block traversal/secr
     assert.equal(readFileSync(join(repoDir, 'app.ts'), 'utf8'), 'export const greeting = "world";\n');
   } finally {
     rmSync(repoDir, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
   }
 });
 
@@ -333,6 +349,14 @@ test('3rd-party openai-compat & anthropic-compat accounts support secret storage
       modelsPayload.models.map((m) => m.id),
       ['openrouter/coder-pro', 'deepseek-chat'],
     );
+
+    const exfilProbeRes = await client.postJson('/api/providers/probe-models', {
+      provider: 'openai-compat',
+      baseUrl: 'http://127.0.0.1:9/v1',
+      accountId: 'or-key',
+    });
+    assert.equal(exfilProbeRes.status, 400);
+    assert.match(String(exfilProbeRes.body.message), /Provide an API key/);
 
     // Create second API key account (anthropic-compat)
     snap = await client.command(snap.version, {

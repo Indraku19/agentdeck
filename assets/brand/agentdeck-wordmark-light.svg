@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 64" fill="none" role="img" aria-label="AgentDeck wordmark light">
+  <defs>
+    <linearGradient id="ad-wl-lane-l" x1="20" y1="9" x2="20" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="ad-wl-lane-r" x1="44" y1="9" x2="44" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+  </defs>
+  <g>
+    <path d="M11 39.25 L27.5 9.25 L30.5 9.25 L30.5 21.05 L20.5 39.25 Z" fill="url(#ad-wl-lane-l)" />
+    <path d="M53 39.25 L36.5 9.25 L33.5 9.25 L33.5 21.05 L43.5 39.25 Z" fill="url(#ad-wl-lane-r)" />
+    <rect x="26.5" y="32.75" width="11" height="4.8" rx="2.4" fill="#34d399" />
+    <rect x="11" y="43.75" width="42" height="4.5" rx="2.25" fill="#0b0d10" />
+    <rect x="18" y="51.25" width="28" height="3.5" rx="1.75" fill="#64748b" />
+  </g>
+  <text x="74" y="43" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif" font-size="34" letter-spacing="-0.03em">
+    <tspan font-weight="700" fill="#0b0d10">Agent</tspan><tspan font-weight="500" fill="#475569">Deck</tspan>
+  </text>
+</svg>
