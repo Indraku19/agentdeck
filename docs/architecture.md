@@ -40,6 +40,8 @@ flowchart LR
 
 The local service stores workspace state in `.agentdeck/workspace.db`, including projects, accounts, agents, tasks, room messages, dispatches, checks, context revisions and usage data. The experimental CLI has a separate metadata store. Account API keys are kept in restricted local files outside the workspace database.
 
+New task IDs use a compact project code and task number, such as `AA-1`, `AA-2`, and `AB-1`, with a separate sequence for each project starting at 1. Project codes are automatically assigned as `AA`, `AB`, …, `ZZ`, `AAA`, … (`AD` is reserved for legacy IDs), independent of project names. Codes and their allocation sequence are persisted, so renaming or deleting projects does not reuse a previously issued code. The task sequence is persisted with the project and survives task deletion and service restarts. Existing task IDs remain unchanged; projects with legacy `AD-N` or `AD-<PROJECT-ID>-N` tasks continue after their own highest task number, independently of other projects.
+
 Versioned commands, idempotency records and transaction boundaries protect state updates. SSE tells clients to refresh after changes. Existing migrations preserve data; a schema update must not reset registered accounts or project history as a convenience.
 
 Task and room execution share two global slots and one active execution per account. Task work uses separate Git worktrees. Automatic mode validates PM plans, waits for dependencies, dispatches developers, records checks, hands work to an independent reviewer and handles bounded revision loops. Reviewer approval is followed by a fresh check, validation of the reviewed worktree content and local integration before Done.

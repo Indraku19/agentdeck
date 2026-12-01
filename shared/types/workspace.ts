@@ -167,6 +167,8 @@ export type Project = {
   description: string;
   workflowMode?: WorkflowMode;
   isSample?: boolean;
+  taskSequence?: number;
+  taskCode?: string;
   context?: ProjectContext;
 };
 
@@ -213,6 +215,7 @@ export type Activity = {
 };
 
 export type State = {
+  projectCodeSequence?: number;
   accounts: AccountProfile[];
   agents: WorkspaceAgent[];
   projects: Project[];

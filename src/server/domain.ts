@@ -135,9 +135,57 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     state.activity.unshift({ id: randomUUID(), title, detail, time: now });
     if (state.activity.length > 200) state.activity.length = 200;
   };
-  const nextId = () => `AD-${Math.max(30, ...state.tasks.map(t => Number(t.id.split('-')[1]) || 0)) + 1}`;
+  const allocateProjectCode = () => {
+    const used = new Set(['AD', ...state.projects.flatMap(p => p.taskCode ? [p.taskCode] : [])]);
+    for (const task of state.tasks) {
+      const code = /^([A-Z]{2,})-\d+$/.exec(task.id)?.[1];
+      if (code) used.add(code);
+    }
+    let index = Math.max(26, state.projectCodeSequence ?? 26);
+    for (;;) {
+      let value = index + 1;
+      if (!Number.isSafeInteger(value)) throw new DeckError('INVALID_COMMAND', 'Project codes are exhausted.');
+      let code = '';
+      while (value > 0) {
+        value--;
+        code = String.fromCharCode(65 + value % 26) + code;
+        value = Math.floor(value / 26);
+      }
+      index++;
+      if (!used.has(code)) {
+        state.projectCodeSequence = index;
+        return code;
+      }
+    }
+  };
+  const nextId = (projectId: string) => {
+    const project = requireProject(projectId);
+    project.taskCode ??= allocateProjectCode();
+    const prefix = `${project.taskCode}-`;
+    let sequence = project.taskSequence ?? 0;
+    for (const task of state.tasks) {
+      if (task.project !== projectId) continue;
+      // Bootstrap old workspaces without renaming IDs used by dependencies or history.
+      const legacyPrefix = `AD-${project.id.toUpperCase()}-`;
+      const suffix = task.id.startsWith(prefix) ? task.id.slice(prefix.length)
+        : task.id.startsWith(legacyPrefix) ? task.id.slice(legacyPrefix.length) : /^AD-(\d+)$/.exec(task.id)?.[1];
+      if (suffix && /^\d+$/.test(suffix)) {
+        const number = Number(suffix);
+        if (Number.isSafeInteger(number)) sequence = Math.max(sequence, number);
+      }
+    }
+    let id: string;
+    do {
+      sequence++;
+      if (!Number.isSafeInteger(sequence)) throw new DeckError('INVALID_COMMAND', 'Project task numbering is exhausted.');
+      id = `${prefix}${sequence}`;
+    } while (state.tasks.some(task => task.id === id));
+    // Persist the high-water mark so deleting tasks never reuses their IDs.
+    project.taskSequence = sequence;
+    return id;
+  };
   const newTask = (project: string, title: string, repo: string, account: Task['account']): Task => ({
-    id: nextId(),
+    id: nextId(project),
     project,
     title,
     repo,
@@ -367,6 +415,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         description: command.description,
         workflowMode: command.workflowMode ?? 'Plan & approve',
         isSample: false,
+        taskCode: allocateProjectCode(),
       };
       state.projects.push(project);
       state.contextRevisions[id] = 1;

@@ -22,6 +22,7 @@ export function isState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
   if (
+    (s.projectCodeSequence !== undefined && (!Number.isSafeInteger(s.projectCodeSequence) || s.projectCodeSequence < 0)) ||
     !Array.isArray(s.accounts) ||
     s.accounts.length === 0 ||
     !s.accounts.every(
@@ -73,6 +74,8 @@ export function isState(value: unknown): value is State {
       (p) =>
         Boolean(p) &&
         typeof p.id === "string" &&
+        (p.taskCode === undefined || /^[A-Z]{2,12}$/.test(p.taskCode)) &&
+        (p.taskSequence === undefined || (Number.isSafeInteger(p.taskSequence) && p.taskSequence >= 0)) &&
         typeof p.name === "string" &&
         typeof p.short === "string" &&
         ["mint", "blue", "purple"].includes(p.color) &&

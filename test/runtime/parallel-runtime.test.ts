@@ -632,15 +632,33 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
     assert.ok(payload.args.includes('--print='));
     assert.ok(payload.args.includes('--input-format=stream-json'));
     assert.ok(payload.args.includes('--output-format=stream-json'));
+    assert.equal(payload.args[payload.args.indexOf('--add-dir') + 1], root);
     assert.ok(payload.args.includes('--sandbox'));
     assert.ok(payload.args.includes('--settings'));
-    assert.deepEqual(JSON.parse(payload.args[payload.args.indexOf('--settings') + 1]), { permissions: { allow: ['command(*)'] } });
+    assert.deepEqual(JSON.parse(payload.args[payload.args.indexOf('--settings') + 1]), { toolPermission: 'proceed-in-sandbox' });
     assert.equal(payload.args.includes('--dangerously-skip-permissions'), false);
     assert.ok(payload.args.includes('--conversation'));
     assert.ok(payload.args.includes('prev-conv'));
     assert.equal(payload.args.some((a) => a.includes('stdin, not argv')), false);
     assert.equal(payload.stdinEvent, 'user');
     assert.equal(payload.stdinText, 'Secret prompt should stay on stdin, not argv');
+
+    for (const workflowMode of ['plan', 'auto'] as const) {
+      const modeEvents: TurnEvent[] = [];
+      await new Promise<void>(resolve => {
+        adapter.startTurn({ runId: `run-${workflowMode}`, dispatchId: `disp-${workflowMode}`, taskId: 'AA-1', accountId: 'personal', profileId: 'account-a', cwd: root, prompt: 'Mode check', workflowMode,
+          onEvent: event => { modeEvents.push(event); if (event.type === 'exit') resolve(); },
+        });
+      });
+      const response = modeEvents.find(event => event.type === 'assistant');
+      assert.ok(response?.type === 'assistant');
+      const modeArgs: string[] = JSON.parse(response.text).args;
+      assert.equal(modeArgs[modeArgs.indexOf('--add-dir') + 1], root);
+      assert.equal(modeArgs.includes('--dangerously-skip-permissions'), false);
+      assert.equal(modeArgs.includes('--settings'), workflowMode !== 'plan');
+      assert.equal(modeArgs.includes('--sandbox'), workflowMode !== 'plan');
+      if (workflowMode === 'auto') assert.deepEqual(JSON.parse(modeArgs[modeArgs.indexOf('--settings') + 1]), { toolPermission: 'proceed-in-sandbox' });
+    }
 
     // Verify stop() terminates a long-running child process promptly
     const slowBin = join(stubDir, 'agy-slow');
@@ -678,7 +696,12 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
 
 test('Gemini headless permission denials are failures even when its result status says SUCCESS', () => {
   const denied = parseAgyStreamLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command' }] } }));
-  assert.ok(denied.some(e => e.type === 'error' && /denied required tool permissions/i.test(e.message)));
+  assert.ok(denied.some(e => e.type === 'error' && /denied required tool permissions \(command\)/i.test(e.message)));
+  assert.ok(denied.some(e => e.type === 'error' && /headless run cannot answer approval prompts/.test(e.message)));
+  const privateTarget = parseAgyStreamLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', denied_actions: [{ action: 'read_file(/private/synthetic-secret.txt)' }, { action: 'mcp' }] } }));
+  const diagnostic = privateTarget.find(e => e.type === 'error');
+  assert.ok(diagnostic?.type === 'error' && /read_file, mcp/.test(diagnostic.message));
+  assert.ok(diagnostic?.type === 'error' && !diagnostic.message.includes('synthetic-secret'));
   const tool = parseAgyStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ERROR', tool_info: { error: { message: 'user denied permission to run command' } } } }));
   assert.ok(tool.some(e => e.type === 'error'));
   const progress = parseAgyStreamLine(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', tool_name: 'write_file' } }));

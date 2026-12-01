@@ -33,6 +33,8 @@
 }
 
 .task-breadcrumb {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   gap: 7px;
   align-items: center;
