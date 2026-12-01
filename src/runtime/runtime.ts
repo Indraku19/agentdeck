@@ -98,7 +98,7 @@ export class WorkspaceRuntime {
       start: projectId => { this.startScheduler(projectId); },
       dispatch: taskId => { this.dispatch({ taskId }); },
       check: taskId => { this.runTaskCheck(taskId); },
-      interrupt: (taskId, text, authorAgentId) => { this.interruptTask(taskId, text, authorAgentId); },
+      interrupt: (taskId, text, authorAgentId, developerAgentId) => { this.interruptTask(taskId, text, authorAgentId, developerAgentId); },
       accountBusy: accountId => this.room.isAccountBusy(accountId) || [...this.activeRuns.values()].some(r => r.summary.accountId === accountId),
       slotsFree: () => this.activeRuns.size + this.room.runningCount() < 2,
     });
@@ -601,6 +601,7 @@ export class WorkspaceRuntime {
   }
 
   private launchPrepared(prepared: ReturnType<WorkspaceRuntime['prepareDispatch']>): ActiveRunSummary {
+    const coordinationPrompt = this.autonomy.beforeTurn(prepared.task, prepared.cwd);
     const runId = randomUUID();
     const startedAt = new Date().toISOString();
     const runMode: ActiveRunSummary['mode'] =
@@ -646,12 +647,12 @@ export class WorkspaceRuntime {
 
     const generation = prepared.task.automation?.generation;
     const assignedAgent = this.store.snapshot().state.agents.find(a => a.id === prepared.task.agentId);
-    const agentInstructions = assignedAgent ? `\n\n## Assigned agent\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
+    const agentInstructions = assignedAgent ? `\n\n## Assigned agent\nRole: ${assignedAgent.role}\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
     const agents = this.store.snapshot().state.agents;
     const directions = prepared.task.messages.filter(message => message.id !== prepared.dispatch.id && !message.text.startsWith('Execute task ') &&
       (message.role === 'user' || (message.authorAgentId && agents.some(a => a.id === message.authorAgentId && a.role === 'orchestrator')))).slice(-4);
-    const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
-    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + this.autonomy.beforeTurn(prepared.task, prepared.cwd);
+    const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${agents.find(a => a.id === m.authorAgentId)?.handle ?? m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
+    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + coordinationPrompt;
     try {
       record.handle = this.adapter.startTurn({
         runId,
@@ -880,12 +881,16 @@ export class WorkspaceRuntime {
     return check;
   }
 
-  interruptTask(taskId: string, text: string, authorAgentId?: string) {
+  interruptTask(taskId: string, text: string, authorAgentId?: string, developerAgentId?: string) {
     if (!text.trim() || text.length > 16000) throw new DeckError('INVALID_COMMAND', 'Provide an instruction of at most 16000 characters.');
     let task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
     if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+    if (developerAgentId !== undefined) {
+      const developer = this.store.snapshot().state.agents.find(a => a.id === developerAgentId && a.active && ['developer', 'custom'].includes(a.role));
+      if (!task.automation || !developer || developer.id === task.automation.reviewerAgentId) throw new DeckError('INVALID_COMMAND', 'Reassignment requires an active implementation developer.');
+    }
     const pm = this.store.snapshot().state.agents.find(a => a.active && a.role === 'orchestrator');
-    if (pm && new RegExp(`^@${pm.handle}\\b`, 'i').test(text.trim())) {
+    if (!authorAgentId && pm && new RegExp(`^@${pm.handle}\\b`, 'i').test(text.trim())) {
       this.room.stopAgentTurns(task.project, pm.id);
       return this.room.postUserMessage({ projectId: task.project, text: `@${pm.handle} Human direction for ${task.id}: ${text.replace(/^@[^ ]+\s*/, '')}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
     }
@@ -899,9 +904,9 @@ export class WorkspaceRuntime {
       task = this.store.snapshot().state.tasks.find(t => t.id === taskId)!;
     }
     if (task.automation) {
-      const reviewing = task.agentId === task.automation.reviewerAgentId;
-      const next = { ...task.automation, generation: task.automation.generation + 1, round: 0, verdict: undefined, integratedCommit: undefined, worktreeFingerprint: reviewing ? task.automation.worktreeFingerprint : undefined, summary: text.trim().slice(0, 4000), phase: reviewing ? 'reviewing' as const : 'implementing' as const };
-      const version = this.store.updateAutomation(task.id, next, 'Human interrupted this task. Earlier results are superseded.', { resetChecks: true, resetConversation: true });
+      const reviewing = developerAgentId === undefined && task.agentId === task.automation.reviewerAgentId;
+      const next = { ...task.automation, ...(developerAgentId ? { developerAgentId } : {}), generation: task.automation.generation + 1, round: 0, verdict: undefined, integratedCommit: undefined, worktreeFingerprint: reviewing ? task.automation.worktreeFingerprint : undefined, summary: text.trim().slice(0, 4000), phase: reviewing ? 'reviewing' as const : 'implementing' as const };
+      const version = this.store.updateAutomation(task.id, next, 'Human interrupted this task. Earlier results are superseded.', { resetChecks: true, resetConversation: true, developerAssignment: developerAgentId });
       this.onStateChange?.(version);
     }
     for (const message of task.messages.filter(m => m.delivery === 'queued')) command({ type: 'instruction.cancel', instructionId: message.id });

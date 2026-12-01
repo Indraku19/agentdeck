@@ -444,6 +444,10 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     case 'task.update': {
       const task = requireTask(command.taskId);
       const patch = { ...command.patch };
+      if ('agentId' in patch && patch.agentId !== undefined && patch.agentId !== task.agentId) {
+        if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
+        if (task.automation || task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the agent of an active task or conversation.');
+      }
       if ('agentId' in patch) {
         if (patch.agentId === null) {
           patch.agentId = null;
@@ -545,7 +549,17 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (task.blocked) throw new DeckError('TASK_BLOCKED', 'This task is blocked. Resolve it or review a handoff first.');
       const context = buildContext(state, task, runtimeContext?.indexedSources);
       effects.contexts.push(context);
-      task.messages.push({ id: commandId, role: 'user', account: task.account, text: command.text, revision: context.revision, time: now, delivery: 'queued', contextId: context.id });
+      task.messages.push({
+        id: commandId,
+        role: 'user',
+        account: task.account,
+        text: command.text,
+        revision: context.revision,
+        time: now,
+        delivery: 'queued',
+        contextId: context.id,
+        ...(task.agentId ? { targetAgentId: task.agentId } : {}),
+      });
       task.contextRevision = context.revision;
       effects.dispatches.push({ id: commandId, taskId: task.id, account: task.account, contextId: context.id, state: 'queued', reason: 'runtime-unavailable', createdAt: now });
       activity('Instruction saved to queue', `${task.id} · ${acc.name}`);
@@ -585,6 +599,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         time: now,
         delivery: 'context-approved',
         contextId: context.id,
+        ...(destAgent ? { targetAgentId: destAgent.id } : {}),
       });
       task.account = destAcc.id;
       task.agentId = destAgent ? destAgent.id : null;

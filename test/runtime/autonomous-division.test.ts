@@ -69,6 +69,11 @@ test('PM owns complete task instructions; developer submission hands to reviewer
   const t = setup();
   try {
     const task = t.plan();
+    const coordMsg = t.store.roomMessages('division').find(m => m.senderName === 'Team coordination');
+    assert.ok(coordMsg, 'expected Team coordination announcement');
+    assert.equal(coordMsg.senderType, 'system');
+    assert.equal(coordMsg.agentId, null);
+    assert.equal(coordMsg.accountId, null);
     assert.equal(task.description, t.spec.description);
     assert.deepEqual(task.acceptance, t.spec.acceptance);
     await until(() => t.adapter.turns.length === 2, 'developer dispatched');
@@ -76,10 +81,12 @@ test('PM owns complete task instructions; developer submission hands to reviewer
     assert.equal(developer.input.taskId, task.id);
     assert.match(developer.input.prompt, /assigned developer/);
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)!.messages[0].authorAgentId, 'pm', JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)!.messages[0].targetAgentId, task.agentId);
     t.implement(developer); t.decision(developer, 'review');
     await until(() => t.adapter.turns.length === 3, 'automatic review handoff');
     let fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
     assert.equal(fresh.status, 'Review'); assert.equal(fresh.agentId, 'reviewer');
+    assert.equal(fresh.messages[0].targetAgentId, task.agentId);
     assert.equal(t.adapter.turns[2].input.cwd, developer.input.cwd);
     assert.match(t.adapter.turns[2].input.prompt, /independent reviewer/);
     t.decision(t.adapter.turns[2], 'approve');
@@ -267,5 +274,99 @@ test('independent reviewer receives the latest PM scope directions, not only the
     await until(() => t.adapter.turns.length === 5, 'reviewer');
     assert.match(t.adapter.turns[4].input.prompt, /Authoritative task directions/);
     assert.match(t.adapter.turns[4].input.prompt, /@pm: Visual inspection is deferred/);
+  } finally { await t.close(); }
+});
+
+test('PM explicitly reassigns active implementation using registered handles, with a fresh generation and preserved worktree', async () => {
+  const t = setup();
+  try {
+    t.command({ type: 'agent.update', agentId: 'frontend', handle: 'ui-specialist' });
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'original developer');
+    const original = t.adapter.turns[1];
+    original.input.onEvent({ type: 'assistant', text: 'Original developer partial output.' });
+    t.runtime.interruptTask(task.id, '@pm Assign the UI scope to @ui-specialist.');
+    await until(() => t.adapter.turns.length === 3, 'PM');
+    assert.match(t.adapter.turns[2].input.prompt, /recipient: @backend, developer: @backend, reviewer: @reviewer/);
+    t.adapter.turns[2].finish(envelope({ updates: [{ taskId: task.id, agent: '@ui-specialist', instruction: 'Implement the greeting with the UI team.' }] }));
+    await until(() => t.adapter.turns.length === 4, 'new developer');
+    const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.agentId, 'frontend');
+    assert.equal(fresh.automation?.developerAgentId, 'frontend');
+    assert.equal(fresh.automation?.generation, 2);
+    assert.equal(fresh.automation?.phase, 'implementing');
+    assert.equal(fresh.messages.find(m => m.text === 'Implement the greeting with the UI team.')?.targetAgentId, 'frontend');
+    assert.equal(fresh.messages.find(m => m.text === 'Original developer partial output.')?.authorAgentId, 'backend');
+    assert.equal(t.adapter.turns[3].input.cwd, original.input.cwd);
+    assert.equal(t.adapter.turns[3].input.conversationId, undefined);
+    t.implement(t.adapter.turns[3]); t.decision(t.adapter.turns[3], 'review');
+    await until(() => t.adapter.turns.length === 5, 'independent reviewer');
+    t.decision(t.adapter.turns[4], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status === 'Done', 'reassigned work accepted');
+  } finally { await t.close(); }
+});
+
+test('PM reassignment during review returns to implementation instead of asking a developer to approve', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.adapter.turns.length === 3, 'reviewer');
+    t.runtime.interruptTask(task.id, 'Implement the revised UI scope.', 'pm', 'frontend');
+    await until(() => t.adapter.turns.length === 4, 'replacement developer');
+    const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.agentId, 'frontend');
+    assert.equal(fresh.automation?.phase, 'implementing');
+    assert.equal(fresh.automation?.verdict, undefined);
+    assert.equal(fresh.automation?.worktreeFingerprint, undefined);
+    assert.match(t.adapter.turns[3].input.prompt, /assigned developer/);
+    assert.match(t.adapter.turns[3].input.prompt, /"action":"review"/);
+    t.decision(t.adapter.turns[3], 'review');
+    await until(() => t.adapter.turns.length === 5, 'reviewer after reassignment');
+    t.decision(t.adapter.turns[4], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status === 'Done', 'fresh review accepted');
+  } finally { await t.close(); }
+});
+
+test('invalid PM reassignment is rejected before applying any update in the batch', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.runtime.interruptTask(task.id, '@pm Correct assignment.');
+    await until(() => t.adapter.turns.length === 3, 'PM');
+    t.adapter.turns[2].finish(envelope({ updates: [
+      { taskId: task.id, instruction: 'Must not apply', priority: 'High' },
+      { taskId: task.id, agent: 'reviewer', instruction: 'Invalid implementation owner' },
+    ] }));
+    const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
+    assert.equal(fresh.agentId, 'backend');
+    assert.equal(fresh.automation?.generation, 1);
+    assert.equal(fresh.priority, task.priority);
+    assert.ok(!fresh.messages.some(m => m.text === 'Must not apply'));
+    assert.match(t.store.roomMessages('division').at(-1)!.text, /PM plan needs attention/);
+  } finally { await t.close(); }
+});
+
+test('changing an agent on the same account cannot bypass handoff or change the autonomous role', async () => {
+  const t = setup();
+  try {
+    t.command({ type: 'agent.update', agentId: 'frontend', accountId: 'work' });
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    assert.throws(() => t.command({ type: 'task.update', taskId: task.id, patch: { agentId: 'frontend' } }), /explicit handoff/);
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.agentId, 'backend');
+  } finally { await t.close(); }
+});
+
+
+test('an incompatible role change cannot submit work or leak an execution slot on redispatch', async () => {
+  const t = setup();
+  try {
+    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    t.command({ type: 'agent.update', agentId: 'backend', role: 'reviewer' });
+    t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase, 'blocked');
+    t.runtime.interruptTask(task.id, 'Try to continue with the invalid role.');
+    assert.throws(() => t.runtime.dispatch({ taskId: task.id }), /does not match its division role/);
+    assert.equal(t.runtime.status().activeRuns.length, 0);
+    assert.equal(t.adapter.turns.length, 2);
   } finally { await t.close(); }
 });

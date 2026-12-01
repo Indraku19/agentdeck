@@ -16,6 +16,7 @@ import type {
 import { Avatar } from "../../components/common/ui";
 import { ChatMarkdown } from "../../components/chat/ChatMarkdown";
 import { formatTime } from "../../lib/format";
+import { TeamRoster } from "./TeamRoster";
 
 export type MentionSuggestion = {
   id: string;
@@ -101,14 +102,14 @@ export function TeamRoomPage({
           <div className="room-header-actions">
             <label
               className="checkbox-label room-auto-toggle"
-              title="When enabled, @pm tagging developer handles automatically triggers their replies (max depth 1)"
+              title={currentProject?.workflowMode === "Automatic" ? "Apply validated PM plans to the Board and dispatch assigned developers" : "When enabled, PM mentions trigger developer replies (max depth 1)"}
             >
               <input
                 type="checkbox"
                 checked={roomAutoDelegate}
                 onChange={(e) => onSetRoomAutoDelegate(e.target.checked)}
               />
-              Auto-trigger @devs
+              {currentProject?.workflowMode === "Automatic" ? "Auto-assign tasks" : "Auto-trigger @devs"}
             </label>
             <button
               className="button primary sm"
@@ -244,8 +245,12 @@ export function TeamRoomPage({
                         {m.senderRole === "orchestrator" ? "PM" : m.senderRole}
                       </span>
                     )}
-                    {senderAcc && (
-                      <span className="badge neutral">{senderAcc.name}</span>
+                    {m.senderType === "system" ? (
+                      <span className="badge neutral">System</span>
+                    ) : (
+                      senderAcc && (
+                        <span className="badge neutral">{senderAcc.name}</span>
+                      )
                     )}
                     {m.kind === "delegation" && (
                       <span className="badge mint">Delegation</span>
@@ -382,79 +387,8 @@ export function TeamRoomPage({
         </div>
       </div>
 
-      <aside className="room-roster" aria-label="Multi-agent roster">
-        <div className="room-roster-head">
-          <strong>Roster</strong>
-          <button
-            type="button"
-            className="link-button"
-            onClick={onManageAgents}
-          >
-            Manage
-          </button>
-        </div>
-        {accounts.map((acc) => {
-          const accountAgents = agents.filter((a) => a.accountId === acc.id);
-          return (
-            <section className="room-account-group" key={acc.id}>
-              <div className="room-account-title">
-                <Avatar account={acc.id} accountsList={accounts} small />
-                <div>
-                  <strong>{acc.name}</strong>
-                  <span className="muted">{acc.profileId}</span>
-                </div>
-                <span
-                  className={`badge ${
-                    acc.quotaStatus === "limited"
-                      ? "danger"
-                      : acc.authState === "user-confirmed"
-                        ? "mint"
-                        : "neutral"
-                  }`}
-                >
-                  {acc.quotaStatus === "limited"
-                    ? "429 Limited"
-                    : acc.authState === "user-confirmed"
-                      ? "Verified"
-                      : "Unverified"}
-                </span>
-              </div>
-              <div className="room-agent-list">
-                {accountAgents.map((ag) => {
-                  const liveTurn = projectActiveRoomTurns.find(
-                    (t) => t.agentId === ag.id,
-                  );
-                  return (
-                    <button
-                      key={ag.id}
-                      type="button"
-                      className={`room-agent-item ${ag.active ? "" : "is-paused"}`}
-                      onClick={() => onInsertMention(ag.handle)}
-                      title={`Tag @${ag.handle}`}
-                    >
-                      <div className="room-agent-top">
-                        <span className="agent-handle-tag">@{ag.handle}</span>
-                        <span className="badge neutral">{ag.role}</span>
-                        {liveTurn && (
-                          <span className="badge mint">{liveTurn.state}</span>
-                        )}
-                        {!ag.active && <span className="badge neutral">Paused</span>}
-                      </div>
-                      <span className="room-agent-name">
-                        {ag.name}
-                        {ag.model && <span className="room-agent-model"> · {ag.model}</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-                {accountAgents.length === 0 && (
-                  <p className="muted room-empty-acct">No agents</p>
-                )}
-              </div>
-            </section>
-          );
-        })}
-      </aside>
+      <TeamRoster accounts={accounts} agents={agents} turns={projectActiveRoomTurns}
+        onInsertMention={onInsertMention} onManageAgents={onManageAgents} />
     </div>
   );
 }

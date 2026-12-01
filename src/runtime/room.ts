@@ -78,20 +78,30 @@ export function formatRoomTurnPrompt(params: {
     '## Response guidelines',
     '- Reply naturally and concisely in the same language as the user.',
     '- Stay in character for your role and specialty; do not claim to have run tools or tests you did not execute.',
+    '- Handles identify agents; roles authorize actions; account names identify provider sessions. A mention is not a Board assignment or approval. Team room replies do not perform task review. Only the assigned independent reviewer may approve in the task worktree; developers submit with action review.',
   ];
 
   if (agent.role === 'orchestrator' && project.workflowMode === 'Automatic') {
     lines.push(
       '## Autonomous division planning',
       'When the human requests a build, you own the complete implementation prompts and acceptance criteria. Return a concise human-readable plan with @handles, followed by exactly one ```agentdeck JSON block.',
-      'Schema: {"tasks":[{"key":"catalog","title":"Build catalog","agent":"backend","repo":"app","description":"Complete executable implementation instructions, APIs and file ownership","acceptance":["Concrete verification"],"dependsOn":[]}]}',
-      'Use actual repository names and active developer handles from the roster. Each task key is unique. dependsOn contains task keys. Include all necessary module contracts in descriptions. Parallel tasks must own separate files. Dependencies are integrated before downstream worktrees are created.',
+      'Schema: {"tasks":[{"key":"catalog","title":"Build catalog","agent":"<developer-handle>","repo":"<repository-name>","description":"Complete executable implementation instructions, APIs and file ownership","acceptance":["Concrete verification"],"dependsOn":[]}]}',
+      'Replace schema placeholders with actual repository names and active developer handles from the roster. Select the developer whose specialty matches the task and its file ownership; do not default every task to the same handle. Each task key is unique. dependsOn contains task keys. Include all necessary module contracts in descriptions. Parallel tasks must own separate files. Dependencies are integrated before downstream worktrees are created.',
       'Assign implementation tasks only to developer/custom roles. Reviewers independently review each implementation; do not assign them their own implementation. Do not create a separate reviewer task. The system automatically creates and dispatches your structured plan and hands developer submissions to reviewers.',
-      'For changing existing work, use one ```agentdeck JSON block with {"updates":[{"taskId":"AD-31","instruction":"Complete replacement direction for this task","priority":"High"}]}. Do not create duplicate tasks. For progress summaries/questions omit control blocks.',
-      'Existing project tasks:',
-      ...(params.tasks ?? []).map(t => `${t.id}: ${t.title} (${t.status}, @${t.agentId ?? 'unassigned'}) — ${t.description}`),
+      'For changing existing work, use one ```agentdeck JSON block with {"updates":[{"taskId":"AD-31","instruction":"Complete replacement direction for this task","agent":"<developer-handle>","priority":"High"}]}. The optional agent field must be an active developer/custom handle and explicitly changes implementation ownership, returning the task to implementation even during review. Omit agent to keep the current recipient. Mentioning a handle in prose does not change Board ownership. Keep prose and structured assignments consistent. Do not create duplicate tasks. For progress summaries/questions omit control blocks.',
     );
   }
+  lines.push(
+    '## Current Board assignments',
+    'The recipient is the agent currently assigned on the Board. The implementation developer remains recorded separately during review. Only the independent reviewer can approve. Prose mentions do not change these assignments.',
+    ...(params.tasks ?? []).map(t => {
+      const label = (id: string | null | undefined) => {
+        const member = roster.find(a => a.id === id);
+        return member ? `@${member.handle}` : 'unassigned';
+      };
+      return `${t.id}: ${t.title} (${t.status}, recipient: ${label(t.agentId)}${t.automation ? `, developer: ${label(t.automation.developerAgentId)}, reviewer: ${label(t.automation.reviewerAgentId)}, phase: ${t.automation.phase}` : ''}) — ${t.description}`;
+    }),
+  );
   if (agent.role === 'orchestrator') {
     lines.push(
       '- When breaking down or delegating tasks to developers/reviewers, tag each assignee explicitly with their @handle (for example: `- @backend [repo]: Task title`).',

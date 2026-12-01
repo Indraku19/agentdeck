@@ -133,6 +133,7 @@ export type Message = {
   contextId?: string;
   usage?: MessageUsage;
   authorAgentId?: string;
+  targetAgentId?: string;
 };
 
 export type TaskWorktree = {

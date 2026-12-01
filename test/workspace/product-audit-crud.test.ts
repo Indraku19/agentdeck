@@ -267,6 +267,7 @@ test('handoff.approve accepts destination agentId, updates task agentId and acco
     const updated = snap.state.tasks.find((t) => t.id === task.id)!;
     assert.equal(updated.agentId, agentB.id);
     assert.equal(updated.account, agentB.accountId);
+    assert.equal(updated.messages.at(-1)!.targetAgentId, agentB.id);
     assert.match(updated.messages.at(-1)!.text, new RegExp(`@${agentB.handle}`));
   } finally {
     await service.close();

@@ -214,6 +214,7 @@ export function isState(value: unknown): value is State {
             ["user", "agent", "system"].includes(m.role) &&
             typeof m.text === "string" &&
             (m.authorAgentId === undefined || typeof m.authorAgentId === "string") &&
+            (m.targetAgentId === undefined || typeof m.targetAgentId === "string") &&
             Number.isInteger(m.revision) &&
             typeof m.time === "string" &&
             (m.account === undefined ||

@@ -6,15 +6,17 @@ import {
   Send,
 } from "lucide-react";
 import { providerDisplayName } from "../../model";
-import type { AccountProfile, Task } from "../../model";
+import type { AccountProfile, Task, WorkspaceAgent } from "../../model";
 import type { ActiveRunSummary } from "../../../../shared/types/commands.ts";
 import { formatTime } from "../../lib/format";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { formatAccountLabel, resolveMessageHeading } from "./conversationLabels";
 import { GeminiMark } from "../common/ui";
 
 export function Conversation({
   task,
   accountsList,
+  agentsList,
   activeRun,
   runtimeConnected,
   revision,
@@ -31,6 +33,7 @@ export function Conversation({
 }: {
   task: Task;
   accountsList: AccountProfile[];
+  agentsList: WorkspaceAgent[];
   activeRun: ActiveRunSummary | null;
   runtimeConnected: boolean;
   revision: number;
@@ -49,47 +52,34 @@ export function Conversation({
     if (await onSend(draft)) onDraftChange("");
   };
   const taskAccount = accountsList.find((a) => a.id === task.account);
+  const taskAgent = task.agentId
+    ? agentsList.find((a) => a.id === task.agentId)
+    : undefined;
   const canDispatch = runtimeConnected && taskAccount?.authState === "user-confirmed";
 
   return (
     <div className="conversation">
       <div className="message-list">
         {task.messages.map((m) => {
-          const msgAcc = m.account ? accountsList.find((a) => a.id === m.account) : undefined;
-          const msgAuthorLabel = msgAcc
-            ? `${providerDisplayName(msgAcc.provider)} · ${msgAcc.name}`
-            : m.account
-              ? `Removed account (${m.account})`
-              : null;
+          const msgAccountLabel = formatAccountLabel(m.account, accountsList);
+          const headingText = resolveMessageHeading(m, task, accountsList, agentsList);
           return (
           <div className={`message ${m.role}`} key={m.id}>
             <div className="message-heading">
               {m.role === "agent" ? (
                 <>
                   <GeminiMark />
-                  <strong>
-                    {m.authorAgentId ? `@${m.authorAgentId}` : msgAuthorLabel ?? "Unassigned agent"}
-                  </strong>
+                  <strong title={msgAccountLabel ?? undefined}>{headingText}</strong>
                 </>
               ) : m.role === "user" ? (
                 <>
                   <span className="user-avatar small">AD</span>
-                  <strong>
-                    You
-                    {msgAuthorLabel ? ` → ${msgAuthorLabel}` : ""}
-                  </strong>
+                  <strong title={msgAccountLabel ?? undefined}>{headingText}</strong>
                 </>
               ) : (
                 <>
                   <GitBranch size={14} />
-                  <strong>
-                    {m.authorAgentId
-                      ? `@${m.authorAgentId}`
-                      : m.delivery === "context-approved"
-                        ? "Handoff checkpoint"
-                        : "Runtime event"}
-                    {msgAuthorLabel ? ` → ${msgAuthorLabel}` : ""}
-                  </strong>
+                  <strong title={msgAccountLabel ?? undefined}>{headingText}</strong>
                 </>
               )}
               <time title={m.time}>{formatTime(m.time)}</time>
@@ -197,7 +187,8 @@ export function Conversation({
           <div className="composer-route">
             <GeminiMark />
             <strong>
-              To: {providerDisplayName(taskAccount?.provider)} · {taskAccount?.name ?? "Unassigned"}
+              To: {taskAgent ? `@${taskAgent.handle} · ` : ""}
+              {providerDisplayName(taskAccount?.provider)} · {taskAccount?.name ?? "Unassigned"}
             </strong>
             <span className={`badge ${taskAccount?.authState === "user-confirmed" ? "mint" : "neutral"}`}>
               {taskAccount?.authState === "user-confirmed"

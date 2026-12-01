@@ -585,12 +585,20 @@ export class WorkspaceStore {
   }
 
   /** Internal coordinator state; never accepted as a public command patch. */
-  updateAutomation(taskId: string, automation: Task['automation'], detail: string, options: { resetChecks?: boolean; resetConversation?: boolean; reviewAssignment?: string } = {}): number {
+  updateAutomation(taskId: string, automation: Task['automation'], detail: string, options: { resetChecks?: boolean; resetConversation?: boolean; reviewAssignment?: string; developerAssignment?: string } = {}): number {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const snap = this.readSnapshot();
       const task = snap.state.tasks.find(t => t.id === taskId);
       if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+      if (options.developerAssignment) {
+        const developer = snap.state.agents.find(a => a.id === options.developerAssignment && a.active && ['developer', 'custom'].includes(a.role));
+        if (!developer || !automation || automation.developerAgentId !== developer.id || automation.reviewerAgentId === developer.id || automation.phase !== 'implementing') throw new DeckError('INVALID_COMMAND', 'Implementation handoff requires an independent developer assignment.');
+        task.agentId = developer.id;
+        task.account = developer.accountId;
+        task.conversationId = undefined;
+        if (task.status === 'Review') task.status = task.dependencies.some(id => snap.state.tasks.find(t => t.id === id)?.status !== 'Done') ? 'Backlog' : 'Ready';
+      }
       task.automation = automation;
       if (options.resetChecks) task.checks = 0;
       if (options.resetConversation) task.conversationId = undefined;
@@ -713,7 +721,7 @@ export class WorkspaceStore {
           task.messages.push({
             id: randomUUID(),
             role: 'agent',
-            authorAgentId: task.agentId ?? undefined,
+            authorAgentId: userMsg?.targetAgentId ?? task.agentId ?? undefined,
             account: params.accountId,
             text: redactSecrets(params.assistantText),
             revision: params.revision,
