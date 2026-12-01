@@ -151,7 +151,13 @@ export function parseAgyStreamLine(line: string): TurnEvent[] {
         if (usageEvent) events.push(usageEvent);
       }
       if (Array.isArray(res.denied_actions) && res.denied_actions.length > 0) {
-        events.push({ type: 'error', message: 'Provider denied required tool permissions. Run coding tasks in the supported CLI sandbox or configure explicit provider permissions.' });
+        const actions = [...new Set(res.denied_actions.flatMap(value => {
+          const action = typeof value === 'string' ? value
+            : value && typeof value === 'object' ? (value as Record<string, unknown>).action : undefined;
+          const name = typeof action === 'string' ? /^([a-z_]+)(?:\(|$)/i.exec(action)?.[1] : undefined;
+          return name && ['command', 'unsandboxed', 'read_file', 'write_file', 'read_url', 'execute_url', 'mcp'].includes(name) ? [name] : [];
+        }))].slice(0, 8);
+        events.push({ type: 'error', message: `Provider denied required tool permissions${actions.length ? ` (${actions.join(', ')})` : ''}. This headless run cannot answer approval prompts. Check explicit Ask/Deny rules and sandbox availability; actions outside the task workspace, network access and MCP tools require explicit provider permissions.` });
         return events;
       }
       const statusUpper = typeof res.status === 'string' ? res.status.toUpperCase() : '';
@@ -369,9 +375,10 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
     const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
-    // Coding dispatch authorizes terminal work for this task only. Keep the CLI sandbox
-    // enabled and use a session-only grant rather than mutating account settings.
-    if (input.workflowMode !== 'plan') args.push('--sandbox', '--settings', JSON.stringify({ permissions: { allow: ['command(*)'] } }));
+    // Register the dispatched worktree even when resuming an existing provider session.
+    // Use sandbox-only terminal approval, not a wildcard that also permits host commands.
+    args.push('--add-dir', input.cwd);
+    if (input.workflowMode !== 'plan') args.push('--sandbox', '--settings', JSON.stringify({ toolPermission: 'proceed-in-sandbox' }));
     if (input.model?.trim()) {
       args.push('--model', input.model.trim());
     }

@@ -360,6 +360,11 @@
   padding-right: 22px;
 }
 
+.card-meta > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .priority {
   margin-left: auto;
   color: var(--text-muted);

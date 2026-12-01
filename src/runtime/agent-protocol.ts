@@ -65,6 +65,6 @@ export function parseAgentUpdates(text: string): AgentTaskUpdate[] | null {
   return envelope.updates.map(value => {
     const t = obj(value);
     if (t.priority !== undefined && !['High', 'Medium', 'Low'].includes(String(t.priority))) return fail('Invalid task priority.');
-    return { taskId: str(t.taskId, 40), instruction: str(t.instruction, 8000), ...(t.agent !== undefined ? { agent: str(t.agent, 25).replace(/^@/, '').toLowerCase() } : {}), ...(t.priority ? { priority: t.priority as AgentTaskUpdate['priority'] } : {}) };
+    return { taskId: str(t.taskId, 80), instruction: str(t.instruction, 8000), ...(t.agent !== undefined ? { agent: str(t.agent, 25).replace(/^@/, '').toLowerCase() } : {}), ...(t.priority ? { priority: t.priority as AgentTaskUpdate['priority'] } : {}) };
   });
 }
