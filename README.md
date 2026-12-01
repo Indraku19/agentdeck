@@ -3,9 +3,13 @@
 
 ![AgentDeck: Your agents work together. You set the direction. PM-led planning, parallel developers and independent review.](assets/readme/hero.svg)
 
-[Quick start](#quick-start) · [See the workflow](#from-one-goal-to-reviewed-work) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
+[Quick start](#quick-start) · [Multiple accounts](#multiple-accounts-one-team-room) · [See the workflow](#from-one-goal-to-reviewed-work) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
 
-AgentDeck is a local-first workspace for an AI development team. Give a project manager agent a goal, let developers implement tasks in parallel, and route their work to an independent reviewer. Follow the work on a Kanban Board and interrupt a developer or redirect the PM whenever priorities change.
+**Use Codex, Claude Code and Antigravity together, across multiple accounts, in one workspace.**
+
+AgentDeck is a local-first app that connects your provider accounts and API keys to agents with their own roles and @handles. Those agents share a Team room group chat, where you can give directions, discuss work and have a PM coordinate agents running on different providers.
+
+For example, a PM running on Codex can write an implementation brief and assign it to a developer using Antigravity. AgentDeck routes the instructions to the right agent and account, so you do not have to copy a prompt from Codex and paste it into `agy`. Follow execution on the Kanban Board, with independent review before local integration.
 
 ![AgentDeck Kanban Board during the Mini Shop build, with four PM-delegated tasks, two active developers and visible dependencies.](assets/readme/board.png)
 
@@ -13,10 +17,33 @@ AgentDeck is a local-first workspace for an AI development team. Give a project 
 
 AgentDeck is in active, pre-release development. The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.
 
+## Multiple accounts, one Team room
+
+If your workflow involves opening `codex`, `claude` and `agy` in separate terminals, switching account logins, or carrying prompts between sessions, AgentDeck brings those accounts into the same project. Add and verify multiple CLI accounts, or configure API-key-backed accounts, then choose which account runs each agent. You can keep several accounts from the same provider registered alongside accounts from other providers.
+
+Each agent has its own @handle, role and optional model. The account supplies the provider session; it does not determine the agent's role. Agents sharing an account remain separate team members and queue behind that account's active work.
+
+An example team could look like this:
+
+| Agent | Provider and account | Responsibility |
+| --- | --- | --- |
+| `@pm` | Codex · account A | Turn your goal into task briefs and assign work to the developers. |
+| `@frontend` | Antigravity (`agy`) · account B | Implement the frontend work assigned by the PM. |
+| `@backend` | Claude Code · account C | Implement backend tasks alongside the frontend developer when capacity allows. |
+| `@reviewer` | Codex · account D | Review submitted work independently and request revisions or approve it. |
+
+Send a goal to `@pm` in Team room. In Automatic mode, the PM's validated plan creates real Board tasks, and AgentDeck dispatches each ready task through its assigned account's provider. A Codex PM can therefore hand implementation instructions to an Antigravity or Claude Code agent within AgentDeck, without a manual copy-paste step.
+
+The shared room includes recent chat context, @mentions and PM-triggered agent replies across providers. Automatic task handoffs also produce room coordination events; detailed implementation output and review evidence stay in each task's Conversation.
+
+You can register more accounts and agents than are currently running. Execution is limited to **two active runs globally**, shared between tasks and Team room, with **one active run per account**. Authentication, provider permissions and each account's rate limits still apply.
+
 ## Built around the work
 
 | Capability | What it gives you |
 | --- | --- |
+| **Multiple provider accounts** | Keep several CLI logins or API-key-backed accounts registered and assign an account to each agent. |
+| **Cross-provider group chat** | Coordinate Codex, Claude Code, Antigravity and API-backed agents in one Team room using @handles. |
 | **PM-led delegation** | Complete task briefs, acceptance criteria, file ownership and dependencies from your project goal. |
 | **Parallel development** | Up to two active executions globally, one per account, with separate Git worktrees for task work. |
 | **Independent review** | Automatic review handoffs, actionable revision feedback and approval before integration. |
@@ -90,11 +117,11 @@ Open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The application service
 
 ### Create your first project
 
-1. Add or verify your provider accounts using their official authentication flow.
+1. Add or verify your provider accounts using their official authentication flow, or configure API endpoints and keys. You can register multiple accounts from the same provider and mix them with other providers.
 2. Create a project and link a local Git repository with a clean working tree and a real default check command, such as `npm test`.
-3. Configure a PM/orchestrator, implementation developers and an independent reviewer. Different accounts allow parallel execution; agents sharing an account queue behind its active work.
+3. Configure a PM/orchestrator, implementation developers and an independent reviewer, each with an @handle and host account. For example, use Codex for the PM, Antigravity for frontend work and Claude Code for backend work. Different accounts allow parallel execution; agents sharing an account queue behind its active work.
 4. Publish project context describing the goal, architecture, file boundaries and acceptance expectations.
-5. Select **Automatic**, then give the PM a goal in Team room. Inspect its generated tasks on the Board.
+5. Select **Automatic**, then give the PM a goal in Team room, such as `@pm Build the contact page. Assign the UI to @frontend and the API to @backend.` Use handles from your own roster. The PM creates the task plan and AgentDeck routes the briefs to the assigned agents; inspect the resulting tasks on the Board.
 6. Follow implementation, review, checks and local integration. Use the task Conversation for instructions or `@pm` directions.
 
 Automatic mode commits and merges approved changes **into the linked local repository**. Publishing or pushing that repository to a remote is a separate action. See the [autonomous division guide](docs/autonomous-division.md) for the full protocol, blockers and recovery behavior.
