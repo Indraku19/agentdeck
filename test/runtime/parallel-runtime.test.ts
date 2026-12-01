@@ -653,6 +653,7 @@ test('parseAgyStreamLine and AgyPrintAdapter enforce env-i isolation, stdin prom
       const response = modeEvents.find(event => event.type === 'assistant');
       assert.ok(response?.type === 'assistant');
       const modeArgs: string[] = JSON.parse(response.text).args;
+      assert.equal(modeArgs[modeArgs.indexOf('--mode') + 1], workflowMode);
       assert.equal(modeArgs[modeArgs.indexOf('--add-dir') + 1], root);
       assert.equal(modeArgs.includes('--dangerously-skip-permissions'), false);
       assert.equal(modeArgs.includes('--settings'), workflowMode !== 'plan');

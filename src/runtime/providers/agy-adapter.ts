@@ -376,7 +376,7 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
     const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
     // Register the dispatched worktree even when resuming an existing provider session.
-    // Use sandbox-only terminal approval, not a wildcard that also permits host commands.
+    // Keep sandbox-first defaults, including when provider auto mode is unavailable.
     args.push('--add-dir', input.cwd);
     if (input.workflowMode !== 'plan') args.push('--sandbox', '--settings', JSON.stringify({ toolPermission: 'proceed-in-sandbox' }));
     if (input.model?.trim()) {
