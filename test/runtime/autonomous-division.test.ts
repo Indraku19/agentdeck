@@ -65,6 +65,27 @@ test('PM plan validation rejects cycles, missing dependencies and incomplete imp
   assert.throws(() => parseAgentPlan(envelope({ tasks: [{ ...spec, acceptance: [] }] })), /acceptance/);
 });
 
+test('Antigravity dispatch defaults follow project mode and preserve explicit execution modes', async () => {
+  const cases = [
+    { project: 'Automatic', expected: 'auto' },
+    { project: 'Manual workflow', expected: 'accept-edits' },
+    { project: 'Plan & approve', expected: 'accept-edits' },
+    { project: 'Automatic', requested: 'plan', expected: 'plan' },
+    { project: 'Automatic', requested: 'accept-edits', expected: 'accept-edits' },
+  ] as const;
+  for (const scenario of cases) {
+    const t = setup();
+    try {
+      t.command({ type: 'project.update', projectId: 'division', workflowMode: scenario.project });
+      t.command({ type: 'task.create', project: 'division', title: 'Execution mode', repo: 'app', account: 'personal' });
+      const task = t.store.snapshot().state.tasks.find(task => task.project === 'division')!;
+      t.command({ type: 'instruction.queue', taskId: task.id, text: 'Inspect this task.' });
+      t.runtime.dispatch({ taskId: task.id, ...('requested' in scenario ? { workflowMode: scenario.requested } : {}) });
+      assert.equal(t.adapter.turns[0].input.workflowMode, scenario.expected);
+    } finally { await t.close(); }
+  }
+});
+
 test('PM owns complete task instructions; developer submission hands to reviewer; only reviewed, checked and integrated work becomes Done', async () => {
   const t = setup();
   try {
@@ -78,6 +99,8 @@ test('PM owns complete task instructions; developer submission hands to reviewer
     assert.deepEqual(task.acceptance, t.spec.acceptance);
     await until(() => t.adapter.turns.length === 2, 'developer dispatched');
     const developer = t.adapter.turns[1];
+    assert.equal(t.adapter.turns[0].input.workflowMode, 'plan');
+    assert.equal(developer.input.workflowMode, 'auto');
     assert.equal(developer.input.taskId, task.id);
     assert.match(developer.input.prompt, /assigned developer/);
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)!.messages[0].authorAgentId, 'pm', JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
@@ -141,6 +164,7 @@ test('human interruption supersedes an active developer and the new instruction 
     await until(() => t.adapter.turns.length === 3, 'replacement run');
     assert.match(t.adapter.turns[2].input.prompt, /Use a clear explanatory comment/);
     assert.equal(t.adapter.turns[2].input.conversationId, undefined);
+    assert.equal(t.adapter.turns[2].input.workflowMode, 'auto');
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.generation, 2, JSON.stringify(t.store.snapshot().state.tasks.find(x => x.id === task.id)));
     old.finish(envelope({ action: 'approve', generation: 1, summary: 'stale' }));
     assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');

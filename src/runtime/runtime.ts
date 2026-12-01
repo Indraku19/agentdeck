@@ -624,7 +624,9 @@ export class WorkspaceRuntime {
       packet,
       instruction: userMsg.text,
       cwd,
-      workflowMode: input.workflowMode ?? 'accept-edits',
+      // Antigravity auto mode evaluates safe commands that need to leave the sandbox.
+      // accept-edits still asks for approval there, which headless turns cannot answer.
+      workflowMode: input.workflowMode ?? (proj.workflowMode === 'Automatic' && account.provider === 'antigravity' ? 'auto' : 'accept-edits'),
     };
   }
 
@@ -1119,7 +1121,7 @@ export class WorkspaceRuntime {
       }
 
       try {
-        const run = this.dispatch({ taskId: refreshedTask.id, dispatchId: queuedMsg.id, workflowMode: 'accept-edits' });
+        const run = this.dispatch({ taskId: refreshedTask.id, dispatchId: queuedMsg.id });
         dispatchedRuns.push(run);
         usedAccounts.add(acc.id);
         usedCwds.add(cwd);
