@@ -1,21 +1,63 @@
+<!-- markdownlint-disable MD033 -->
 # AgentDeck
 
-**Your agents work together. You set the direction.**
+![AgentDeck: Your agents work together. You set the direction. PM-led planning, parallel developers and independent review.](assets/readme/hero.svg)
+
+[Quick start](#quick-start) · [See the workflow](#from-one-goal-to-reviewed-work) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
 
 AgentDeck is a local-first workspace for an AI development team. Give a project manager agent a goal, let developers implement tasks in parallel, and route their work to an independent reviewer. Follow the work on a Kanban Board and interrupt a developer or redirect the PM whenever priorities change.
 
+![AgentDeck Kanban Board during the Mini Shop build, with four PM-delegated tasks, two active developers and visible dependencies.](assets/readme/board.png)
+
+*Actual AgentDeck UI from the recorded Mini Shop build: two developers running while dependent tasks wait.*
+
 AgentDeck is in active, pre-release development. The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.
 
-## What you can do
+## Built around the work
 
-- **Coordinate a team:** configure PM, developer and reviewer roles across authenticated accounts.
-- **Delegate through the PM:** turn a goal into complete task briefs, acceptance criteria, file ownership and dependencies.
-- **Work in parallel:** run up to two active executions globally, with one execution per account and separate Git worktrees for task work.
-- **Review automatically:** developers submit work to Review; the reviewer requests revisions or approves it. Approved work receives a fresh recorded check before local integration and Done.
-- **Keep human control:** send instructions from a task's Conversation, interrupt active work, or use `@pm` to update the existing plan.
-- **Inspect the evidence:** read conversations, immutable context packets, actual Git diffs, recorded check output and account usage.
+| Capability | What it gives you |
+| --- | --- |
+| **PM-led delegation** | Complete task briefs, acceptance criteria, file ownership and dependencies from your project goal. |
+| **Parallel development** | Up to two active executions globally, one per account, with separate Git worktrees for task work. |
+| **Independent review** | Automatic review handoffs, actionable revision feedback and approval before integration. |
+| **Human direction** | Interrupt a developer from Kanban or use `@pm` to redirect the existing plan. |
+| **Shared context** | Published project context and immutable task packets that travel with the work. |
+| **Visible evidence** | Actual code diffs, recorded checks, review decisions and account usage in one workspace. |
 
 Supported integrations include the official Gemini/Antigravity (`agy`), Claude Code (`claude`) and Codex (`codex`) CLIs, plus OpenAI-compatible and Anthropic-compatible API endpoints. Model availability depends on the selected provider and account.
+
+## From one goal to reviewed work
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/orchestration-poster.png">
+  <img src="assets/readme/orchestration.gif" alt="Animated excerpt showing PM delegation and two concurrent developer accounts in the actual AgentDeck UI." width="960" height="540">
+</picture>
+
+1. **Set the goal.** The PM defines the work and creates the task plan.
+2. **Build in parallel.** Developers execute ready tasks in separate worktrees; dependencies determine what can start.
+3. **Review and revise.** An independent reviewer examines the implementation and sends findings back to the developer.
+4. **Verify and integrate.** After approval, a fresh recorded check and successful local integration move the task to Done.
+
+Human instructions remain part of the workflow. You can interrupt active work directly from the task Conversation or direct the PM with `@pm`.
+
+<details>
+<summary><strong>Explore the review and verification evidence</strong></summary>
+
+### Reviewer feedback becomes the next action
+
+![Actual reviewer feedback returning the Mini Shop integration task to the frontend developer for a keyboard-focus revision.](assets/readme/review-feedback.png)
+
+The reviewer found a keyboard-focus defect and requested a revision. The task returned to the developer with the finding attached.
+
+### Recorded checks remain available after integration
+
+![The integrated Mini Shop task showing an actual recorded npm test result: 35 tests passed, zero failures, exit code zero.](assets/readme/recorded-checks.png)
+
+This example shows **35 passing tests in the generated Mini Shop project**, alongside its integrated worktree and recorded command output.
+
+</details>
+
+These images and the animated excerpt come from an actual recorded build. See [media notes](assets/readme/README.md) for source dates and context.
 
 ## Quick start
 
