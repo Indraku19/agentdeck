@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -57,27 +57,7 @@ export function AccountsPage({
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [orderMessage, setOrderMessage] = useState("");
   const orderPending = useRef(false);
-  const directoryRef = useRef<HTMLDivElement>(null);
 
-  // Span each card's natural height so shorter cards do not leave empty grid rows.
-  // Observe size changes from disclosures, quota refreshes, and responsive widths.
-  useLayoutEffect(() => {
-    const grid = directoryRef.current;
-    if (!grid) return;
-    const gap = parseFloat(getComputedStyle(grid).columnGap) || 12;
-    const sizeCard = (card: HTMLElement) => {
-      const span = `span ${Math.ceil(card.getBoundingClientRect().height + gap)}`;
-      if (card.style.gridRowEnd !== span) card.style.gridRowEnd = span;
-    };
-    const observer = new ResizeObserver(entries => {
-      for (const entry of entries) sizeCard(entry.target as HTMLElement);
-    });
-    for (const card of grid.querySelectorAll<HTMLElement>(".account-compact")) {
-      sizeCard(card);
-      observer.observe(card);
-    }
-    return () => observer.disconnect();
-  }, [accounts]);
   const busy = saving || orderSaving;
   const focusAfterMove = useRef<string | null>(null);
   const dragSession = useRef<{ id: string; x: number; y: number; target: string; moved: boolean } | null>(null);
@@ -114,7 +94,7 @@ export function AccountsPage({
   const anyCliAvailable = Object.values(runtime.providers).some((p) => p.available && p.cli !== "http");
 
   return (
-    <div className="content-page accounts-page">
+    <div className={`content-page accounts-page ${reordering ? "is-reordering" : ""}`}>
       <PageHeading
         title="Accounts"
         actions={
@@ -154,7 +134,7 @@ export function AccountsPage({
 
       <p className="sr-only" role="status">{orderMessage}</p>
       {reordering && <p className="account-order-hint">Drag the handle or use the arrows to reorder. Changes save automatically.</p>}
-      <div ref={directoryRef} className="account-grid account-directory" aria-label="Accounts" aria-busy={orderSaving}
+      <div className="account-grid account-directory" aria-label="Accounts" aria-busy={orderSaving}
         onKeyDown={event => {
           if (event.key === "Escape") { dragSession.current = null; setDraggedId(null); setDropTarget(null); }
         }}
