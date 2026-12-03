@@ -388,6 +388,13 @@ export function parseCommand(input: unknown): WorkspaceCommand {
   const data = object(input);
   const type = data.type;
   switch (type) {
+    case 'account.reorder': {
+      keys(data, ['type', 'accountIds']);
+      if (!Array.isArray(data.accountIds) || data.accountIds.length === 0) invalid('Provide the complete account order.');
+      const accountIds = data.accountIds.map(id => account(id)!);
+      if (new Set(accountIds).size !== accountIds.length) invalid('Account order must not contain duplicates.');
+      return { type, accountIds };
+    }
     case 'account.create': {
       keys(data, ['type', 'id', 'name', 'label', 'color', 'provider', 'authMode', 'baseUrl', 'apiKeyHint', 'availableModels', 'tokenBudget', 'limit5hTokens', 'limitWeeklyTokens', 'proExpiresAt']);
       const color = data.color;

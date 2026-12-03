@@ -7,6 +7,7 @@ export type WorkspaceCommand =
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.delete'; accountId: string }
+  | { type: 'account.reorder'; accountIds: string[] }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
   | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }

@@ -55,6 +55,47 @@ class Client {
   }
 }
 
+test('account.reorder persists a complete permutation without changing identities and rejects invalid or stale orders', async () => {
+  const root = makeTempRoot();
+  let { service, origin } = await startService(root);
+  try {
+    const client = new Client(origin);
+    await client.login();
+    const before = await client.workspace();
+    const accountIds = before.state.accounts.map(account => account.id).reverse();
+    const id = randomUUID();
+    const action: WorkspaceCommand = { type: 'account.reorder', accountIds };
+    const reordered = await client.command(before.version, action, id);
+    assert.deepEqual(reordered.state.accounts, [...before.state.accounts].reverse());
+    assert.deepEqual({ ...reordered.state, accounts: [] }, { ...before.state, accounts: [] });
+    const duplicate = await client.command(before.version, action, id);
+    assert.equal(duplicate.version, reordered.version);
+
+    const invalidOrders: unknown[] = [[], [accountIds[0], accountIds[0]], accountIds.slice(1), [...accountIds, 'missing'], ['missing', ...accountIds.slice(1)], null, 'personal', [42], ['../private']];
+    for (const invalidOrder of invalidOrders) {
+      const result = await client.commandRaw(reordered.version, { type: 'account.reorder', accountIds: invalidOrder } as WorkspaceCommand);
+      assert.equal(result.status, 400);
+      assert.equal(result.body.code, 'INVALID_COMMAND');
+      assert.deepEqual((await client.workspace()).state, reordered.state);
+    }
+    const stale = await client.commandRaw(before.version, action);
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.code, 'VERSION_CONFLICT');
+
+    // A newly registered account appends without disturbing the chosen order.
+    const added = await client.command(reordered.version, { type: 'account.create', name: 'Extra account' });
+    assert.deepEqual(added.state.accounts.slice(0, -1), reordered.state.accounts);
+    await service.close();
+    ({ service, origin } = await startService(root));
+    const restartedClient = new Client(origin);
+    await restartedClient.login();
+    assert.deepEqual((await restartedClient.workspace()).state.accounts, added.state.accounts);
+  } finally {
+    await service.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('task.delete removes inactive task, cleans dangling dependencies, guards active/worktree tasks, and persists', async () => {
   const root = makeTempRoot();
   let { service, origin } = await startService(root);
