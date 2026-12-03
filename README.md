@@ -23,7 +23,7 @@ Each screenshot below shows a live part of the workspace during the **Mini Shop*
 
 #### 1. Multiple accounts across providers
 
-Register several logins from the same provider (`gemini1`, `gemini2`) alongside other CLI providers (`codex`, `claude`) and OpenAI- or Anthropic-compatible API endpoints in one **Accounts** view. Track subscription expiry, 5-hour and weekly quota windows, token counts, and collisions without swapping global CLI profiles.
+Register several logins from the same provider (`gemini1`, `gemini2`) alongside other CLI providers (`codex`, `claude`) and OpenAI- or Anthropic-compatible API endpoints in one **Accounts** view. Track subscription expiry, 5-hour and weekly quota windows, token counts, and collisions without swapping global CLI profiles. Compact account cards keep status and primary quota visible; expand **Details & actions** for secondary usage and account actions. Choose **Reorder** to arrange accounts by dragging a handle or using the arrow buttons. The chosen order is saved across reloads and service restarts.
 
 ![AgentDeck Accounts page showing five connected accounts across Gemini, Codex, and OpenAI-compatible APIs with live 5-hour and weekly quota bars.](assets/readme/accounts.jpg)
 

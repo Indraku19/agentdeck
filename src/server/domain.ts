@@ -203,6 +203,14 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
   });
 
   switch (command.type) {
+    case 'account.reorder': {
+      const byId = new Map(state.accounts.map(account => [account.id, account]));
+      if (command.accountIds.length !== byId.size || new Set(command.accountIds).size !== byId.size || command.accountIds.some(id => !byId.has(id))) {
+        throw new DeckError('INVALID_COMMAND', 'Account order must include every existing account exactly once.');
+      }
+      state.accounts = command.accountIds.map(id => byId.get(id)!);
+      break;
+    }
     case 'account.create': {
       const { id, profileId } = generateAccountIds(command.name, state.accounts, command.id);
       const colors: Array<'mint' | 'blue' | 'purple'> = ['mint', 'blue', 'purple'];
