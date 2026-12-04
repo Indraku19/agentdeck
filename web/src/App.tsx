@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import type { FormEvent, ReactNode } from "react";
 import {
   Activity as ActivityIcon,
@@ -103,6 +104,7 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
+  const [navigationOpen, setNavigationOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [paletteSearch, setPaletteSearch] = useState("");
   const [repoFilter, setRepoFilter] = useState("all");
@@ -905,13 +907,7 @@ export function App() {
     Settings: <Settings2 size={16} />,
   };
 
-  return (
-    <div
-      className={`app ${collapsed ? "sidebar-collapsed" : ""} ${state.compact ? "compact" : ""}`}
-    >
-      <a className="skip-link" href="#main-content">
-        Skip to workspace
-      </a>
+  const sidebar = (mobile = false) => (
       <Sidebar
         projects={state.projects}
         activeProjectId={activeProjectId}
@@ -921,20 +917,43 @@ export function App() {
         accountsCount={state.accounts.length}
         agentsCount={state.agents.length}
         navIcon={navIcon}
-        onNavigate={navigate}
-        onSwitchProject={switchProject}
-        onAddProject={() => openDialog("new-project")}
-        onOpenSearch={() => openDialog("search")}
+        onNavigate={(next) => { navigate(next); if (mobile) setNavigationOpen(false); }}
+        onSwitchProject={(id) => { switchProject(id); if (mobile) setNavigationOpen(false); }}
+        onAddProject={() => { setNavigationOpen(false); openDialog("new-project"); }}
+        onOpenSearch={() => { setNavigationOpen(false); openDialog("search"); }}
       />
+  );
+
+  return (
+    <div
+      className={`app ${collapsed ? "sidebar-collapsed" : ""} ${state.compact ? "compact" : ""}`}
+    >
+      <a className="skip-link" href="#main-content">
+        Skip to workspace
+      </a>
+      <div className="desktop-navigation">{sidebar()}</div>
+      <Dialog.Root open={navigationOpen} onOpenChange={setNavigationOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="navigation-overlay" />
+          <Dialog.Content className="mobile-navigation" aria-describedby={undefined} onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            document.querySelector<HTMLButtonElement>(".mobile-navigation-trigger")?.focus();
+          }}>
+            <Dialog.Title className="sr-only">Workspace navigation</Dialog.Title>
+            <Dialog.Close className="icon-button navigation-close" aria-label="Close navigation"><X size={18} /></Dialog.Close>
+            {sidebar(true)}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <div className="workspace">
         <Topbar
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed(!collapsed)}
+          onOpenNavigation={() => setNavigationOpen(true)}
           project={p}
           page={page}
           connection={connection}
-          saving={saving}
           runtimeConnected={runtime.connected}
           activeRunsCount={runtime.activeRuns.length + runtime.activeRoomTurns.filter(t => t.state === "running").length}
           maxConcurrency={runtime.maxConcurrency}

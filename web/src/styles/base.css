@@ -13,7 +13,7 @@ body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.5;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -78,8 +78,8 @@ select,
 textarea {
   color: var(--text-primary);
   caret-color: var(--accent);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   padding: 8px 11px;
   outline: none;

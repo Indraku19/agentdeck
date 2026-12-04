@@ -1,10 +1,10 @@
 :root {
-  /* Obsidian Instrument Deck — Elevation Ladder */
-  --bg-canvas: #0b0d10;
-  --bg-rail: #0f1217;
-  --bg-surface: #141820;
-  --bg-surface-raised: #1a1f29;
-  --bg-surface-overlay: #202633;
+  /* Agent workspace — quiet surfaces, explicit signals */
+  --bg-canvas: #101213;
+  --bg-rail: #141718;
+  --bg-surface: #191d1e;
+  --bg-surface-raised: #202526;
+  --bg-surface-overlay: #282e2f;
   --bg-well: rgba(255, 255, 255, 0.022);
 
   /* Hairline Borders & Inner Specular Highlights */
@@ -17,10 +17,10 @@
   /* Typography */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-  --text-primary: #eef1f6;
-  --text-secondary: #a2abb9;
-  --text-muted: #6f7887;
-  --text-faint: #525b69;
+  --text-primary: #edf0ee;
+  --text-secondary: #b1bab6;
+  --text-muted: #8d9993;
+  --text-faint: #78857e;
 
   /* Semantic Accents */
   --accent: #34d399;
@@ -45,6 +45,17 @@
   --danger-surface: rgba(248, 113, 113, 0.12);
   --danger-border: rgba(248, 113, 113, 0.32);
 
+  /* Shared rhythm and control geometry */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --control-height: 36px;
+  --control-bg: #171b1c;
+  --control-border: rgba(255, 255, 255, 0.14);
+
   /* Radii */
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -66,7 +77,7 @@
   --dur-drawer: 220ms;
 
   /* Shell Geometry */
-  --sidebar: 236px;
-  --topbar-h: 48px;
-  --statusbar-h: 28px;
+  --sidebar: 240px;
+  --topbar-h: 56px;
+  --statusbar-h: 32px;
 }
