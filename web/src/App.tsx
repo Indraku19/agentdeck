@@ -35,6 +35,8 @@ import type {
   TaskChanges,
 } from "../../shared/types/commands.ts";
 import { useWorkspace } from "./api/useWorkspace";
+import { ProjectReadiness } from "./components/common/ProjectReadiness";
+import { projectSetup } from "./lib/workspaceGuidance";
 import { Sidebar } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
 import { StatusBar } from "./components/layout/StatusBar";
@@ -1005,9 +1007,19 @@ export function App() {
             </div>
           )}
 
+          {(page === "Board" || page === "Team room") && (
+            <ProjectReadiness key={p.id} steps={projectSetup(p, state.accounts, state.agents, runtime, tasks)} hasWork={tasks.length > 0} onAction={(action) => {
+              if (action === "project") openEditProject();
+              else if (action === "accounts") navigate("Accounts");
+              else if (action === "agents") navigate("Agent presets");
+              else { setGoal(""); setMode(currentWorkflowMode); openDialog("plan"); }
+            }} />
+          )}
+
           {page === "Board" && (
             <BoardPage
               project={p}
+              runtime={runtime}
               accounts={state.accounts}
               agents={state.agents}
               tasks={tasks}

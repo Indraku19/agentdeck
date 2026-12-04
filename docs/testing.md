@@ -45,3 +45,19 @@ Use the [autonomous division guide](autonomous-division.md) for current acceptan
 Report the command, exit status, relevant counts and platform. For a manual flow, record the actual action and observed result. A screenshot of a button is not proof that its operation completed. Mark unavailable live or browser checks as outstanding; do not silently replace them with static inspection.
 
 For documentation-only changes, validate Markdown links and anchors, referenced files, npm script names and GitHub template structure. Security-related reproductions follow [SECURITY.md](../SECURITY.md).
+
+## Synthetic browser regression checks
+
+The optional Python Playwright check mocks the local HTTP API with repository fixtures. It never contacts a provider or reads private workspace state. In one terminal, run:
+
+```sh
+node node_modules/vite/bin/vite.js --port 5178
+```
+
+In another terminal, use a Python virtual environment with `playwright` installed and Chromium downloaded (`python -m playwright install chromium`), then run:
+
+```sh
+python test/ui/workspace.py
+```
+
+It checks all seven pages at desktop, laptop, and narrow viewport sizes, task tabs, empty search recovery, mobile navigation, Escape dismissal, and focus restoration. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.

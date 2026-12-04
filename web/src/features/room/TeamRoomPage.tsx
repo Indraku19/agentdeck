@@ -9,6 +9,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import { parseMentions } from "../../model";
 import type { AccountProfile, Project, WorkspaceAgent } from "../../model";
 import type {
   ActiveRoomTurnSummary,
@@ -89,6 +90,7 @@ export function TeamRoomPage({
   onToast: (message: string) => void;
 }) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
 
@@ -101,7 +103,7 @@ export function TeamRoomPage({
   const activeMentionIndex = mentionSuggestions.length > 0 ? Math.min(mentionIdx, mentionSuggestions.length - 1) : 0;
 
   return (
-    <div className="team-room-shell">
+    <div className={`team-room-shell ${rosterOpen ? "roster-open" : ""}`}>
       <div className="room-main">
         <header className="room-header">
           <div className="room-title-inline">
@@ -113,6 +115,7 @@ export function TeamRoomPage({
             </span>
           </div>
           <div className="room-header-actions">
+            <button type="button" className="button subtle sm" aria-expanded={rosterOpen} aria-controls="room-roster-panel" onClick={() => setRosterOpen(!rosterOpen)}><Users size={14} />{rosterOpen ? "Hide agents" : "Show agents"}</button>
             <label
               className="checkbox-label room-auto-toggle"
               title={currentProject?.workflowMode === "Automatic" ? "Apply validated PM plans to the Board and dispatch assigned developers" : "When enabled, PM mentions trigger developer replies (max depth 1)"}
@@ -194,12 +197,12 @@ export function TeamRoomPage({
           {!roomLoading && roomMessages.length === 0 && (
             <div className="large-empty room-empty">
               <Users size={28} />
-              <h2>Start a thread</h2>
-              <p>Tag @pm to delegate or greet the team.</p>
+              <h2>What should your team work on?</h2>
+              <p>Describe an outcome to @pm, or mention an agent to discuss a specific part of the project.</p>
               <div className="room-empty-actions">
                 <button
                   type="button"
-                  className="button primary"
+                  className="button"
                   disabled={roomSending}
                   onClick={() =>
                     void onSendRoomMessage(
@@ -211,7 +214,7 @@ export function TeamRoomPage({
                   <Send size={14} />
                   Greet team
                 </button>
-                <button className="button" onClick={onOpenDelegateModal}>
+                <button className="button primary" onClick={onOpenDelegateModal}>
                   <Sparkles size={14} />
                   Delegate to @pm
                 </button>
@@ -351,6 +354,7 @@ export function TeamRoomPage({
         </div>
 
         <div className="room-composer">
+          <p className="room-routing-hint">{parseMentions(roomInput).length > 0 ? "Mentions select recipients. @all addresses active agents." : currentProject?.workflowMode === "Automatic" ? "Without a mention, this message goes to the PM." : "Without a mention, this message addresses all active agents."} {roomAutoDelegate ? currentProject?.workflowMode === "Automatic" ? "Validated PM plans can create tasks and start work automatically." : "PM mentions can trigger developer replies." : "Automatic delegation is off."}</p>
           <div className="room-mention-chips">
             <button
               type="button"
@@ -443,8 +447,8 @@ export function TeamRoomPage({
         </div>
       </div>
 
-      <TeamRoster accounts={accounts} agents={agents} turns={projectActiveRoomTurns}
-        onInsertMention={onInsertMention} onManageAgents={onManageAgents} />
+      <div id="room-roster-panel" className="room-roster-panel" hidden={!rosterOpen}><TeamRoster accounts={accounts} agents={agents} turns={projectActiveRoomTurns}
+        onInsertMention={onInsertMention} onManageAgents={onManageAgents} /></div>
     </div>
   );
 }

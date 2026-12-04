@@ -130,7 +130,7 @@ export function BoardHeader({
           </select>
           {currentWorkflowMode === "Plan & approve" && (
             <button
-              className="button primary sm"
+              className="button sm"
               disabled={workflowBusy || saving}
               onClick={onRunWorkflowStep}
             >
@@ -140,7 +140,7 @@ export function BoardHeader({
           )}
           {currentWorkflowMode === "Automatic" && (
             <button
-              className={`button sm ${isSchedulerActive ? "subtle" : "primary"}`}
+              className="button sm"
               disabled={workflowBusy || saving}
               onClick={onToggleScheduler}
             >
@@ -148,11 +148,11 @@ export function BoardHeader({
               {isSchedulerActive ? "Pause scheduler" : "Start scheduler"}
             </button>
           )}
-          <button className="button sm orchestrator-button" onClick={onOpenPlan}>
+          <button className="button primary sm" onClick={onOpenPlan}>
             <Sparkles size={13} />
             Plan work
           </button>
-          <button className="button primary sm" onClick={onNewTask}>
+          <button className="button sm" onClick={onNewTask}>
             <Plus size={14} />
             New task
             <kbd>N</kbd>
@@ -166,7 +166,7 @@ export function BoardHeader({
           <Search size={13} />
           <input
             aria-label="Search tasks"
-            placeholder="Filter tasks…"
+            placeholder="Search tasks…"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
           />

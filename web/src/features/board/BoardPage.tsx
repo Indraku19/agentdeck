@@ -1,3 +1,5 @@
+import { taskSignal } from "../../lib/workspaceGuidance";
+import type { RuntimeStatus } from "../../../../shared/types/commands.ts";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { columns } from "../../model";
@@ -31,6 +33,7 @@ export type {
 
 export function BoardPage({
   project,
+  runtime,
   accounts,
   agents,
   tasks,
@@ -73,6 +76,7 @@ export function BoardPage({
   onToast,
 }: {
   project: Project;
+  runtime: RuntimeStatus;
   accounts: AccountProfile[];
   agents: WorkspaceAgent[];
   tasks: Task[];
@@ -209,6 +213,12 @@ export function BoardPage({
         onToggleThreadsOnly={onToggleThreadsOnly}
         onClearFilters={onClearFilters}
       />
+      {filtered.length === 0 && (
+        <div className="board-empty-state">
+          <div><h2>{tasks.length ? "No tasks match your filters" : "Turn a goal into a plan"}</h2><p>{tasks.length ? "Adjust your search or clear filters to see the project’s tasks." : "Describe what you want to achieve, review the plan, then follow the work here."}</p></div>
+          {tasks.length ? <button className="button" onClick={() => { onSearchChange(""); onClearFilters(); }}>Clear search and filters</button> : <button className="button primary" onClick={onOpenPlan}>Plan work</button>}
+        </div>
+      )}
       <div className="board-scroll">
         <div className="kanban" aria-label="Project task board">
           {columns.map((column) => (
@@ -258,6 +268,7 @@ export function BoardPage({
                     <TaskCard
                       key={task.id}
                       task={task}
+                      signal={taskSignal(task, allTasks, runtime, accounts)}
                       accountsList={accounts}
                       agentsList={agents}
                       isRunning={activeRuns.some((r) => r.taskId === task.id)}

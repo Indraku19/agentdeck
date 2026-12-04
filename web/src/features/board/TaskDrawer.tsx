@@ -40,6 +40,7 @@ import type { CommandResult } from "../../api/useWorkspace";
 import type { ActiveRunSummary, WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { Conversation } from "../../components/chat/Conversation";
 import { DiffView, StatusIcon } from "../../components/common/ui";
+import { taskSignal } from "../../lib/workspaceGuidance";
 import { formatTime, statusClass } from "../../lib/format";
 
 export function TaskDrawer({
@@ -151,6 +152,7 @@ export function TaskDrawer({
           ? "Cancel queued instructions before deleting"
           : undefined;
   const canDeleteTask = !saving && !deleteBlockedReason;
+  const signal = taskSignal(current, allTasks, runtime, accounts);
 
   return (
     <aside
@@ -193,6 +195,7 @@ export function TaskDrawer({
           )}
         </div>
         <h2>{current.title}</h2>
+        <div className={`task-signal ${signal.tone}`}><strong>{signal.title}</strong><p>{signal.detail}</p></div>
         <div className="task-repo">
           <FolderGit2 size={13} />
           {current.repo}
@@ -250,6 +253,30 @@ export function TaskDrawer({
       >
         {tab === "Overview" && (
           <>
+            <div className="brief-heading">
+              <h3>Description</h3>
+              <button
+                type="button"
+                className="text-button"
+                disabled={saving || current.status === "Done"}
+                title={current.status === "Done" ? "Reopen task to edit brief" : undefined}
+                onClick={onOpenEditBrief}
+              >
+                Edit brief
+              </button>
+            </div>
+            <p className="task-description">{current.description}</p>
+            <h3>Acceptance criteria</h3>
+            {current.acceptance.length === 0 && <p className="muted">No acceptance criteria yet. Edit the brief to define a verifiable result.</p>}
+            <ul className="acceptance-list">
+              {current.acceptance.map((a, i) => (
+                <li key={i}>
+                  <Square size={13} />
+                  <span>{a}</span>
+                </li>
+              ))}
+            </ul>
+            <h3>Assignment</h3>
             <div className="task-properties">
               <label>
                 Account
@@ -356,28 +383,6 @@ export function TaskDrawer({
                 </p>
               )}
             {current.automation && <p className="hint-inline">Division workflow · {current.automation.phase} · review round {current.automation.round}</p>}
-            <div className="brief-heading">
-              <h3>Description</h3>
-              <button
-                type="button"
-                className="text-button"
-                disabled={saving || current.status === "Done"}
-                title={current.status === "Done" ? "Reopen task to edit brief" : undefined}
-                onClick={onOpenEditBrief}
-              >
-                Edit brief
-              </button>
-            </div>
-            <p className="task-description">{current.description}</p>
-            <h3>Acceptance criteria</h3>
-            <ul className="acceptance-list">
-              {current.acceptance.map((a, i) => (
-                <li key={i}>
-                  <Square size={13} />
-                  <span>{a}</span>
-                </li>
-              ))}
-            </ul>
             {current.dependencies.length > 0 && (
               <>
                 <h3>Dependencies</h3>

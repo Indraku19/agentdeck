@@ -9,6 +9,7 @@ import {
   MoreHorizontal,
   Trash2,
 } from "lucide-react";
+import type { TaskSignal } from "../../lib/workspaceGuidance";
 import { columns, providerDisplayName } from "../../model";
 import type {
   AccountProfile,
@@ -20,6 +21,7 @@ import { Avatar, StatusIcon } from "../../components/common/ui";
 
 export function TaskCard({
   task,
+  signal,
   accountsList,
   agentsList,
   isRunning,
@@ -32,6 +34,7 @@ export function TaskCard({
   onDelete,
 }: {
   task: Task;
+  signal: TaskSignal;
   accountsList: AccountProfile[];
   agentsList: WorkspaceAgent[];
   isRunning: boolean;
@@ -94,6 +97,7 @@ export function TaskCard({
         </div>
 
         <h3>{task.title}</h3>
+        <div className={`card-signal ${signal.tone}`} title={signal.detail}>{signal.title}</div>
 
         {task.tags.length > 0 && (
           <div className="card-tags">
@@ -147,13 +151,13 @@ export function TaskCard({
                   : "Unassigned"}
           </span>
           <span className="toolbar-spacer" />
-          {isRunning || task.status === "In progress" ? (
+          {isRunning || isCheckRunning ? (
             <span className="working-label">
               <span />
-              {isRunning ? "Running" : "Working"}
+              {isCheckRunning ? "Verifying" : "Running"}
             </span>
           ) : task.checks > 0 ? (
-            <span className="check-label" title={`${task.checks} recorded checks`}>
+            <span className="recorded-check-label" title={`${task.checks} recorded checks; inspect results in Changes`}>
               <CheckCheck size={12} />
               {task.checks}
             </span>
