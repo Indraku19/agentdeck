@@ -110,7 +110,7 @@ export function TeamRoomPage({
             <h1 className="room-title">Team room</h1>
             <span className="room-subtitle">
               {currentProject ? `${currentProject.name} · ` : ""}
-              {currentProject?.workflowMode === "Automatic" ? "Autonomous division · " : ""}{activeAgents.length} active · {accounts.length}{" "}
+              {currentProject?.workflowMode === "Automatic" ? "Autonomous division · " : ""}{activeAgents.length} enabled agents · {accounts.length}{" "}
               {accounts.length === 1 ? "account" : "accounts"}
             </span>
           </div>

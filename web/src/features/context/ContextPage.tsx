@@ -168,15 +168,16 @@ export function ContextPage({
   ];
 
   return (
-    <div className="content-page">
+    <div className="content-page context-page">
       <PageHeading
         title="Context"
+        description="The shared brief, rules, and decisions your agents use to work on this project."
         badge={<span className="badge mint">Rev. {projectRevision}</span>}
         actions={
           <>
             <button
               type="button"
-              className="button"
+              className="button primary"
               disabled={saving}
               onClick={() =>
                 editingContext ? setEditingContext(false) : openContextEditor()
@@ -207,6 +208,7 @@ export function ContextPage({
         }
       />
 
+      <div className="context-revision-note"><strong>Save updates the shared content.</strong> Publish advances the project revision so changes can be tracked against task context.</div>
       {editingContext ? (
         <form
           className="context-editor"
@@ -217,6 +219,7 @@ export function ContextPage({
         >
           <div className="context-editor-head">
             <h3>Edit context · {project.name}</h3>
+            <p>Keep the brief specific and decisions explicit. Publishing creates a new context revision.</p>
           </div>
           <div className="context-editor-grid">
             <label>
@@ -306,7 +309,7 @@ export function ContextPage({
             ) : (
               <>
                 <FolderGit2 size={15} />
-                <span>Using sample fixture</span>
+                <span>{project.isSample && !project.repositories.some(repo => repo.path) ? "Sample project · no repository linked" : "Repository index unavailable"}</span>
                 <button
                   type="button"
                   className="button sm ml-auto"
@@ -343,7 +346,7 @@ export function ContextPage({
           )}
           <div className="knowledge-grid">
             {contextCards.map((item) => (
-              <section className="knowledge-card" key={item.title}>
+              <section className={`knowledge-card ${item.title === "Project brief" ? "context-brief-card" : ""}`} key={item.title}>
                 <div className="knowledge-card-head">
                   <span className="knowledge-icon">{item.icon}</span>
                   <div className="knowledge-card-tags">

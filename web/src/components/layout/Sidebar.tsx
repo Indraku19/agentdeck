@@ -44,12 +44,15 @@ export function Sidebar({
   onOpenSearch: () => void;
 }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherPosition, setSwitcherPosition] = useState({ left: 0, top: 0, width: 224 });
   const switcherRef = useRef<HTMLDivElement>(null);
+  const switcherTriggerRef = useRef<HTMLButtonElement>(null);
   const activeProject =
     projects.find((item) => item.id === activeProjectId) ?? projects[0];
 
   useEffect(() => {
     if (!switcherOpen) return;
+    switcherRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
     const handleMouseDown = (event: MouseEvent) => {
       if (
         switcherRef.current &&
@@ -61,15 +64,28 @@ export function Sidebar({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSwitcherOpen(false);
+        switcherTriggerRef.current?.focus();
       }
     };
+    const closeOnResize = () => setSwitcherOpen(false);
     document.addEventListener("mousedown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", closeOnResize);
     return () => {
       document.removeEventListener("mousedown", handleMouseDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", closeOnResize);
     };
   }, [switcherOpen]);
+
+  function toggleSwitcher() {
+    const rect = switcherTriggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const compact = rect.width < 100;
+      setSwitcherPosition({ left: compact ? rect.right + 10 : rect.left, top: Math.max(8, Math.min(compact ? rect.top : rect.bottom + 6, window.innerHeight - 320)), width: Math.max(224, rect.width) });
+    }
+    setSwitcherOpen(!switcherOpen);
+  }
 
   return (
     <aside className="sidebar" aria-label="Workspace sidebar">
@@ -101,9 +117,13 @@ export function Sidebar({
         <button
           type="button"
           className={`project-switcher-trigger ${switcherOpen ? "open" : ""}`}
+          ref={switcherTriggerRef}
           aria-haspopup="listbox"
           aria-expanded={switcherOpen}
-          onClick={() => setSwitcherOpen((prev) => !prev)}
+          onClick={toggleSwitcher}
+          onKeyDown={(event) => {
+            if (!switcherOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); toggleSwitcher(); }
+          }}
           title={
             activeProject
               ? `${activeProject.name} · Switch project`
@@ -127,12 +147,19 @@ export function Sidebar({
         {switcherOpen && (
           <div
             className="project-switcher-menu"
+            style={{ position: "fixed", ...switcherPosition, right: "auto" }}
           >
             <div className="project-switcher-menu-head">Switch project</div>
             <div
               className="project-switcher-list"
               role="listbox"
               aria-label="Switch project"
+              onKeyDown={(event) => {
+                const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+                const index = options.indexOf(document.activeElement as HTMLButtonElement);
+                const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : event.key === "ArrowDown" ? (index + 1) % options.length : event.key === "ArrowUp" ? (index - 1 + options.length) % options.length : null;
+                if (next !== null && options[next]) { event.preventDefault(); options[next].focus(); }
+              }}
             >
               {projects.map((item) => {
                 const isSelected = item.id === activeProjectId;
@@ -146,6 +173,7 @@ export function Sidebar({
                     onClick={() => {
                       onSwitchProject(item.id);
                       setSwitcherOpen(false);
+                      switcherTriggerRef.current?.focus();
                     }}
                   >
                     <span className={`project-symbol ${item.color}`}>

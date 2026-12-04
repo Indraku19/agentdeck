@@ -97,6 +97,7 @@ export function AccountsPage({
     <div className={`content-page accounts-page ${reordering ? "is-reordering" : ""}`}>
       <PageHeading
         title="Accounts"
+        description="Connect providers, confirm account identity, and inspect usage or limits. Agents share the execution capacity of their host accounts."
         actions={
           <>
             {accounts.length > 1 && (
@@ -147,13 +148,15 @@ export function AccountsPage({
           const statusBadge = isSigningIn
             ? { label: "Signing in…", tone: "mint" as const }
             : runningSlot
-              ? { label: `Running ${runningSlot.taskId}`, tone: "mint" as const }
+              ? { label: runningSlot.state === "unknown" ? "Outcome unknown" : runningSlot.state === "dispatching" ? `Starting ${runningSlot.taskId}` : `Running ${runningSlot.taskId}`, tone: runningSlot.state === "unknown" ? "amber" as const : "mint" as const }
               : a.quotaStatus === "limited"
                 ? { label: "429 Limited", tone: "danger" as const }
                 : a.authState === "collision-detected"
                   ? { label: "Collision", tone: "amber" as const }
                   : a.authState === "user-confirmed"
-                    ? a.quotaStatus === "warning"
+                    ? !providerCap?.available || !providerCap.execSupported
+                      ? { label: "Provider unavailable", tone: "amber" as const }
+                      : a.quotaStatus === "warning"
                       ? { label: "Near limit", tone: "amber" as const }
                       : { label: "Ready", tone: "mint" as const }
                     : { label: "Unverified", tone: "neutral" as const };

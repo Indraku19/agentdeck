@@ -36,6 +36,7 @@ import type {
 } from "../../shared/types/commands.ts";
 import { useWorkspace } from "./api/useWorkspace";
 import { ProjectReadiness } from "./components/common/ProjectReadiness";
+import { ModalFocusContext } from "./components/common/ui";
 import { projectSetup } from "./lib/workspaceGuidance";
 import { Sidebar } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
@@ -107,6 +108,7 @@ export function App() {
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const modalOpener = useRef<HTMLElement | null>(null);
   const [search, setSearch] = useState("");
   const [paletteSearch, setPaletteSearch] = useState("");
   const [repoFilter, setRepoFilter] = useState("all");
@@ -329,6 +331,9 @@ export function App() {
 
   const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
   const activeProjectId = p.id;
+  useEffect(() => {
+    document.getElementById("main-content")?.scrollTo({ top: 0, left: 0 });
+  }, [page, activeProjectId]);
   const projectRevision = state.contextRevisions[activeProjectId] ?? 1;
   const currentWorkflowMode: WorkflowMode = p.workflowMode ?? "Plan & approve";
   const isSchedulerActive = runtime.scheduler.activeProjectIds.includes(activeProjectId);
@@ -512,13 +517,14 @@ export function App() {
 
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const input =
         e.target instanceof HTMLElement &&
         !!e.target.closest("input,textarea,select,[contenteditable=true]");
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
         setDialog("search");
-      } else if (e.key === "Escape" && !dialog) {
+      } else if (e.key === "Escape" && !dialog && selected) {
         setSelected(null);
         setFullTask(false);
         opener.current?.focus();
@@ -532,7 +538,7 @@ export function App() {
     };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [dialog]);
+  }, [dialog, selected]);
 
   const projectActiveRoomTurns = runtime.activeRoomTurns.filter(
     (t) => t.projectId === activeProjectId,
@@ -927,8 +933,17 @@ export function App() {
   );
 
   return (
+    <ModalFocusContext.Provider value={modalOpener}>
     <div
       className={`app ${collapsed ? "sidebar-collapsed" : ""} ${state.compact ? "compact" : ""}`}
+      onClickCapture={(event) => {
+        if (event.target instanceof Element && !event.target.closest('[role="dialog"], .dialog-overlay, .navigation-overlay')) {
+          modalOpener.current = event.target.closest<HTMLElement>('button, a, input, textarea, select, [tabindex]') ?? document.activeElement as HTMLElement;
+        }
+      }}
+      onKeyDownCapture={(event) => {
+        if (event.target instanceof Element && !event.target.closest('[role="dialog"]')) modalOpener.current = document.activeElement as HTMLElement;
+      }}
     >
       <a className="skip-link" href="#main-content">
         Skip to workspace
@@ -1102,7 +1117,7 @@ export function App() {
             />
           )}
 
-          {page === "Activity" && <ActivityPage activity={state.activity} />}
+          {page === "Activity" && <ActivityPage activity={state.activity} tasks={state.tasks} onOpenTask={(task) => { setProject(task.project); navigate("Board"); openTask(task.id); }} />}
 
           {page === "Team room" && (
             <TeamRoomPage
@@ -1533,5 +1548,6 @@ export function App() {
           </div>
         )}
     </div>
+    </ModalFocusContext.Provider>
   );
 }

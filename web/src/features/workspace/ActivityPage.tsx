@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Activity as ActivityIcon, Search, X } from "lucide-react";
-import type { Activity } from "../../model";
+import type { Activity, Task } from "../../model";
 import { PageHeading } from "../../components/common/ui";
 import { formatTime } from "../../lib/format";
 
-export function ActivityPage({ activity }: { activity: Activity[] }) {
+export function ActivityPage({ activity, tasks, onOpenTask }: { activity: Activity[]; tasks: Task[]; onOpenTask: (task: Task) => void }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const visible = q
@@ -15,6 +15,7 @@ export function ActivityPage({ activity }: { activity: Activity[] }) {
     <div className="content-page">
       <PageHeading
         title="Activity"
+        description="Trace workspace changes and open the related task when it is available."
         badge={<span className="badge neutral">{activity.length}</span>}
         actions={
           activity.length > 0 ? (
@@ -52,7 +53,10 @@ export function ActivityPage({ activity }: { activity: Activity[] }) {
         </div>
       ) : (
         <div className="activity-list">
-          {visible.map((event) => (
+          {visible.map((event) => {
+            const tokens = new Set(`${event.title} ${event.detail}`.split(/[^A-Za-z0-9_-]+/));
+            const relatedTask = tasks.find(task => tokens.has(task.id));
+            return (
             <div className="activity-event" key={event.id}>
               <span className="event-icon">
                 <ActivityIcon size={15} />
@@ -60,10 +64,11 @@ export function ActivityPage({ activity }: { activity: Activity[] }) {
               <div>
                 <strong>{event.title}</strong>
                 <p>{event.detail}</p>
+                {relatedTask && <button type="button" className="text-button activity-task-link" onClick={() => onOpenTask(relatedTask)}>Open {relatedTask.id}</button>}
               </div>
               <time title={event.time}>{formatTime(event.time)}</time>
             </div>
-          ))}
+          ); })}
         </div>
       )}
     </div>

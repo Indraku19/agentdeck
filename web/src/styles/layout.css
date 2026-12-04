@@ -897,3 +897,55 @@ button.status-pill:hover {
 .card-signal.danger { color: var(--danger); }
 .card-signal.success { color: var(--accent); }
 .recorded-check-label { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 11px; }
+
+/* Knowledge reads as a document; operational directories keep actions in reach. */
+.content-page { padding: 32px; max-width: 1200px; }
+.section-heading { margin-bottom: 24px; }
+.section-heading h1 { font-size: 26px; letter-spacing: -.035em; }
+.section-heading > p { max-width: 76ch; margin-top: 8px; }
+.context-revision-note, .directory-note { color: var(--text-secondary); padding: 12px 16px; border-left: 2px solid var(--border-strong); margin-bottom: 24px; font-size: 12px; line-height: 1.65; }
+.context-revision-note strong { color: var(--text-primary); font-weight: 500; }
+.context-page .knowledge-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.context-page .knowledge-card { padding: 24px; box-shadow: none; }
+.context-page .context-brief-card { grid-column: 1 / -1; background: var(--bg-rail); border-left: 2px solid var(--accent-border); }
+.context-page .context-brief-card h3 { font-size: 18px; }
+.context-page .context-brief-card p { font-size: 15px; max-width: 80ch; line-height: 1.8; }
+.context-index-strip { flex-wrap: wrap; }
+.context-index-strip > span { min-width: 0; overflow-wrap: anywhere; }
+.accounts-page .account-directory { align-items: start; gap: 16px; }
+.accounts-page .account-compact, .accounts-page.is-reordering .account-compact { height: auto; min-height: 224px; overflow: visible; padding: 20px; }
+.account-details > summary { min-height: 36px; }
+.account-actions { flex-wrap: wrap; }
+.account-actions .button, .account-badges .badge { white-space: normal; }
+.account-card { box-shadow: none; }
+.account-card .account-actions { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+.settings-section { background: var(--bg-surface); padding: 24px; border-radius: var(--radius-lg); border: 1px solid var(--border-subtle); margin-bottom: 20px; }
+.settings-section > h2 { font-size: 15px; color: var(--text-primary); text-transform: none; letter-spacing: -.01em; }
+.settings-row { gap: 24px; }
+.settings-row > div { min-width: 0; overflow-wrap: anywhere; }
+.settings-row > .badge { white-space: normal; flex-shrink: 0; }
+.settings-section:last-child { border-color: var(--danger-border); }
+.activity-event { padding: 20px 0; gap: 16px; }
+.activity-event > div { min-width: 0; overflow-wrap: anywhere; }
+.activity-task-link { margin-top: 8px; }
+.dialog { border: 1px solid var(--border-default); padding: 24px; }
+.dialog-heading { padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
+.dialog-heading h2 { font-size: 20px; }
+.dialog-form label:not(.checkbox-label) { display: flex; flex-direction: column; gap: 6px; }
+.dialog-footer { padding-top: 20px; margin-top: 12px; }
+.dialog-footer-actions { gap: 8px; }
+@media (max-width: 820px) {
+  .content-page { padding: 24px 16px; }
+  .section-heading h1 { font-size: 24px; }
+  .section-heading-actions { margin-left: 0; }
+  .context-page .knowledge-grid { grid-template-columns: minmax(0, 1fr); }
+  .context-page .knowledge-card { padding: 20px; }
+  .context-page .context-brief-card { grid-column: auto; }
+  .settings-section { padding: 20px 16px; }
+  .settings-row { flex-wrap: wrap; gap: 12px; }
+  .dialog { padding: 20px; max-height: calc(100dvh - 32px); }
+  .task-full-toggle { display: none; }
+  .button, .button.sm, .icon-button { min-height: 40px; }
+  .icon-button { min-width: 40px; }
+  .nav-link { min-height: 44px; }
+}

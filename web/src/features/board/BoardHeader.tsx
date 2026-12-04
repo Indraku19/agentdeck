@@ -98,6 +98,7 @@ export function BoardHeader({
           </span>
           <div className="board-title-inline">
             <h1>{project.name}</h1>
+            {project.isSample && <span className="badge neutral">Sample project</span>}
             <span className="board-inline-meta">
               {inlineParts.join(" · ")}
             </span>

@@ -29,6 +29,7 @@ export function AgentsPage({
     <div className="content-page">
       <PageHeading
         title="Agents"
+        description="Define who plans, implements, and reviews. Each agent runs through its host account."
         actions={
           <button
             type="button"
@@ -41,7 +42,7 @@ export function AgentsPage({
           </button>
         }
       />
-      <p className="muted agent-directory-hint">Assign roles, handles, and host accounts for Team room and Board orchestration.</p>
+      <p className="directory-note">Handles select agents in Team room. Roles authorize their work. An active agent still needs a confirmed, available host account.</p>
       <div className="account-grid">
         {agents.map((ag) => {
           const hostAcc = accounts.find((a) => a.id === ag.accountId);
@@ -62,7 +63,7 @@ export function AgentsPage({
                           : "Custom"}
                   </span>
                   <span className={`badge ${ag.active ? "mint" : "amber"}`}>
-                    {ag.active ? "Active" : "Paused"}
+                    {ag.active ? "Enabled" : "Paused"}
                   </span>
                 </div>
               </div>
