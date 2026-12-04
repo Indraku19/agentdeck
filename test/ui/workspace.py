@@ -203,6 +203,11 @@ with sync_playwright() as pw:
         assert page.locator('.task-panel').evaluate('(e) => e.scrollWidth <= e.clientWidth + 1')
         expect(page.locator('.task-tabs')).to_be_in_viewport()
         page.get_by_role('button', name='Close task', exact=True).click()
+        # An uncertain provider still reserves capacity, but must not be labeled Running.
+        fixture['runtime']['activeRuns'] = [{'runId':'unknown-run', 'dispatchId':'synthetic', 'taskId':fixture['state']['tasks'][0]['id'], 'projectId':'commerce', 'repo':'app', 'accountId':'personal', 'profileId':'synthetic', 'mode':'agy-print', 'state':'unknown', 'cwd':'/tmp/synthetic', 'startedAt':'2026-01-01T00:00:00Z'}]
+        page.reload()
+        page.locator('.working-label').filter(has_text='Outcome unknown').wait_for()
+        assert '1/2 slots in use' in page.locator('.status-pill').inner_text()
         offline = True
         page.reload()
         page.get_by_role('alert').filter(has_text='Local service offline').wait_for()

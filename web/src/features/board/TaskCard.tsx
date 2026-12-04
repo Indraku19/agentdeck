@@ -154,7 +154,7 @@ export function TaskCard({
           {isRunning || isCheckRunning ? (
             <span className="working-label">
               <span />
-              {isCheckRunning ? "Verifying" : "Running"}
+              {isCheckRunning ? "Verifying" : signal.title}
             </span>
           ) : task.checks > 0 ? (
             <span className="recorded-check-label" title={`${task.checks} recorded checks; inspect results in Changes`}>

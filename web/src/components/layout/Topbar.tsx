@@ -91,8 +91,8 @@ export function Topbar({
         >
           <span className="status-pill-dot" />
           {connection === "connected"
-              ? runtimeConnected
-                ? `${activeRunsCount}/${maxConcurrency} agents running`
+              ? runtimeConnected || activeRunsCount > 0
+                ? `${activeRunsCount}/${maxConcurrency} slots in use`
                 : "Set up agents"
               : connection === "connecting"
                 ? "Connecting…"
