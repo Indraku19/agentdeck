@@ -847,3 +847,53 @@ button.status-pill:hover {
   .service-banner { margin: 12px; flex-wrap: wrap; }
   .service-banner-actions { margin-left: 28px; }
 }
+
+/* Contextual setup shares the same project scope as Board and Team room. */
+.project-readiness { margin: 16px 24px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); flex-shrink: 0; }
+.project-readiness > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; cursor: pointer; list-style: none; }
+.project-readiness > summary::-webkit-details-marker { display: none; }
+.project-readiness > summary > span:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+.project-readiness strong { font-size: 13px; font-weight: 600; }
+.readiness-summary-action { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.readiness-steps { padding: 0 16px; }
+.readiness-step { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border-subtle); }
+.readiness-step > svg { margin-top: 3px; color: var(--text-muted); }
+.readiness-step.is-complete > svg { color: var(--accent); }
+.readiness-step > div { flex: 1; min-width: 0; }
+.readiness-step p, .readiness-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.readiness-note { padding: 8px 16px 16px; }
+.board-empty-state { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 24px 24px 0; padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
+.board-empty-state h2 { font-size: 18px; margin-bottom: 6px; }
+.board-empty-state p { color: var(--text-secondary); max-width: 65ch; }
+.task-signal { border-left: 2px solid var(--border-strong); padding: 8px 12px; margin-top: 16px; background: var(--bg-surface); }
+.task-signal strong { font-size: 12px; }
+.task-signal p { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+.task-signal.warning { border-color: var(--amber); }
+.task-signal.danger { border-color: var(--danger); }
+.task-signal.success { border-color: var(--accent); }
+.team-room-shell { grid-template-columns: minmax(0, 1fr); }
+.team-room-shell.roster-open { grid-template-columns: minmax(0, 1fr) 280px; }
+.room-main { border-right: 0; }
+.roster-open .room-main { border-right: 1px solid var(--border-subtle); }
+.room-roster-panel { min-height: 0; overflow: auto; }
+.room-roster-panel[hidden] { display: none; }
+.room-routing-hint { color: var(--text-secondary); font-size: 12px; margin-bottom: 12px; line-height: 1.6; }
+@media (max-width: 1080px) {
+  .team-room-shell.roster-open { grid-template-columns: minmax(0, 1fr); }
+  .room-main { min-height: 480px; }
+  .room-roster-panel { max-height: 360px; flex-shrink: 0; }
+}
+@media (max-width: 820px) {
+  .project-readiness { margin: 12px; }
+  .project-readiness > summary { align-items: flex-start; }
+  .readiness-step { flex-wrap: wrap; }
+  .readiness-step > div { min-width: 160px; }
+  .readiness-step .button { margin-left: 28px; }
+  .board-empty-state { margin: 16px 16px 0; padding: 16px; }
+  .task-panel, .task-panel.full-task { left: 0; right: 0; width: auto; max-width: none; }
+}
+.card-signal { font-size: 11px; color: var(--text-secondary); margin-top: 8px; line-height: 1.5; }
+.card-signal.warning { color: var(--amber); }
+.card-signal.danger { color: var(--danger); }
+.card-signal.success { color: var(--accent); }
+.recorded-check-label { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 11px; }
