@@ -186,7 +186,7 @@ export function TaskDrawer({
           <X size={18} />
         </button>
       </div>
-      <div className="task-title">
+      <div className="task-title" role="region" aria-label="Task summary" tabIndex={0}>
         <div className={`task-status ${statusClass(current.status)}`}>
           <StatusIcon status={current.status} />
           {current.status}

@@ -201,6 +201,7 @@ with sync_playwright() as pw:
         page.reload()
         page.get_by_role('button', name=re.compile('LongSyntheticTitle')).click()
         assert page.locator('.task-panel').evaluate('(e) => e.scrollWidth <= e.clientWidth + 1')
+        expect(page.locator('.task-tabs')).to_be_in_viewport()
         page.get_by_role('button', name='Close task', exact=True).click()
         offline = True
         page.reload()
