@@ -10,8 +10,8 @@ import type { Page, Project, Task } from "../../model";
 import { AgentDeckLogo } from "../common/BrandMark";
 
 const projectPages: Page[] = [
-  "Team room",
   "Board",
+  "Team room",
   "Context",
 ];
 const workspacePages: Page[] = ["Accounts", "Agent presets", "Activity", "Settings"];
@@ -75,7 +75,7 @@ export function Sidebar({
     <aside className="sidebar" aria-label="Workspace sidebar">
       <button
         className="brand"
-        onClick={() => onNavigate("Team room")}
+        onClick={() => onNavigate("Board")}
         title="AgentDeck workspace"
       >
         <span className="brand-mark">
@@ -178,6 +178,7 @@ export function Sidebar({
         )}
       </div>
 
+      <div className="nav-label">Project</div>
       <nav className="project-scope-nav" aria-label="Project navigation">
         {projectPages.map((item) => (
           <button
@@ -224,6 +225,7 @@ export function Sidebar({
           </button>
         ))}
       </nav>
+      <div className="sidebar-note"><span className="status-dot connected-dot" /><span>Local workspace</span></div>
     </aside>
   );
 }

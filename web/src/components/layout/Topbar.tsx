@@ -2,6 +2,7 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  Menu,
 } from "lucide-react";
 import type { Page, Project } from "../../model";
 import type { ConnectionState } from "../../api/useWorkspace";
@@ -9,10 +10,10 @@ import type { ConnectionState } from "../../api/useWorkspace";
 export function Topbar({
   collapsed,
   onToggleCollapse,
+  onOpenNavigation,
   project,
   page,
   connection,
-  saving,
   runtimeConnected,
   activeRunsCount,
   maxConcurrency,
@@ -21,10 +22,10 @@ export function Topbar({
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onOpenNavigation: () => void;
   project: Project;
   page: Page;
   connection: ConnectionState;
-  saving: boolean;
   runtimeConnected: boolean;
   activeRunsCount: number;
   maxConcurrency: number;
@@ -40,6 +41,9 @@ export function Topbar({
   return (
     <header className="topbar">
       <div className="breadcrumbs">
+        <button type="button" className="icon-button mobile-navigation-trigger" onClick={onOpenNavigation} aria-label="Open navigation">
+          <Menu size={18} />
+        </button>
         <button
           type="button"
           className="icon-button sidebar-collapse-btn"
@@ -82,18 +86,17 @@ export function Topbar({
                 : "connecting"
           }`}
           onClick={onOpenAgentsModal}
-          title="Parallel agent slots"
+          title="View agent capacity and availability"
+          aria-label={`Agent capacity: ${activeRunsCount} of ${maxConcurrency} execution slots in use`}
         >
           <span className="status-pill-dot" />
-          {saving
-            ? "Saving…"
-            : connection === "connected"
+          {connection === "connected"
               ? runtimeConnected
-                ? `${activeRunsCount}/${maxConcurrency} slots`
-                : "Standby"
+                ? `${activeRunsCount}/${maxConcurrency} agents running`
+                : "Set up agents"
               : connection === "connecting"
                 ? "Connecting…"
-                : "Offline"}
+                : "Service offline"}
         </button>
         {connection === "offline" && (
           <button className="button sm" onClick={onReconnect}>
