@@ -22,7 +22,7 @@ export function SettingsPage({
 }) {
   return (
     <div className="content-page settings-page">
-      <PageHeading title="Settings" />
+      <PageHeading title="Settings" description="Workspace preferences, local service health, and maintenance." />
       <section className="settings-section settings-brand-card" aria-label="About AgentDeck">
         <AgentDeckLogo size={44} variant="tile" className="settings-brand-logo" />
         <div className="settings-brand-copy">
@@ -36,7 +36,7 @@ export function SettingsPage({
         </div>
       </section>
       <section className="settings-section">
-        <h2>Appearance</h2>
+        <h2>Workspace preferences</h2>
         <div className="settings-row">
           <div>
             <strong>Compact board</strong>
@@ -119,7 +119,7 @@ export function SettingsPage({
         </div>
       </section>
       <section className="settings-section">
-        <h2>Sample data</h2>
+        <h2>Workspace maintenance</h2>
         <div className="settings-row">
           <div>
             <strong>Reset workspace</strong>

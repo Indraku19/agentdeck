@@ -60,4 +60,4 @@ In another terminal, use a Python virtual environment with `playwright` installe
 python test/ui/workspace.py
 ```
 
-It checks all seven pages at desktop, laptop, and narrow viewport sizes, task tabs, empty search recovery, mobile navigation, Escape dismissal, and focus restoration. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.
+It checks all seven pages at desktop, laptop, and narrow viewport sizes, four task tabs, thirteen modal flows, search recovery, mobile navigation, project-switcher keyboard behavior, dialog descriptions, Escape dismissal, focus restoration, failed-save draft preservation, account/provider blockers, long titles, offline feedback, and Activity task links. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.

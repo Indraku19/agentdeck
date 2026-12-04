@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { createContext, useContext } from "react";
+import type { ReactNode, RefObject } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Circle,
@@ -11,6 +12,8 @@ import {
 import { defaultAccounts, providerDisplayName } from "../../model";
 import type { AccountId, AccountProfile, Status } from "../../model";
 import { statusClass } from "../../lib/format";
+
+export const ModalFocusContext = createContext<RefObject<HTMLElement | null> | null>(null);
 
 export function StatusIcon({
   status,
@@ -74,6 +77,7 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const focusContext = useContext(ModalFocusContext);
   return (
     <Dialog.Root
       open={open}
@@ -85,7 +89,11 @@ export function Modal({
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className={`dialog ${wide ? "wide" : ""}`}
-          aria-describedby={description ? undefined : undefined}
+          {...(description ? {} : { "aria-describedby": undefined })}
+          onCloseAutoFocus={(event) => {
+            const target = [focusContext?.current, document.querySelector<HTMLElement>(".mobile-navigation-trigger"), document.querySelector<HTMLElement>(".desktop-navigation .project-switcher-trigger")].find(element => element?.isConnected && element.getClientRects().length);
+            if (target) { event.preventDefault(); target.focus(); }
+          }}
         >
           <div className="dialog-heading">
             <div>
