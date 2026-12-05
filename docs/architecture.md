@@ -1,5 +1,7 @@
 # Architecture
 
+The [0.2.0 design and migration plan](plans/0.2.0-cross-functional-workflows.md) describes the target cross-functional workspace. It is a proposal; the modules below describe the current implementation.
+
 AgentDeck is a local React/Vite application backed by a Node.js HTTP service and SQLite. The provider runtime coordinates task work and Team room turns; the experimental cmux session manager remains a separate CLI path.
 
 ```mermaid
