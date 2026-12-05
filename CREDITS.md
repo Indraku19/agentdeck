@@ -11,6 +11,7 @@ The following license identifiers were checked against installed package metadat
 | Lucide React | ISC |
 | Vite | MIT |
 | TypeScript | Apache-2.0 |
+| LangGraph / LangChain Core / LangGraph Checkpoint | MIT |
 
 The dependency graph and exact resolved versions are recorded in `package-lock.json`. Provider CLIs and cmux are separately installed products with their own terms and licenses.
 

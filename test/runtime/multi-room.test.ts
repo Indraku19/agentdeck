@@ -72,7 +72,7 @@ test('v5 room history migrates to General without losing IDs, roles, tasks or me
     store.appendRoomMessage({ id, projectId, senderType: 'user', senderName: 'You', kind: 'chat', text: 'legacy context', mentions: [], delivery: 'sent', time: new Date().toISOString() });
     store.close();
     const db = new DatabaseSync(join(root, 'workspace.db'));
-    db.exec('DROP TABLE workspace_rooms; DROP INDEX room_history; ALTER TABLE workspace_room_messages DROP COLUMN room_id; PRAGMA user_version=5;');
+    db.exec('DROP TABLE workflow_checkpoint_writes; DROP TABLE workflow_checkpoints; DROP TABLE workflow_operations; DROP TABLE workspace_rooms; DROP INDEX room_history; ALTER TABLE workspace_room_messages DROP COLUMN room_id; PRAGMA user_version=5;');
     const row = db.prepare('SELECT data FROM workspace_room_messages WHERE id=?').get(id) as { data: string };
     const message = JSON.parse(row.data); delete message.roomId;
     db.prepare('UPDATE workspace_room_messages SET data=? WHERE id=?').run(JSON.stringify(message), id);
