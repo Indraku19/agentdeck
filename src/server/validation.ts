@@ -1,3 +1,4 @@
+import { isMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { DeckError } from '../core/errors.ts';
 import { accountProviders, agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
 import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, WorkflowMode } from '../../shared/types/workspace.ts';
@@ -220,8 +221,8 @@ export function parseDispatchItem(input: unknown): { taskId?: string; dispatchId
 export function parseDispatchParallelBody(input: unknown): Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }> {
   const data = object(input);
   keys(data, ['items']);
-  if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 2) {
-    invalid('Provide 1 or 2 items to run in parallel.');
+  if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > MAX_CONFIGURABLE_CONCURRENCY) {
+    invalid(`Provide 1 to ${MAX_CONFIGURABLE_CONCURRENCY} items to run in parallel.`);
   }
   return data.items.map(parseDispatchItem);
 }
@@ -674,13 +675,17 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'preferences.update': {
-      keys(data, ['type', 'compact', 'notifications']);
+      keys(data, ['type', 'compact', 'notifications', 'maxConcurrency']);
       const result: WorkspaceCommand = { type };
       for (const key of ['compact', 'notifications'] as const) {
         if (key in data) {
           if (typeof data[key] !== 'boolean') invalid();
           result[key] = data[key];
         }
+      }
+      if ('maxConcurrency' in data) {
+        if (!isMaxConcurrency(data.maxConcurrency)) invalid(`Concurrency must be an integer between 1 and ${MAX_CONFIGURABLE_CONCURRENCY}.`);
+        result.maxConcurrency = data.maxConcurrency;
       }
       if (Object.keys(result).length === 1) invalid();
       return result;

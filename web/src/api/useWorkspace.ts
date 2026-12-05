@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { initialState } from '../model';
+import { DEFAULT_MAX_CONCURRENCY, initialState } from '../model';
 import type {
   AccountModelsResponse,
   ActiveRoomTurnSummary,
@@ -47,7 +47,7 @@ const INITIAL_ENVELOPE: WorkspaceEnvelope = {
       'openai-compat': { provider: 'openai-compat', available: true, version: null, cli: 'http', loginSupported: false, execSupported: true },
       'anthropic-compat': { provider: 'anthropic-compat', available: true, version: null, cli: 'http', loginSupported: false, execSupported: true },
     },
-    maxConcurrency: 2,
+    maxConcurrency: DEFAULT_MAX_CONCURRENCY,
     activeRuns: [],
     activeChecks: [],
     activeRoomTurns: [],

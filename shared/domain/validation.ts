@@ -1,3 +1,4 @@
+import { isMaxConcurrency } from "./concurrency.ts";
 import {
   accountProviders,
   agentRoles,
@@ -159,6 +160,7 @@ export function isState(value: unknown): value is State {
   }
   const hasAgent = (id: unknown) => typeof id === "string" && agentIds.has(id);
   return (
+    (s.maxConcurrency === undefined || isMaxConcurrency(s.maxConcurrency)) &&
     typeof s.compact === "boolean" &&
     typeof s.notifications === "boolean" &&
     Array.isArray(s.activity) &&

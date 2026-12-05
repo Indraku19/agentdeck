@@ -34,6 +34,7 @@ with sync_playwright() as pw:
         fixture = {'schemaVersion': 1, 'version': 1, 'state': copy.deepcopy(STATE), 'runtime': copy.deepcopy(RUNTIME)}
         fixture['state']['activity'].insert(0, {'id':'synthetic-event', 'title':'Task AD-28 updated', 'detail':'Inspect AD-28', 'time':'2026-01-01T00:00:00Z'})
         offline = False
+        allow_concurrency_updates = False
         page = browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce')
         page.set_default_timeout(10000)
         errors = []
@@ -52,6 +53,12 @@ with sync_playwright() as pw:
                 route.fulfill(json={'messages': [], 'activeRoomTurns': []})
             elif path.endswith('/checks'):
                 route.fulfill(json={'checks': []})
+            elif path == 'commands' and allow_concurrency_updates and 'maxConcurrency' in route.request.post_data_json.get('action', {}):
+                value = route.request.post_data_json['action']['maxConcurrency']
+                fixture['version'] += 1
+                fixture['state']['maxConcurrency'] = value
+                fixture['runtime']['maxConcurrency'] = value
+                route.fulfill(json=fixture)
             elif path == 'commands':
                 route.fulfill(status=403, json={'code': 'PERMISSION_DENIED', 'message': 'Synthetic permission denied.'})
             else:
@@ -143,6 +150,25 @@ with sync_playwright() as pw:
             elif name == 'Settings':
                 check_modal(page.get_by_role('button', name='Reset sample data', exact=True), 'Reset workspace')
                 check_modal(page.get_by_role('button', name='Shortcuts', exact=True), 'Keyboard shortcuts')
+                concurrency = page.get_by_role('combobox', name='Concurrent agent limit', exact=True)
+                expect(concurrency).to_have_value('2')
+                assert concurrency.locator('option').count() == 16
+                allow_concurrency_updates = True
+                concurrency.select_option('4')
+                expect(concurrency).to_have_value('4')
+                page.screenshot(path=str(ARTIFACTS / f'{width}-Concurrency-settings.png'))
+                concurrency.select_option('1')
+                expect(concurrency).to_have_value('1')
+                page.reload()
+                navigate('Settings')
+                concurrency = page.get_by_role('combobox', name='Concurrent agent limit', exact=True)
+                expect(concurrency).to_have_value('1')
+                allow_concurrency_updates = False
+                concurrency.select_option('8')
+                page.get_by_role('alert').filter(has_text='Synthetic permission denied.').wait_for()
+                expect(concurrency).to_have_value('1')
+                fixture['state']['maxConcurrency'] = 2
+                fixture['runtime']['maxConcurrency'] = 2
 
         check_modal(page.locator(".status-pill"), "Parallel slots & token monitor")
 

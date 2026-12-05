@@ -44,7 +44,9 @@ New task IDs use a compact project code and task number, such as `AA-1`, `AA-2`,
 
 Versioned commands, idempotency records and transaction boundaries protect state updates. SSE tells clients to refresh after changes. Existing migrations preserve data; a schema update must not reset registered accounts or project history as a convenience.
 
-Task and room execution share two global slots and one active execution per account. Task work uses separate Git worktrees. Automatic mode validates PM plans, waits for dependencies, dispatches developers, records checks, hands work to an independent reviewer and handles bounded revision loops. Reviewer approval is followed by a fresh check, validation of the reviewed worktree content and local integration before Done.
+Task and room execution share a persisted workspace concurrency limit (1–16 slots, default 2, configurable in Settings) and one active execution per account. Task work uses separate Git worktrees. Automatic mode validates PM plans, waits for dependencies, dispatches developers, records checks, hands work to an independent reviewer and handles bounded revision loops. Reviewer approval is followed by a fresh check, validation of the reviewed worktree content and local integration before Done.
+
+Changing concurrency does not interrupt active work: lowering the limit pauses new admission until enough runs finish, and raising it lets eligible queued room and automatic-scheduler work proceed. The preference is stored in existing SQLite preferences JSON; older workspaces default to 2 without resetting accounts or history. Verification commands retain their separate two-process limit, and the experimental cmux CLI retains its own reservation limit.
 
 Human instructions supersede active generations. Stale results cannot accept replacement work; canceled provider conversations are not restored as current context. After an unclean shutdown, uncertain runs remain blocked for explicit replacement instructions. See [autonomous-division.md](autonomous-division.md) for the complete protocol and recovery behavior.
 

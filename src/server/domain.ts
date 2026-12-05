@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildDefaultAgentsForAccounts, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
+import { buildDefaultAgentsForAccounts, getMaxConcurrency, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/types/commands.ts';
 import { DeckError } from '../core/errors.ts';
@@ -570,7 +570,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         throw new DeckError('TASK_BUSY', 'Stop the running turn before changing this task’s status.');
       }
       const prevStatus = task.status;
-      const error = transitionError(task, command.status, state.tasks);
+      const error = transitionError(task, command.status, state.tasks, getMaxConcurrency(state));
       if (error) throw new DeckError('TRANSITION_REJECTED', error);
       task.status = command.status;
       if (prevStatus === 'Done' && command.status === 'Backlog' && task.automation) {
@@ -797,12 +797,15 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     case 'preferences.update': {
       if (command.compact !== undefined) state.compact = command.compact;
       if (command.notifications !== undefined) state.notifications = command.notifications;
+      if (command.maxConcurrency !== undefined) state.maxConcurrency = command.maxConcurrency;
       break;
     }
     case 'workspace.reset': {
+      const maxConcurrency = getMaxConcurrency(state);
       const preservedAccounts = structuredClone(state.accounts);
       const preservedAgents = structuredClone(state.agents);
       state = structuredClone(initialState);
+      state.maxConcurrency = maxConcurrency;
       if (preservedAccounts.length > 0) {
         state.accounts = preservedAccounts;
         const validIds = new Set(preservedAccounts.map(a => a.id));

@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_CONCURRENCY } from "../domain/concurrency.ts";
 import type {
   AccountId,
   AccountProfile,
@@ -171,6 +172,7 @@ const task = (
 });
 
 export const initialState: State = {
+  maxConcurrency: DEFAULT_MAX_CONCURRENCY,
   accounts: structuredClone(defaultAccounts),
   agents: structuredClone(defaultAgents),
   projects: structuredClone(defaultProjects),

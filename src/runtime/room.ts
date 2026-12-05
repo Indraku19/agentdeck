@@ -1,3 +1,4 @@
+import { getMaxConcurrency } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
 import type { ActiveRoomTurnSummary, ProviderCapability, RoomMessage } from '../../shared/types/commands.ts';
 import { parseMentions, providerDisplayName, resolveProjectContext } from '../../shared/index.ts';
@@ -471,7 +472,7 @@ export class GroupRoomCoordinator {
       }
     }
 
-    while (this.getActiveTaskRunsCount() + this.activeTurns.size < 2) {
+    while (this.getActiveTaskRunsCount() + this.activeTurns.size < getMaxConcurrency(this.store.snapshot().state)) {
       const snap = this.store.snapshot();
       const idx = this.pendingQueue.findIndex((item) => {
         const agent = snap.state.agents.find((a) => a.id === item.agentId);
