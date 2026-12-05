@@ -10,14 +10,17 @@ export type WorkspaceCommand =
   | { type: 'account.reorder'; accountIds: string[] }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
-  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
-  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; model?: string | null; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
   | { type: 'agent.delete'; agentId: string }
+  | { type: 'room.create'; projectId: string; name: string; purpose: string; memberIds: string[]; coordinatorId: string | null; reviewerId: string | null }
+  | { type: 'room.update'; projectId: string; roomId: string; name?: string; purpose?: string; memberIds?: string[]; coordinatorId?: string | null; reviewerId?: string | null }
+  | { type: 'room.archive'; projectId: string; roomId: string; archived: boolean }
   | { type: 'project.create'; id?: string; name: string; description: string; color?: 'mint' | 'blue' | 'purple'; workflowMode?: WorkflowMode; repositories: ProjectRepoInput[] }
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
-  | { type: 'task.create'; project: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
+  | { type: 'task.create'; project: string; roomId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.delete'; taskId: string; removeWorktree?: boolean; forceWorktree?: boolean }
   | { type: 'task.move'; taskId: string; status: Status }
@@ -256,6 +259,7 @@ export type RoomMessageDelivery =
   | 'cancelled';
 
 export type RoomMessage = {
+  roomId?: string;
   id: string;
   projectId: string;
   senderType: 'user' | 'agent' | 'system';
@@ -275,6 +279,7 @@ export type RoomMessage = {
 };
 
 export type ActiveRoomTurnSummary = {
+  roomId?: string;
   turnId: string;
   projectId: string;
   agentId: string;

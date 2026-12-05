@@ -394,49 +394,51 @@ export function createWorkspaceService(options: {
           json(res, 200, { paused: true, runtime: runtime.status() });
           return;
         }
-        const roomGetMatch = /^\/api\/projects\/([^/]+)\/room$/.exec(url.pathname);
+        const roomGetMatch = /^\/api\/projects\/([^/]+)\/(?:room|rooms\/([^/]+))$/.exec(url.pathname);
         if (roomGetMatch && req.method === 'GET') {
           const projectId = decodePathSegment(roomGetMatch[1]);
           if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
           json(res, 200, {
-            messages: store.roomMessages(projectId),
-            activeRoomTurns: runtime.status().activeRoomTurns,
+            messages: store.roomMessages(projectId, roomGetMatch[2] ? decodePathSegment(roomGetMatch[2]) : undefined),
+            activeRoomTurns: runtime.status().activeRoomTurns.filter(t => t.projectId === projectId && t.roomId === store.requireRoom(projectId, roomGetMatch[2] ? decodePathSegment(roomGetMatch[2]) : undefined).id),
           });
           return;
         }
-        const roomCreateTasksMatch = /^\/api\/projects\/([^/]+)\/room\/messages\/([^/]+)\/create-tasks$/.exec(url.pathname);
+        const roomCreateTasksMatch = /^\/api\/projects\/([^/]+)\/(?:room|rooms\/([^/]+))\/messages\/([^/]+)\/create-tasks$/.exec(url.pathname);
         if (roomCreateTasksMatch && req.method === 'POST') {
           const projectId = decodePathSegment(roomCreateTasksMatch[1]);
-          const messageId = decodePathSegment(roomCreateTasksMatch[2]);
+          const roomId = store.requireRoom(projectId, roomCreateTasksMatch[2] ? decodePathSegment(roomCreateTasksMatch[2]) : undefined, true).id;
+          const messageId = decodePathSegment(roomCreateTasksMatch[3]);
           if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
           if (!/^[a-zA-Z0-9-]{16,80}$/.test(messageId)) throw new DeckError('INVALID_COMMAND', 'Invalid message reference.');
-          const created = runtime.createTasksFromRoomMessage(projectId, messageId);
+          const created = runtime.createTasksFromRoomMessage(projectId, messageId, roomId);
           json(res, 200, { ...created, workspace: { ...store.snapshot(), runtime: runtime.status() } });
           return;
         }
-        const roomActionMatch = /^\/api\/projects\/([^/]+)\/room\/(messages|delegate|stop|clear)$/.exec(url.pathname);
+        const roomActionMatch = /^\/api\/projects\/([^/]+)\/(?:room|rooms\/([^/]+))\/(messages|delegate|stop|clear)$/.exec(url.pathname);
         if (roomActionMatch && req.method === 'POST') {
           const projectId = decodePathSegment(roomActionMatch[1]);
           if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
-          const action = roomActionMatch[2];
+          const roomId = store.requireRoom(projectId, roomActionMatch[2] ? decodePathSegment(roomActionMatch[2]) : undefined, true).id;
+          const action = roomActionMatch[3];
           if (action === 'messages') {
             const body = parseRoomMessageBody(await readJsonBody(req));
-            const resPayload = runtime.postRoomMessage(projectId, body.text, body.autoDelegate);
+            const resPayload = runtime.postRoomMessage(projectId, body.text, body.autoDelegate, roomId);
             json(res, 200, { ...resPayload, runtime: runtime.status() });
             return;
           }
           if (action === 'delegate') {
             const body = parseRoomDelegateBody(await readJsonBody(req));
-            const resPayload = runtime.delegateViaPmInRoom(projectId, body.goal, body.autoDelegate);
+            const resPayload = runtime.delegateViaPmInRoom(projectId, body.goal, body.autoDelegate, roomId);
             json(res, 200, { ...resPayload, runtime: runtime.status() });
             return;
           }
           if (action === 'stop') {
-            runtime.stopRoomTurns(projectId);
+            runtime.stopRoomTurns(projectId, roomId);
             json(res, 200, { stopped: true, runtime: runtime.status() });
             return;
           }
-          runtime.clearRoomMessages(projectId);
+          runtime.clearRoomMessages(projectId, roomId);
           json(res, 200, { cleared: true, runtime: runtime.status() });
           return;
         }

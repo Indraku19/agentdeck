@@ -1,3 +1,4 @@
+import { generalRoom, generalRoomId } from '../../shared/domain/rooms.ts';
 import { randomUUID } from 'node:crypto';
 import { buildDefaultAgentsForAccounts, getMaxConcurrency, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
 import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
@@ -107,6 +108,7 @@ function generateAgentId(handle: string, existing: WorkspaceAgent[], explicitId?
 
 export function applyCommand(source: State, command: WorkspaceCommand, commandId: string, runtimeContext?: RuntimeContext): { state: State; effects: Effects } {
   let state = structuredClone(source);
+  state.rooms ??= state.projects.map(p => generalRoom(p.id, state.agents));
   const effects: Effects = { contexts: [], dispatches: [] };
   const now = new Date().toISOString();
   const requireTask = (taskId: string) => {
@@ -352,6 +354,31 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       activity('Account removed', `${acc.name} (${acc.profileId})`);
       break;
     }
+    case 'room.create':
+    case 'room.update':
+    case 'room.archive': {
+      const project = requireProject(command.projectId);
+      const existing = command.type === 'room.create' ? undefined : state.rooms.find(r => r.id === command.roomId && r.projectId === project.id);
+      if (command.type !== 'room.create' && !existing) throw new DeckError('NOT_FOUND', 'Room not found in this project.');
+      const room = existing ?? { id: randomUUID(), projectId: project.id, name: '', purpose: '', members: [], coordinatorId: null, reviewerId: null, archived: false };
+      if (command.type === 'room.archive') {
+        if (room.id === generalRoomId(project.id) && command.archived) throw new DeckError('INVALID_COMMAND', 'General must remain available for legacy integrations.');
+        room.archived = command.archived;
+      } else {
+        if (command.name !== undefined) room.name = command.name;
+        if (command.purpose !== undefined) room.purpose = command.purpose;
+        if (command.memberIds !== undefined) room.members = command.memberIds.map(agentId => { requireAgent(agentId); return { agentId }; });
+        if (command.coordinatorId !== undefined) room.coordinatorId = command.coordinatorId;
+        if (command.reviewerId !== undefined) room.reviewerId = command.reviewerId;
+        for (const [id, role] of [[room.coordinatorId, 'orchestrator'], [room.reviewerId, 'reviewer']] as const) {
+          if (id && (!room.members.some(m => m.agentId === id) || requireAgent(id).role !== role)) throw new DeckError('INVALID_COMMAND', 'Coordinator and reviewer must be room members with the corresponding system role.');
+        }
+        if (state.rooms.some(r => r.id !== room.id && r.projectId === project.id && r.name.toLowerCase() === room.name.toLowerCase())) throw new DeckError('INVALID_COMMAND', 'A room with this name already exists.');
+      }
+      if (!existing) state.rooms.push(room);
+      activity('Room updated', `${project.name} · ${room.name}`);
+      break;
+    }
     case 'agent.create': {
       const acc = requireAccount(command.accountId);
       if (state.agents.some(a => a.handle === command.handle)) {
@@ -364,6 +391,8 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         handle: command.handle,
         name: command.name,
         role: command.role,
+        jobRole: command.jobRole ?? command.role,
+        tags: command.tags ?? [],
         accountId: acc.id,
         ...(command.model ? { model: command.model } : {}),
         specialty: command.specialty ?? `${command.role} agent on ${acc.name}`,
@@ -374,6 +403,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         active: command.active ?? true,
       };
       state.agents.push(newAgent);
+      for (const room of state.rooms.filter(r => r.id === generalRoomId(r.projectId))) room.members.push({ agentId: newAgent.id });
       activity('Agent created', `${newAgent.name} (@${newAgent.handle}) · ${acc.name}`);
       break;
     }
@@ -404,6 +434,9 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
           }
         }
       }
+      if (command.jobRole !== undefined) ag.jobRole = command.jobRole;
+      if (command.tags !== undefined) ag.tags = command.tags;
+      if (command.role !== undefined && state.rooms.some(r => (r.coordinatorId === ag.id && command.role !== "orchestrator") || (r.reviewerId === ag.id && command.role !== "reviewer"))) throw new DeckError("AGENT_IN_USE", "Reassign room coordination or review before changing this system role.");
       if (command.name !== undefined) ag.name = command.name;
       if (command.role !== undefined) ag.role = command.role;
       if ('model' in command) ag.model = command.model ?? null;
@@ -430,6 +463,11 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         throw new DeckError('ACCOUNT_IN_USE', 'Reassign or stop active/autonomous tasks using this agent before removing it.');
       }
       state.agents = state.agents.filter(a => a.id !== ag.id);
+      for (const room of state.rooms) {
+        room.members = room.members.filter(m => m.agentId !== ag.id);
+        if (room.coordinatorId === ag.id) room.coordinatorId = null;
+        if (room.reviewerId === ag.id) room.reviewerId = null;
+      }
       for (const t of state.tasks) {
         if (t.agentId === ag.id) t.agentId = null;
       }
@@ -452,6 +490,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         taskCode: allocateProjectCode(),
       };
       state.projects.push(project);
+      state.rooms.push(generalRoom(project.id, state.agents));
       state.contextRevisions[id] = 1;
       activity('Project added', `${project.name} · ${project.repos.length} ${project.repos.length === 1 ? 'repository' : 'repositories'}`);
       break;
@@ -486,6 +525,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         throw new DeckError('PROJECT_BUSY', 'Pause active tasks and cancel queued instructions before deleting this project.');
       }
       state.projects = state.projects.filter(p => p.id !== proj.id);
+      state.rooms = state.rooms.filter(r => r.projectId !== proj.id);
       state.tasks = state.tasks.filter(t => t.project !== proj.id);
       delete state.contextRevisions[proj.id];
       activity('Project removed', proj.name);
@@ -513,6 +553,12 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       }
       if (resolvedAccount !== null) requireAccount(resolvedAccount);
       const task = newTask(command.project, command.title, command.repo, resolvedAccount);
+      if (command.roomId) {
+        const room = state.rooms.find(r => r.id === command.roomId && r.projectId === proj.id && !r.archived);
+        if (!room) throw new DeckError('INVALID_COMMAND', 'Choose an active room in this project.');
+        if (resolvedAgentId && !room.members.some(m => m.agentId === resolvedAgentId)) throw new DeckError('INVALID_COMMAND', 'Task agent must belong to its room.');
+        task.roomId = room.id;
+      }
       if (resolvedAgentId !== undefined) task.agentId = resolvedAgentId;
       if (command.dependencies?.length) {
         for (const depId of command.dependencies) {

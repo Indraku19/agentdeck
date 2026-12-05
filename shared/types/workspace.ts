@@ -38,12 +38,26 @@ export type WorkspaceAgent = {
   handle: string;
   name: string;
   role: AgentRole;
+  jobRole?: string;
+  tags?: string[];
   accountId: AccountId;
   model?: string | null;
   specialty: string;
   systemPrompt: string;
   color: "mint" | "blue" | "purple";
   active: boolean;
+};
+
+export type RoomMembership = { agentId: string };
+export type Room = {
+  id: string;
+  projectId: string;
+  name: string;
+  purpose: string;
+  members: RoomMembership[];
+  coordinatorId: string | null;
+  reviewerId: string | null;
+  archived: boolean;
 };
 
 export const accountProviders = [
@@ -188,6 +202,7 @@ export type TaskAutomation = {
 export type Task = {
   id: string;
   project: string;
+  roomId?: string;
   title: string;
   description: string;
   status: Status;
@@ -216,6 +231,7 @@ export type Activity = {
 };
 
 export type State = {
+  rooms?: Room[];
   maxConcurrency?: number;
   projectCodeSequence?: number;
   accounts: AccountProfile[];

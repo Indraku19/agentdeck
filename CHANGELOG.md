@@ -6,6 +6,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Project Rooms with separate membership, coordinator/reviewer assignments, history, queues, provider working directories, scoped mentions and stop/clear actions; rooms can be created, edited, archived and restored.
+- Custom agent job roles and tags, separate from the system roles that authorize orchestration and review.
 - Configurable global agent concurrency (1–16, default 2), shared across tasks and room turns with one active run per account.
 - Redesigned responsive workspace navigation, project setup guidance, compact account cards and accessible supporting pages.
 - Local React/Vite workspace with a SQLite application service, Kanban tasks, project context and Team room.
@@ -14,6 +16,10 @@ This file records user-visible changes. Only published releases should receive a
 - Automatic PM planning, independent task review, revision feedback, recorded checks and local integration.
 - Human interruption and PM redirection from task conversations.
 - Community documentation, contribution/review guidelines and GitHub issue/PR templates.
+
+### Compatibility
+
+- SQLite schema 6 preserves existing project chat history in General. Legacy `/room` endpoints address General only. Active room work blocks membership changes and archiving.
 
 ### Known limits
 

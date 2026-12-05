@@ -1,3 +1,4 @@
+import { generalRoomId } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
@@ -127,6 +128,7 @@ export class WorkspaceRuntime {
       onRuntimeChange: () => { options.onRuntimeChange?.(); this.onWorkspaceChanged(); },
       onAfterAgentReply: input => this.autonomy.onPlan(input),
     });
+    this.store.setRoomBusyGuard(roomId => this.room.isRoomBusy(roomId));
     queueMicrotask(() => {
       if (this.closed) return;
       const projects = this.store.snapshot().state.projects.filter(p => p.workflowMode === 'Automatic' && this.store.snapshot().state.tasks.some(t => t.project === p.id && t.automation && t.status !== 'Done'));
@@ -585,6 +587,10 @@ export class WorkspaceRuntime {
     const proj = snap.state.projects.find((p) => p.id === task.project);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
 
+    if (task.roomId) {
+      const room = this.store.requireRoom(proj.id, task.roomId, true);
+      if (!task.agentId || !room.members.some(m => m.agentId === task.agentId)) throw new DeckError('AGENT_NOT_FOUND', 'Assign an active member of this room before dispatching.');
+    }
     if (account.authState === 'collision-detected') {
       throw new DeckError('AUTH_COLLISION', 'Identity collision was reported for this account. Re-verify isolation before dispatching.');
     }
@@ -937,12 +943,13 @@ export class WorkspaceRuntime {
       const developer = this.store.snapshot().state.agents.find(a => a.id === developerAgentId && a.active && ['developer', 'custom'].includes(a.role));
       if (!task.automation || !developer || developer.id === task.automation.reviewerAgentId) throw new DeckError('INVALID_COMMAND', 'Reassignment requires an active implementation developer.');
     }
-    const pm = this.store.snapshot().state.agents.find(a => a.active && a.role === 'orchestrator');
+    const originRoom = this.store.requireRoom(task.project, task.roomId);
+    const pm = this.store.snapshot().state.agents.find(a => a.id === originRoom.coordinatorId && a.active && a.role === 'orchestrator');
     const escapedHandle = pm ? pm.handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
     if (!authorAgentId && pm && new RegExp(`^@${escapedHandle}(?=$|[\\s,:])`, 'i').test(text.trim())) {
-      this.room.stopAgentTurns(task.project, pm.id);
+      this.room.stopAgentTurns(task.project, pm.id, originRoom.id);
       const stripped = text.trim().replace(/^@[a-z0-9][a-z0-9_-]*[\s,:]*/i, '');
-      return this.room.postUserMessage({ projectId: task.project, text: `@${pm.handle} Human direction for ${task.id}: ${stripped}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
+      return this.room.postUserMessage({ projectId: task.project, roomId: originRoom.id, text: `@${pm.handle} Human direction for ${task.id}: ${stripped}\nCurrent task: ${task.title}\nUpdate the existing plan; do not duplicate tasks.`, explicitHandles: [pm.handle], autoDelegate: false });
     }
     const command = (action: WorkspaceCommand) => {
       const result = this.store.command({ id: randomUUID(), baseVersion: this.store.snapshot().version, action });
@@ -1252,16 +1259,16 @@ export class WorkspaceRuntime {
     }
   }
 
-  postRoomMessage(projectId: string, text: string, autoDelegate?: boolean): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
-    return this.room.postUserMessage({ projectId, text, autoDelegate });
+  postRoomMessage(projectId: string, text: string, autoDelegate?: boolean, roomId?: string): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
+    return this.room.postUserMessage({ projectId, text, autoDelegate, roomId });
   }
 
-  delegateViaPmInRoom(projectId: string, goal: string, autoDelegate?: boolean) {
-    return this.room.delegateViaPm({ projectId, goal, autoDelegate });
+  delegateViaPmInRoom(projectId: string, goal: string, autoDelegate?: boolean, roomId?: string) {
+    return this.room.delegateViaPm({ projectId, goal, autoDelegate, roomId });
   }
 
-  createTasksFromRoomMessage(projectId: string, messageId: string) {
-    return this.room.createTasksFromMessage(projectId, messageId);
+  createTasksFromRoomMessage(projectId: string, messageId: string, roomId?: string) {
+    return this.room.createTasksFromMessage(projectId, messageId, roomId);
   }
 
   announcePlanDelegation(projectId: string, goal: string, tasks: Task[]): number | null {
@@ -1272,13 +1279,15 @@ export class WorkspaceRuntime {
     });
   }
 
-  stopRoomTurns(projectId: string) {
-    this.room.stopProjectTurns(projectId);
+  stopRoomTurns(projectId: string, roomId = generalRoomId(projectId)) {
+    this.store.requireRoom(projectId, roomId);
+    this.room.stopProjectTurns(projectId, roomId);
   }
 
-  clearRoomMessages(projectId: string): number {
-    this.room.stopProjectTurns(projectId);
-    const version = this.store.clearRoomMessages(projectId);
+  clearRoomMessages(projectId: string, roomId = generalRoomId(projectId)): number {
+    this.store.requireRoom(projectId, roomId, true);
+    this.room.stopProjectTurns(projectId, roomId);
+    const version = this.store.clearRoomMessages(projectId, roomId);
     this.onStateChange?.(version);
     this.onRuntimeChange?.();
     return version;

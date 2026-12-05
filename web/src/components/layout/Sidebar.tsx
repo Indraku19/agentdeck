@@ -214,10 +214,10 @@ export function Sidebar({
             className={`nav-link ${page === item ? "active" : ""}`}
             aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
-            title={item}
+            title={item === "Team room" ? "Rooms" : item}
           >
             {navIcon[item]}
-            <span>{item}</span>
+            <span>{item === "Team room" ? "Rooms" : item}</span>
             {item === "Board" && (
               <span className="nav-count">
                 {tasks.filter((t) => t.status !== "Done").length}
@@ -240,10 +240,10 @@ export function Sidebar({
             className={`nav-link ${page === item ? "active" : ""}`}
             aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
-            title={item === "Agent presets" ? "Agents" : item}
+            title={item === "Agent presets" ? "Agents" : item === "Team room" ? "Rooms" : item}
           >
             {navIcon[item]}
-            <span>{item === "Agent presets" ? "Agents" : item}</span>
+            <span>{item === "Agent presets" ? "Agents" : item === "Team room" ? "Rooms" : item}</span>
             {item === "Accounts" && (
               <span className="nav-count">{accountsCount}</span>
             )}

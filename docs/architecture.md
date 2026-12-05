@@ -1,6 +1,6 @@
 # Architecture
 
-The [0.2.0 design and migration plan](plans/0.2.0-cross-functional-workflows.md) describes the target cross-functional workspace. It is a proposal; the modules below describe the current implementation.
+The [0.2.0 design and migration plan](plans/0.2.0-cross-functional-workflows.md) describes the target cross-functional workspace and tracks implemented packages. The modules below describe the current implementation.
 
 AgentDeck is a local React/Vite application backed by a Node.js HTTP service and SQLite. The provider runtime coordinates task work and Team room turns; the experimental cmux session manager remains a separate CLI path.
 
@@ -39,6 +39,8 @@ flowchart LR
 | `src/cli/` | Experimental cmux/session CLI and separate metadata persistence. |
 
 ## State and lifecycle
+
+Projects contain Rooms with explicit members, coordinator and reviewer assignments. Room history, runtime queues, prompts, working directories and stop/clear actions are scoped to a room; account locks and global capacity remain shared. SQLite schema 6 maps legacy messages to each project's General room without changing message or task IDs. Legacy `/api/projects/:projectId/room` routes address General; `/api/projects/:projectId/rooms/:roomId` routes select a room. Room commands use the existing versioned command API. Agent `jobRole` and `tags` are labels; `role` remains the authorization field.
 
 The local service stores workspace state in `.agentdeck/workspace.db`, including projects, accounts, agents, tasks, room messages, dispatches, checks, context revisions and usage data. The experimental CLI has a separate metadata store. Account API keys are kept in restricted local files outside the workspace database.
 

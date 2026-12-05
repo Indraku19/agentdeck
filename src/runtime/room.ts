@@ -1,9 +1,12 @@
+import { generalRoomId, roomAgents } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
 import type { ActiveRoomTurnSummary, ProviderCapability, RoomMessage } from '../../shared/types/commands.ts';
 import { parseMentions, providerDisplayName, resolveProjectContext } from '../../shared/index.ts';
 import type { AccountProvider, Project, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import { DeckError } from '../core/errors.ts';
+import { join } from 'node:path';
+import { privateDirectory } from '../core/profiles.ts';
 import { prepareProfile } from '../core/profiles.ts';
 import type { RunningTurnHandle, RuntimeAdapter } from './providers/agy-adapter.ts';
 import type { WorkspaceStore } from '../server/store.ts';
@@ -43,6 +46,7 @@ export function formatRoomTurnPrompt(params: {
   triggerMessage: RoomMessage;
   extraDirective?: string;
   tasks?: Task[];
+  purpose?: string;
 }): string {
   const { project, agent, roster, history, triggerMessage, extraDirective } = params;
   const ctx = resolveProjectContext(project);
@@ -51,6 +55,8 @@ export function formatRoomTurnPrompt(params: {
     `# AgentDeck Team Group Chat (${project.name})`,
     `You are ${agent.name} (@${agent.handle}).`,
     `Role: ${agent.role}`,
+    `Job role: ${agent.jobRole ?? agent.role}`,
+    `Tags: ${(agent.tags ?? []).join(", ")}`,
     `Specialty: ${agent.specialty}`,
     '',
     '## Your instructions',
@@ -58,6 +64,7 @@ export function formatRoomTurnPrompt(params: {
     '',
     `## Project context`,
     `Project: ${project.name}`,
+    ...(params.purpose ? [`Room purpose: ${params.purpose}`] : []),
     `Brief: ${ctx.brief}`,
     `Repositories: ${project.repos.join(', ')}`,
     ...(ctx.architectureDecisions ? [`Architecture decisions: ${ctx.architectureDecisions}`] : []),
@@ -186,6 +193,7 @@ export type QueuedAgentInfo = {
 
 type QueuedRoomTurn = {
   turnId: string;
+  roomId?: string;
   projectId: string;
   agentId: string;
   accountId: string;
@@ -211,6 +219,7 @@ export class GroupRoomCoordinator {
   private readonly onStateChange?: (version: number) => void;
   private readonly onRuntimeChange?: () => void;
   private readonly onAfterAgentReply?: (ctx: {
+    roomId?: string;
     projectId: string;
     agent: WorkspaceAgent;
     message: RoomMessage;
@@ -231,6 +240,7 @@ export class GroupRoomCoordinator {
     onStateChange?: (version: number) => void;
     onRuntimeChange?: () => void;
     onAfterAgentReply?: (ctx: {
+      roomId?: string;
       projectId: string;
       agent: WorkspaceAgent;
       message: RoomMessage;
@@ -259,6 +269,10 @@ export class GroupRoomCoordinator {
     return false;
   }
 
+  isRoomBusy(roomId: string): boolean {
+    return this.pendingQueue.some(q => q.roomId === roomId) || [...this.activeTurns.values()].some(r => r.summary.roomId === roomId);
+  }
+
   activeSummaries(): ActiveRoomTurnSummary[] {
     const running = Array.from(this.activeTurns.values()).map((r) => ({ ...r.summary }));
     const snap = this.store.snapshot();
@@ -268,6 +282,7 @@ export class GroupRoomCoordinator {
       return {
         turnId: item.turnId,
         projectId: item.projectId,
+        roomId: item.roomId,
         agentId: item.agentId,
         agentHandle: agent?.handle ?? item.agentId,
         agentName: agent?.name ?? item.agentId,
@@ -283,6 +298,7 @@ export class GroupRoomCoordinator {
   }
 
   enqueueTargets(params: {
+    roomId?: string;
     projectId: string;
     targets: WorkspaceAgent[];
     triggerMessage: RoomMessage;
@@ -318,6 +334,7 @@ export class GroupRoomCoordinator {
         const sysMsg: RoomMessage = {
           id: randomUUID(),
           projectId: params.projectId,
+          roomId: params.triggerMessage.roomId,
           senderType: 'system',
           agentId: agent.id,
           accountId: agent.accountId,
@@ -338,10 +355,10 @@ export class GroupRoomCoordinator {
 
       const alreadyPending =
         this.pendingQueue.some(
-          (q) => q.projectId === params.projectId && q.agentId === agent.id && q.triggerMessage.id === params.triggerMessage.id,
+          (q) => q.roomId === params.triggerMessage.roomId && q.agentId === agent.id && q.triggerMessage.id === params.triggerMessage.id,
         ) ||
         Array.from(this.activeTurns.values()).some(
-          (a) => a.summary.projectId === params.projectId && a.summary.agentId === agent.id,
+          (a) => a.summary.roomId === params.triggerMessage.roomId && a.summary.agentId === agent.id,
         );
       if (alreadyPending && params.depth > 0) {
         continue;
@@ -350,6 +367,7 @@ export class GroupRoomCoordinator {
       this.pendingQueue.push({
         turnId: randomUUID(),
         projectId: params.projectId,
+        roomId: params.triggerMessage.roomId,
         agentId: agent.id,
         accountId: agent.accountId,
         triggerMessage: params.triggerMessage,
@@ -365,6 +383,7 @@ export class GroupRoomCoordinator {
   }
 
   postUserMessage(input: {
+    roomId?: string;
     projectId: string;
     text: string;
     autoDelegate?: boolean;
@@ -376,10 +395,13 @@ export class GroupRoomCoordinator {
     const proj = snap.state.projects.find((p) => p.id === input.projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
 
+    const room = this.store.requireRoom(proj.id, input.roomId, true);
+    const members = roomAgents(snap.state, room);
     const mentions = parseMentions(input.text);
     const userMessage: RoomMessage = {
       id: randomUUID(),
       projectId: proj.id,
+      roomId: room.id,
       senderType: 'user',
       agentId: null,
       accountId: null,
@@ -393,20 +415,22 @@ export class GroupRoomCoordinator {
     const version = this.store.appendRoomMessage(userMessage);
     this.onStateChange?.(version);
 
-    const implicitPm = proj.workflowMode === 'Automatic' && mentions.length === 0 ? snap.state.agents.filter(a => a.active && a.role === 'orchestrator').slice(0, 1).map(a => a.handle) : undefined;
-    const lead = snap.state.agents.find(a => a.active && a.role === 'orchestrator');
+    const implicitPm = proj.workflowMode === 'Automatic' && mentions.length === 0 ? members.filter(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator').slice(0, 1).map(a => a.handle) : undefined;
+    const lead = members.find(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator');
     const directedPm = proj.workflowMode === 'Automatic' && mentions[0] === lead?.handle ? [lead.handle] : undefined;
-    const targets = resolveTargetAgents(snap.state.agents, input.text, input.explicitHandles ?? directedPm ?? implicitPm);
-    if (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !input.explicitHandles?.length) {
+    const missingCoordinator = proj.workflowMode === "Automatic" && mentions.length === 0 && !lead;
+    const targets = missingCoordinator ? [] : resolveTargetAgents(members, input.text, input.explicitHandles ?? directedPm ?? implicitPm);
+    if (missingCoordinator || (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !input.explicitHandles?.length)) {
       const notice: RoomMessage = {
         id: randomUUID(),
         projectId: proj.id,
+        roomId: room.id,
         senderType: 'system',
         agentId: null,
         accountId: null,
         senderName: 'Team room',
         kind: 'system',
-        text: `No active agent matched ${mentions.map((m) => `@${m}`).join(', ')}. Check Agents to verify active handles.`,
+        text: missingCoordinator ? "Assign an active coordinator in Room settings before requesting automatic planning." : `No active room member matched ${mentions.map((m) => `@${m}`).join(", ")}. Check Room settings to verify membership.`,
         mentions: [],
         replyToId: userMessage.id,
         delivery: 'sent',
@@ -417,6 +441,7 @@ export class GroupRoomCoordinator {
     }
     const queuedAgents = this.enqueueTargets({
       projectId: proj.id,
+      roomId: room.id,
       targets,
       triggerMessage: userMessage,
       depth: 0,
@@ -438,7 +463,8 @@ export class GroupRoomCoordinator {
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
       const q = this.pendingQueue[i];
       const agent = preSnap.state.agents.find((a) => a.id === q.agentId);
-      if (!agent || !agent.active) {
+      const room = preSnap.state.rooms?.find(r => r.id === q.roomId);
+      if (!agent || !agent.active || !room || room.archived || !room.members.some(m => m.agentId === agent.id)) {
         this.pendingQueue.splice(i, 1);
         continue;
       }
@@ -449,6 +475,7 @@ export class GroupRoomCoordinator {
           const sysMsg: RoomMessage = {
             id: randomUUID(),
             projectId: q.projectId,
+            roomId: q.roomId,
             senderType: 'system',
             agentId: agent.id,
             accountId: agent.accountId,
@@ -490,12 +517,16 @@ export class GroupRoomCoordinator {
       const account = agent ? snap.state.accounts.find((a) => a.id === agent.accountId) : undefined;
       if (!proj || !agent || !agent.active || !account) continue;
 
-      const cwd = prepareProfile(this.store.root, account.profileId).workspace;
+      const room = this.store.requireRoom(proj.id, item.roomId, true);
+      const members = roomAgents(snap.state, room);
+      const workspace = prepareProfile(this.store.root, account.profileId).workspace;
+      const cwd = privateDirectory(join(workspace, room.id));
       const startedAt = new Date().toISOString();
       const model = agent.model?.trim() || undefined;
       const summary: ActiveRoomTurnSummary = {
         turnId: item.turnId,
         projectId: proj.id,
+        roomId: room.id,
         agentId: agent.id,
         agentHandle: agent.handle,
         agentName: agent.name,
@@ -514,15 +545,16 @@ export class GroupRoomCoordinator {
       this.activeTurns.set(item.turnId, record);
       launchedAny = true;
 
-      const history = this.store.roomMessages(proj.id);
+      const history = this.store.roomMessages(proj.id, room.id);
       const prompt = formatRoomTurnPrompt({
         project: proj,
+        purpose: room.purpose,
         agent,
-        roster: snap.state.agents,
+        roster: members,
         history,
         triggerMessage: item.triggerMessage,
         extraDirective: item.extraDirective,
-        tasks: snap.state.tasks.filter(t => t.project === proj.id),
+        tasks: snap.state.tasks.filter(t => t.project === proj.id && (t.roomId ?? generalRoomId(proj.id)) === room.id),
       });
 
       const assistantChunks: string[] = [];
@@ -536,7 +568,7 @@ export class GroupRoomCoordinator {
         record.handle = this.adapter.startTurn({
           runId: item.turnId,
           dispatchId: item.turnId,
-          taskId: `room:${proj.id}`,
+          taskId: `room:${room.id}`,
           accountId: account.id,
           profileId: account.profileId,
           provider: account.provider,
@@ -593,6 +625,7 @@ export class GroupRoomCoordinator {
                 this.store.recordRoomUsage({
                   accountId: account.id,
                   projectId: proj.id,
+                  roomId: room.id,
                   turnId: item.turnId,
                   outcome,
                   usage: lastUsage,
@@ -608,6 +641,7 @@ export class GroupRoomCoordinator {
                   appendedMessage = {
                     id: randomUUID(),
                     projectId: proj.id,
+                    roomId: room.id,
                     senderType: 'agent',
                     agentId: agent.id,
                     accountId: account.id,
@@ -636,6 +670,7 @@ export class GroupRoomCoordinator {
                   appendedMessage = {
                     id: randomUUID(),
                     projectId: proj.id,
+                    roomId: room.id,
                     senderType: 'system',
                     agentId: agent.id,
                     accountId: account.id,
@@ -671,7 +706,7 @@ export class GroupRoomCoordinator {
                     freshProj.workflowMode !== 'Automatic' &&
                     appendedMessage.mentions.length > 0
                   ) {
-                    const devTargets = resolveTargetAgents(freshSnap.state.agents, appendedMessage.text).filter(
+                    const devTargets = resolveTargetAgents(roomAgents(freshSnap.state, this.store.requireRoom(proj.id, room.id)), appendedMessage.text).filter(
                       (target) => target.id !== agent.id && ['developer', 'custom'].includes(target.role),
                     );
                     if (devTargets.length > 0) {
@@ -706,6 +741,7 @@ export class GroupRoomCoordinator {
           const msg: RoomMessage = {
             id: randomUUID(),
             projectId: proj.id,
+            roomId: room.id,
             senderType: 'system',
             agentId: agent.id,
             accountId: account.id,
@@ -732,6 +768,7 @@ export class GroupRoomCoordinator {
   }
 
   delegateViaPm(input: {
+    roomId?: string;
     projectId: string;
     goal: string;
     autoDelegate?: boolean;
@@ -739,15 +776,15 @@ export class GroupRoomCoordinator {
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === input.projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
-    const pmAgent =
-      snap.state.agents.find((a) => a.active && a.role === 'orchestrator') ??
-      snap.state.agents.find((a) => a.active);
+    const room = this.store.requireRoom(proj.id, input.roomId, true);
+    const pmAgent = roomAgents(snap.state, room).find(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator');
     if (!pmAgent) {
       throw new DeckError('AGENT_NOT_FOUND', 'No active agent is available to orchestrate this goal.');
     }
 
     const res = this.postUserMessage({
       projectId: proj.id,
+      roomId: room.id,
       text: `@${pmAgent.handle} ${input.goal}`,
       explicitHandles: [pmAgent.handle],
       autoDelegate: input.autoDelegate ?? true,
@@ -757,19 +794,21 @@ export class GroupRoomCoordinator {
     return { ...res, pmAgent };
   }
 
-  createTasksFromMessage(projectId: string, messageId: string): {
+  createTasksFromMessage(projectId: string, messageId: string, roomId = generalRoomId(projectId)): {
     createdTasks: Task[];
     message: RoomMessage;
   } {
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
-    const messages = this.store.roomMessages(projectId);
+    const room = this.store.requireRoom(projectId, roomId, true);
+    const messages = this.store.roomMessages(projectId, room.id);
     const targetMsg = messages.find((m) => m.id === messageId);
     if (!targetMsg) throw new DeckError('NOT_FOUND', 'Room message not found.');
     if (targetMsg.delegatedTaskIds?.length) return { createdTasks: snap.state.tasks.filter(t => targetMsg.delegatedTaskIds!.includes(t.id)), message: targetMsg };
 
-    const items = extractDelegationItems(targetMsg.text, snap.state.agents, proj.repos);
+    if (targetMsg.senderRole !== 'orchestrator' || targetMsg.delivery !== 'completed' || targetMsg.agentId !== room.coordinatorId) throw new DeckError('INVALID_COMMAND', 'Only a completed plan from the room coordinator can create tasks.');
+    const items = extractDelegationItems(targetMsg.text, roomAgents(snap.state, room), proj.repos);
     if (items.length === 0) {
       throw new DeckError(
         'INVALID_COMMAND',
@@ -787,6 +826,7 @@ export class GroupRoomCoordinator {
         action: {
           type: 'task.create',
           project: proj.id,
+          roomId: room.id,
           title: item.title,
           repo: item.repo,
           account: item.accountId,
@@ -805,6 +845,7 @@ export class GroupRoomCoordinator {
     const sysMsg: RoomMessage = {
       id: randomUUID(),
       projectId: proj.id,
+      roomId: room.id,
       senderType: 'system',
       agentId: null,
       accountId: null,
@@ -820,7 +861,7 @@ export class GroupRoomCoordinator {
     const v2 = this.store.appendRoomMessage(sysMsg);
     this.onStateChange?.(v2);
 
-    const updatedMsg = this.store.roomMessages(proj.id).find((m) => m.id === targetMsg.id) ?? {
+    const updatedMsg = this.store.roomMessages(proj.id, room.id).find((m) => m.id === targetMsg.id) ?? {
       ...targetMsg,
       delegatedTaskIds: mergedIds,
     };
@@ -828,6 +869,7 @@ export class GroupRoomCoordinator {
   }
 
   announceDelegation(input: {
+    roomId?: string;
     projectId: string;
     header: string;
     tasks: Task[];
@@ -849,6 +891,7 @@ export class GroupRoomCoordinator {
     const msg: RoomMessage = {
       id: randomUUID(),
       projectId: input.projectId,
+      roomId: input.roomId,
       senderType: 'system',
       agentId: null,
       accountId: null,
@@ -865,19 +908,19 @@ export class GroupRoomCoordinator {
     return nextVersion;
   }
 
-  stopAgentTurns(projectId: string, agentId: string) {
-    for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId) this.pendingQueue.splice(i, 1);
-    for (const record of this.activeTurns.values()) if (record.summary.projectId === projectId && record.summary.agentId === agentId) { record.stopping = true; record.handle.stop(); }
+  stopAgentTurns(projectId: string, agentId: string, roomId?: string) {
+    for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId && (!roomId || this.pendingQueue[i].roomId === roomId)) this.pendingQueue.splice(i, 1);
+    for (const record of this.activeTurns.values()) if (record.summary.projectId === projectId && record.summary.agentId === agentId && (!roomId || record.summary.roomId === roomId)) { record.stopping = true; record.handle.stop(); }
   }
 
-  stopProjectTurns(projectId: string) {
+  stopProjectTurns(projectId: string, roomId?: string) {
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
-      if (this.pendingQueue[i].projectId === projectId) {
+      if (this.pendingQueue[i].projectId === projectId && (!roomId || this.pendingQueue[i].roomId === roomId)) {
         this.pendingQueue.splice(i, 1);
       }
     }
     for (const active of this.activeTurns.values()) {
-      if (active.summary.projectId === projectId) {
+      if (active.summary.projectId === projectId && (!roomId || active.summary.roomId === roomId)) {
         active.stopping = true;
         active.handle.stop();
       }

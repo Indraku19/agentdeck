@@ -385,10 +385,43 @@ export function parseLoginCancelBody(input: unknown): { flowId?: string } {
   }
   return {};
 }
+function parseTags(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 16) invalid('Provide at most 16 tags.');
+  return [...new Set(value.map(v => text(v, 40)))];
+}
+function roomId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(value)) invalid('Invalid room ID.');
+  return value;
+}
+function memberIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 100) invalid('Provide at most 100 room members.');
+  const ids = value.map(v => parseAgentId(v)!);
+  if (new Set(ids).size !== ids.length) invalid('Duplicate room member.');
+  return ids;
+}
 export function parseCommand(input: unknown): WorkspaceCommand {
   const data = object(input);
   const type = data.type;
   switch (type) {
+    case 'room.create': {
+      keys(data, ['type', 'projectId', 'name', 'purpose', 'memberIds', 'coordinatorId', 'reviewerId']);
+      return { type, projectId: projectId(data.projectId), name: text(data.name, 80), purpose: text(data.purpose, 1000), memberIds: memberIds(data.memberIds), coordinatorId: parseAgentId(data.coordinatorId, true), reviewerId: parseAgentId(data.reviewerId, true) };
+    }
+    case 'room.update': {
+      keys(data, ['type', 'projectId', 'roomId', 'name', 'purpose', 'memberIds', 'coordinatorId', 'reviewerId']);
+      const result: Extract<WorkspaceCommand, { type: 'room.update' }> = { type, projectId: projectId(data.projectId), roomId: roomId(data.roomId) };
+      if ('name' in data) result.name = text(data.name, 80);
+      if ('purpose' in data) result.purpose = text(data.purpose, 1000);
+      if ('memberIds' in data) result.memberIds = memberIds(data.memberIds);
+      if ('coordinatorId' in data) result.coordinatorId = parseAgentId(data.coordinatorId, true);
+      if ('reviewerId' in data) result.reviewerId = parseAgentId(data.reviewerId, true);
+      if (Object.keys(result).length === 3) invalid();
+      return result;
+    }
+    case 'room.archive':
+      keys(data, ['type', 'projectId', 'roomId', 'archived']);
+      if (typeof data.archived !== 'boolean') invalid('Invalid archive flag.');
+      return { type, projectId: projectId(data.projectId), roomId: roomId(data.roomId), archived: data.archived };
     case 'account.reorder': {
       keys(data, ['type', 'accountIds']);
       if (!Array.isArray(data.accountIds) || data.accountIds.length === 0) invalid('Provide the complete account order.');
@@ -463,7 +496,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
     case 'agent.create': {
-      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'specialty', 'systemPrompt', 'color', 'active']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown agent color.');
       if (data.active !== undefined && typeof data.active !== 'boolean') invalid('Invalid active flag.');
@@ -473,6 +506,8 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         handle: parseAgentHandle(data.handle),
         name: text(data.name, 60),
         role: parseAgentRole(data.role),
+        ...(data.jobRole !== undefined ? { jobRole: text(data.jobRole, 80) } : {}),
+        ...(data.tags !== undefined ? { tags: parseTags(data.tags) } : {}),
         accountId: account(data.accountId)!,
         ...(data.model !== undefined ? { model: parseAgentModel(data.model) } : {}),
         ...(data.specialty !== undefined ? { specialty: typeof data.specialty === 'string' ? redactSecrets(data.specialty.trim()).slice(0, 240) : invalid() } : {}),
@@ -482,7 +517,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       };
     }
     case 'agent.update': {
-      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'model', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'specialty', 'systemPrompt', 'color', 'active']);
       const result: Extract<WorkspaceCommand, { type: 'agent.update' }> = {
         type,
         agentId: parseAgentId(data.agentId)!,
@@ -490,6 +525,8 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       if ('handle' in data) result.handle = parseAgentHandle(data.handle);
       if ('name' in data) result.name = text(data.name, 60);
       if ('role' in data) result.role = parseAgentRole(data.role);
+      if ('jobRole' in data) result.jobRole = text(data.jobRole, 80);
+      if ('tags' in data) result.tags = parseTags(data.tags);
       if ('accountId' in data) result.accountId = account(data.accountId)!;
       if ('model' in data) result.model = parseAgentModel(data.model);
       if ('specialty' in data) {
@@ -548,10 +585,11 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'projectId', 'mode']);
       return { type, projectId: projectId(data.projectId), mode: parseWorkflowMode(data.mode) };
     case 'task.create': {
-      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies']);
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId']);
       return {
         type,
         project: projectId(data.project),
+        ...(data.roomId !== undefined ? { roomId: roomId(data.roomId) } : {}),
         title: text(data.title, 160),
         repo: repoName(data.repo),
         account: account(data.account, true),

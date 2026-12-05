@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import {
   LoaderCircle,
   Plus,
@@ -29,6 +29,8 @@ export type MentionSuggestion = {
 };
 
 export function TeamRoomPage({
+  roomName,
+  controls,
   projectId,
   currentProject,
   accounts,
@@ -59,6 +61,8 @@ export function TeamRoomPage({
   onManageAgents,
   onToast,
 }: {
+  roomName: string;
+  controls: ReactNode;
   projectId: string;
   currentProject: Project | undefined;
   accounts: AccountProfile[];
@@ -107,7 +111,8 @@ export function TeamRoomPage({
       <div className="room-main">
         <header className="room-header">
           <div className="room-title-inline">
-            <h1 className="room-title">Team room</h1>
+            <h1 className="room-title">{roomName}</h1>
+            {controls}
             <span className="room-subtitle">
               {currentProject ? `${currentProject.name} · ` : ""}
               {currentProject?.workflowMode === "Automatic" ? "Autonomous division · " : ""}{activeAgents.length} enabled agents · {accounts.length}{" "}
@@ -354,7 +359,7 @@ export function TeamRoomPage({
         </div>
 
         <div className="room-composer">
-          <p className="room-routing-hint">{parseMentions(roomInput).length > 0 ? "Mentions select recipients. @all addresses active agents." : currentProject?.workflowMode === "Automatic" ? "Without a mention, this message goes to the PM." : "Without a mention, this message addresses all active agents."} {roomAutoDelegate ? currentProject?.workflowMode === "Automatic" ? "Validated PM plans can create tasks and start work automatically." : "PM mentions can trigger developer replies." : "Automatic delegation is off."}</p>
+          <p className="room-routing-hint">{parseMentions(roomInput).length > 0 ? "Mentions select recipients. @all addresses active room members." : currentProject?.workflowMode === "Automatic" ? "Without a mention, this message goes to the PM." : "Without a mention, this message addresses active room members."} {roomAutoDelegate ? currentProject?.workflowMode === "Automatic" ? "Validated PM plans can create tasks and start work automatically." : "PM mentions can trigger developer replies." : "Automatic delegation is off."}</p>
           <div className="room-mention-chips">
             <button
               type="button"

@@ -49,7 +49,7 @@ with sync_playwright() as pw:
                 route.fulfill(json={})
             elif path == 'workspace':
                 route.fulfill(json=fixture)
-            elif path.endswith('/room'):
+            elif path.endswith('/room') or '/rooms/' in path:
                 route.fulfill(json={'messages': [], 'activeRoomTurns': []})
             elif path.endswith('/checks'):
                 route.fulfill(json={'checks': []})
@@ -114,7 +114,7 @@ with sync_playwright() as pw:
         page.get_by_role('button', name='Close task', exact=True).click()
         expect(opener).to_be_focused()
 
-        for name in ['Board', 'Team room', 'Context', 'Accounts', 'Agents', 'Activity', 'Settings']:
+        for name in ['Board', 'Rooms', 'Context', 'Accounts', 'Agents', 'Activity', 'Settings']:
             navigate(name)
             page.screenshot(path=str(ARTIFACTS / f'{width}-{name.replace(" ", "-")}.png'))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, name, 'overflow')
@@ -122,7 +122,7 @@ with sync_playwright() as pw:
                 check_modal(page.get_by_role('button', name='New task', exact=False).first, 'New task')
                 check_modal(page.get_by_role('button', name='Plan work', exact=True), 'Plan work')
                 check_modal(page.locator('.board-header button[title="Project settings"]'), 'Project settings · Commerce Platform')
-            elif name == 'Team room':
+            elif name == 'Rooms':
                 check_modal(page.get_by_role('button', name='Delegate', exact=True), 'Ask PM to delegate')
                 page.get_by_role('button', name='Show agents', exact=True).click()
                 assert page.get_by_role('complementary', name='Agent roster').is_visible()
