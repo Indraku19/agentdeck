@@ -12,9 +12,10 @@ import { AgentDeckLogo } from "../common/BrandMark";
 const projectPages: Page[] = [
   "Board",
   "Team room",
+  "Workflow",
   "Context",
 ];
-const workspacePages: Page[] = ["Accounts", "Agent presets", "Activity", "Settings"];
+const workspacePages: Page[] = ["Accounts", "Agent presets", "Activity", "Docs", "Settings"];
 
 export function Sidebar({
   projects,

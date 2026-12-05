@@ -425,3 +425,32 @@ export type WorkflowEvent = {
   finishedAt?: string;
   detail?: string;
 };
+
+export type PendingWorkflowPlan = {
+  messageId: string;
+  roomId: string;
+  roomName: string;
+  senderName: string;
+  senderHandle?: string;
+  time: string;
+  preview: string;
+  hasStructuredPlan: boolean;
+};
+
+export type WorkflowCheckpointSummary = {
+  threadId: string;
+  checkpointId: string;
+  step?: number;
+  source?: string;
+  eventId?: string;
+};
+
+export type ProjectWorkflowOverview = {
+  projectId: string;
+  workflowMode: import('./workspace.ts').WorkflowMode;
+  schedulerActive: boolean;
+  pendingPlans: PendingWorkflowPlan[];
+  events: WorkflowEvent[];
+  operations: WorkflowOperation[];
+  checkpoints: WorkflowCheckpointSummary[];
+};

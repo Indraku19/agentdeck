@@ -17,10 +17,12 @@ export type WorkflowMode = (typeof workflowModes)[number];
 export type Page =
   | "Board"
   | "Team room"
+  | "Workflow"
   | "Context"
   | "Activity"
   | "Accounts"
   | "Agent presets"
+  | "Docs"
   | "Settings";
 
 export type AccountId = string;

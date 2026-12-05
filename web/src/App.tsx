@@ -7,8 +7,10 @@ import {
   Activity as ActivityIcon,
   AlertCircle,
   BookOpen,
+  BookText,
   Bot,
   CircleCheck,
+  GitBranch,
   KeyRound,
   LayoutGrid,
   MessagesSquare,
@@ -57,6 +59,8 @@ import { ProjectModals } from "./features/projects/ProjectModals";
 import type { RepoInputRow } from "./features/projects/ProjectModals";
 import { TeamRoomPage } from "./features/room/TeamRoomPage";
 import { RoomDelegateModal } from "./features/room/RoomDelegateModal";
+import { WorkflowPage } from "./features/workflow/WorkflowPage";
+import { DocsPage } from "./features/docs/DocsPage";
 import { ActivityPage } from "./features/workspace/ActivityPage";
 import { SettingsPage } from "./features/workspace/SettingsPage";
 import { WorkspaceModals } from "./features/workspace/WorkspaceModals";
@@ -82,6 +86,7 @@ export function App() {
     startWorkflowScheduler,
     pauseWorkflowScheduler,
     fetchProjectIndex,
+    fetchProjectWorkflow,
     launchAccountLogin,
     startAccountLogin,
     getAccountLoginStatus,
@@ -917,10 +922,12 @@ export function App() {
   const navIcon: Record<Page, ReactNode> = {
     Board: <LayoutGrid size={16} />,
     "Team room": <MessagesSquare size={16} />,
+    Workflow: <GitBranch size={16} />,
     Context: <BookOpen size={16} />,
     Activity: <ActivityIcon size={16} />,
     Accounts: <KeyRound size={16} />,
     "Agent presets": <Bot size={16} />,
+    Docs: <BookText size={16} />,
     Settings: <Settings2 size={16} />,
   };
 
@@ -1200,6 +1207,48 @@ export function App() {
               onToast={setToast}
             />
           )}
+
+          {page === "Workflow" && (
+            <WorkflowPage
+              project={p}
+              rooms={rooms}
+              tasks={tasks}
+              agents={state.agents}
+              accounts={state.accounts}
+              runtime={runtime}
+              saving={saving}
+              workflowBusy={workflowBusy}
+              onSetWorkflowBusy={setWorkflowBusy}
+              onFetchProjectWorkflow={fetchProjectWorkflow}
+              onApproveRoomPlan={async (roomId, messageId) => {
+                const res = await createTasksFromRoomMessage(activeProjectId, messageId, roomId);
+                if (!res) return false;
+                setToast(
+                  `Created ${res.createdTasks.length} ${
+                    res.createdTasks.length === 1 ? "task" : "tasks"
+                  } from coordinator plan.`,
+                );
+                return true;
+              }}
+              onRunWorkflowStep={runWorkflowStep}
+              onStartScheduler={startWorkflowScheduler}
+              onPauseScheduler={pauseWorkflowScheduler}
+              onDispatchTask={dispatchInstruction}
+              onStopRun={stopRun}
+              onStopCheck={stopTaskCheck}
+              onOpenTask={(taskId) => {
+                setPage("Board");
+                openTask(taskId);
+              }}
+              onOpenRoom={(roomId) => {
+                setSelectedRoomId(roomId);
+                setPage("Team room");
+              }}
+              onToast={setToast}
+            />
+          )}
+
+          {page === "Docs" && <DocsPage onNavigate={navigate} />}
 
           {page === "Settings" && (
             <SettingsPage

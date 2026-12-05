@@ -4,7 +4,7 @@ AgentDeck uses a calm dark workspace with mint reserved for the primary action a
 
 ## Shared patterns
 
-- Project navigation contains Board, Team room, and Context. Accounts, Agents, Activity, and Settings apply across the workspace.
+- Project navigation contains Board, Rooms, Workflow, and Context. Accounts, Agents, Activity, Docs, and Settings apply across the workspace.
 - The topbar shows location and execution capacity; the footer shows connection/save feedback and technical metadata.
 - [Design tokens](../../web/src/styles/tokens.css) define surfaces, text, semantic colors, spacing, and controls. Shared component and responsive rules live in [layout styles](../../web/src/styles/layout.css).
 - Each view has a leading action. Secondary actions remain visible without competing with planning or delegation. Destructive actions retain explicit confirmation.

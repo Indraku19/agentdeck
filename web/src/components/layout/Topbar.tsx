@@ -37,6 +37,7 @@ export function Topbar({
     page === "Accounts" ||
     page === "Agent presets" ||
     page === "Activity" ||
+    page === "Docs" ||
     page === "Settings";
   return (
     <header className="topbar">
