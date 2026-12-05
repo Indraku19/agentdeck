@@ -13,7 +13,7 @@ export type Effects = {
   reset?: boolean;
 };
 export type RuntimeContext = {
-  validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>;
+  validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string; kind: 'git' | 'local' }>;
   indexedSources?: IndexedRepoSummary[];
   artifact?: Artifact;
   worktree?: TaskWorktree;
@@ -46,13 +46,13 @@ export function buildContext(state: State, task: Task, indexedSources?: IndexedR
   };
 }
 
-function buildRepositories(inputs: ProjectRepoInput[], validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>): Repository[] {
+function buildRepositories(inputs: ProjectRepoInput[], validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string; kind: 'git' | 'local' }>): Repository[] {
   return inputs.map(item => {
     const check = item.checkCommand !== undefined ? { checkCommand: item.checkCommand } : {};
     if (item.path === null) return { name: item.name, path: null, ...check };
     const validated = validatedRepos?.get(item.name);
     if (!validated) throw new DeckError('INVALID_GIT_REPO', 'Repository could not be validated.');
-    return { name: item.name, path: validated.repoRoot, defaultBranch: validated.defaultBranch, ...check };
+    return { name: item.name, kind: validated.kind, path: validated.repoRoot, defaultBranch: validated.defaultBranch, ...check };
   });
 }
 

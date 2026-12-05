@@ -133,10 +133,21 @@ test('M2.1 project onboarding validates Git repos, persists across restart, and 
       type: 'project.create',
       name: 'Plain',
       description: 'Plain dir test',
-      repositories: [{ name: 'api', path: notGitDir }],
+      repositories: [{ name: 'api', path: notGitDir, kind: 'git' }],
     });
     assert.equal(nonGitRes.status, 400);
     assert.equal((nonGitRes.body as { code: string }).code, 'INVALID_GIT_REPO');
+
+    const localDefaultRes = await client.commandRaw(snap.version, {
+      type: 'project.create',
+      name: 'PlainLocal',
+      description: 'Plain dir default local test',
+      repositories: [{ name: 'api', path: notGitDir }],
+    });
+    assert.equal(localDefaultRes.status, 200);
+    snap = localDefaultRes.body as WorkspaceEnvelope;
+    const localProj = snap.state.projects.find((p) => p.name === 'PlainLocal');
+    assert.equal(localProj?.repositories[0]?.kind, 'local');
 
     const outsideRes = await client.commandRaw(snap.version, {
       type: 'project.create',

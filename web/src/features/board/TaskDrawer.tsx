@@ -513,12 +513,13 @@ export function TaskDrawer({
               const linkedRepo = currentProject.repositories.find(
                 (r) => r.name === current.repo,
               );
+              const isLocalWorkspace = linkedRepo?.kind === "local" || current.worktree?.kind === "local";
               if (!linkedRepo?.path && !current.worktree) return null;
               return (
                 <div className="worktree-box">
                   <div className="worktree-header">
                     <GitBranch size={15} />
-                    <strong>Isolated Git worktree</strong>
+                    <strong>{isLocalWorkspace ? "Isolated local workspace" : "Isolated Git worktree"}</strong>
                   </div>
                   {current.worktree ? (
                     <>
@@ -536,13 +537,13 @@ export function TaskDrawer({
                             });
                             if (res.ok) {
                               setWorktreeDirty(false);
-                              onToast("Task worktree removed.");
+                              onToast(isLocalWorkspace ? "Task workspace removed." : "Task worktree removed.");
                             } else if (res.code === "WORKTREE_DIRTY") {
                               setWorktreeDirty(true);
                             }
                           }}
                         >
-                          Remove worktree
+                          {isLocalWorkspace ? "Remove workspace" : "Remove worktree"}
                         </button>
                         {worktreeDirty && (
                           <button
@@ -556,11 +557,11 @@ export function TaskDrawer({
                               });
                               if (res.ok) {
                                 setWorktreeDirty(false);
-                                onToast("Task worktree force-removed.");
+                                onToast(isLocalWorkspace ? "Task workspace force-removed." : "Task worktree force-removed.");
                               }
                             }}
                           >
-                            Force remove worktree
+                            {isLocalWorkspace ? "Force remove workspace" : "Force remove worktree"}
                           </button>
                         )}
                       </div>
@@ -575,11 +576,11 @@ export function TaskDrawer({
                             type: "task.worktree.create",
                             taskId: current.id,
                           });
-                          if (res.ok) onToast("Isolated Git worktree created.");
+                          if (res.ok) onToast(isLocalWorkspace ? "Isolated local workspace created." : "Isolated Git worktree created.");
                         }}
                       >
                         <GitBranch size={14} />
-                        Create worktree
+                        {isLocalWorkspace ? "Create workspace" : "Create worktree"}
                       </button>
                     </div>
                   )}
@@ -632,11 +633,14 @@ export function TaskDrawer({
                 <LoaderCircle size={17} className="spin" />
                 <p>Inspecting isolated worktree changes…</p>
               </div>
-            ) : taskChanges?.mode === "git-worktree" ? (
+            ) : taskChanges?.mode === "git-worktree" || taskChanges?.mode === "local-workspace" ? (
               <>
                 <div className="unmerged">
                   <GitBranch size={15} />
-                  {taskChanges.branch} · {taskChanges.merged ? "Integrated" : "Not merged"} · isolated worktree
+                  {taskChanges.branch} ·{" "}
+                  {taskChanges.mode === "local-workspace"
+                    ? `${taskChanges.merged ? "Synced" : "Not synced"} · isolated local workspace`
+                    : `${taskChanges.merged ? "Integrated" : "Not merged"} · isolated worktree`}
                   {taskChanges.commitsAhead > 0
                     ? ` · ${taskChanges.commitsAhead} commit${taskChanges.commitsAhead === 1 ? "" : "s"} ahead`
                     : ""}

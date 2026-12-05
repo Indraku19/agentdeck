@@ -1,7 +1,13 @@
 import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
 export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
-export type ProjectRepoInput = { name: string; path: string | null; checkCommand?: string | null };
+export type ProjectRepoInput = {
+  name: string;
+  path: string | null;
+  checkCommand?: string | null;
+  kind?: 'git' | 'local';
+  initGit?: boolean;
+};
 
 export type WorkspaceCommand =
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
@@ -74,7 +80,7 @@ export type FileChange = {
 
 export type TaskChanges = {
   taskId: string;
-  mode: 'git-worktree' | 'sample-fixture' | 'artifact-files';
+  mode: 'git-worktree' | 'local-workspace' | 'sample-fixture' | 'artifact-files';
   merged: boolean;
   branch: string;
   worktreePath: string | null;
@@ -384,6 +390,7 @@ export type FolderPickResult =
       suggestedName: string;
       suggestedProjectName: string;
       isGitRepo: boolean;
+      isValidDirectory?: boolean;
       defaultBranch?: string;
       suggestedCheckCommand?: string | null;
       warning?: string;

@@ -10,6 +10,8 @@ export type RepoInputRow = {
   name: string;
   path: string;
   checkCommand: string;
+  initGit?: boolean;
+  isGitRepo?: boolean;
 };
 
 export function ProjectModals({
@@ -161,7 +163,7 @@ export function ProjectModals({
           <label className="checkbox-label"><input type="checkbox" checked={newProjectRepos.length === 0} onChange={e => onSetNewProjectRepos(() => e.target.checked ? [] : [{ name: 'app', path: '', checkCommand: '' }])} />No repositories — use artifact tasks for business work</label>
           <div className="repo-inputs">
             <div className="brief-heading">
-              <h3>Repositories</h3>
+              <h3>Project folders &amp; repositories</h3>
               <button
                 type="button"
                 className="text-button"
@@ -170,71 +172,89 @@ export function ProjectModals({
                 }
               >
                 <Plus size={13} />
-                Add repository
+                Add folder
               </button>
             </div>
             {newProjectRepos.map((repo, index) => (
-              <div className="repo-input-row repo-input-row-3" key={index}>
-                <input
-                  aria-label={`Repository ${index + 1} name`}
-                  placeholder="repo-name"
-                  value={repo.name}
-                  onChange={(e) =>
-                    onSetNewProjectRepos((prev) =>
-                      prev.map((item, i) =>
-                        i === index ? { ...item, name: e.target.value } : item,
-                      ),
-                    )
-                  }
-                  required
-                />
-                <div className="repo-path-group">
+              <div key={index} className="repo-row-group">
+                <div className="repo-input-row repo-input-row-3">
                   <input
-                    aria-label={`Repository ${index + 1} local path`}
-                    placeholder="/abs/path/to/git-repo (optional)"
-                    value={repo.path}
+                    aria-label={`Repository ${index + 1} name`}
+                    placeholder="folder-or-repo-name"
+                    value={repo.name}
                     onChange={(e) =>
                       onSetNewProjectRepos((prev) =>
                         prev.map((item, i) =>
-                          i === index ? { ...item, path: e.target.value } : item,
+                          i === index ? { ...item, name: e.target.value } : item,
+                        ),
+                      )
+                    }
+                    required
+                  />
+                  <div className="repo-path-group">
+                    <input
+                      aria-label={`Repository ${index + 1} local path`}
+                      placeholder="/abs/path/to/folder (Git optional)"
+                      value={repo.path}
+                      onChange={(e) =>
+                        onSetNewProjectRepos((prev) =>
+                          prev.map((item, i) =>
+                            i === index ? { ...item, path: e.target.value, isGitRepo: undefined } : item,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="button sm repo-browse-btn"
+                      aria-label={`Browse repository ${index + 1} folder from Finder`}
+                      disabled={saving || pickingFolder !== null}
+                      onClick={() => void onBrowseRepoFolder("new", index, false)}
+                    >
+                      <FolderOpen size={13} />
+                      Browse
+                    </button>
+                  </div>
+                  <input
+                    aria-label={`Repository ${index + 1} default check command`}
+                    placeholder="npm test (optional)"
+                    value={repo.checkCommand}
+                    onChange={(e) =>
+                      onSetNewProjectRepos((prev) =>
+                        prev.map((item, i) =>
+                          i === index ? { ...item, checkCommand: e.target.value } : item,
                         ),
                       )
                     }
                   />
-                  <button
-                    type="button"
-                    className="button sm repo-browse-btn"
-                    aria-label={`Browse repository ${index + 1} folder from Finder`}
-                    disabled={saving || pickingFolder !== null}
-                    onClick={() => void onBrowseRepoFolder("new", index, false)}
-                  >
-                    <FolderOpen size={13} />
-                    Browse
-                  </button>
+                  {newProjectRepos.length > 0 && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Remove repository ${index + 1}`}
+                      onClick={() =>
+                        onSetNewProjectRepos((prev) => prev.filter((_, i) => i !== index))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
-                <input
-                  aria-label={`Repository ${index + 1} default check command`}
-                  placeholder="npm test (optional)"
-                  value={repo.checkCommand}
-                  onChange={(e) =>
-                    onSetNewProjectRepos((prev) =>
-                      prev.map((item, i) =>
-                        i === index ? { ...item, checkCommand: e.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-                {newProjectRepos.length > 0 && (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={`Remove repository ${index + 1}`}
-                    onClick={() =>
-                      onSetNewProjectRepos((prev) => prev.filter((_, i) => i !== index))
-                    }
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                {repo.path.trim() && repo.isGitRepo !== true && (
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(repo.initGit)}
+                      onChange={(e) =>
+                        onSetNewProjectRepos((prev) =>
+                          prev.map((item, i) =>
+                            i === index ? { ...item, initGit: e.target.checked } : item,
+                          ),
+                        )
+                      }
+                    />
+                    Initialize local Git repository (empty folder only; otherwise runs Git-free)
+                  </label>
                 )}
               </div>
             ))}
@@ -272,6 +292,7 @@ export function ProjectModals({
                 name: r.name.trim(),
                 path: r.path.trim() || null,
                 checkCommand: r.checkCommand.trim() || null,
+                ...(r.initGit ? { initGit: true } : {}),
               }))
               .filter((r) => r.name);
             const res = await onExecute({
@@ -332,7 +353,7 @@ export function ProjectModals({
           </label>
           <div className="repo-inputs">
             <div className="brief-heading">
-              <h3>Repositories & default check commands</h3>
+              <h3>Project folders &amp; default check commands</h3>
               <button
                 type="button"
                 className="text-button"
@@ -341,67 +362,87 @@ export function ProjectModals({
                 }
               >
                 <Plus size={13} />
-                Add repository
+                Add folder
               </button>
             </div>
             {editProjectRepos.map((repo, index) => (
-              <div className="repo-input-row repo-input-row-3" key={index}>
-                <input
-                  aria-label={`Edit repository ${index + 1} name`}
-                  placeholder="repo-name"
-                  value={repo.name}
-                  onChange={(e) =>
-                    onSetEditProjectRepos((prev) =>
-                      prev.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)),
-                    )
-                  }
-                  required
-                />
-                <div className="repo-path-group">
+              <div key={index} className="repo-row-group">
+                <div className="repo-input-row repo-input-row-3">
                   <input
-                    aria-label={`Edit repository ${index + 1} local path`}
-                    placeholder="/abs/path/to/git-repo (optional)"
-                    value={repo.path}
+                    aria-label={`Edit repository ${index + 1} name`}
+                    placeholder="folder-or-repo-name"
+                    value={repo.name}
                     onChange={(e) =>
                       onSetEditProjectRepos((prev) =>
-                        prev.map((item, i) => (i === index ? { ...item, path: e.target.value } : item)),
+                        prev.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)),
+                      )
+                    }
+                    required
+                  />
+                  <div className="repo-path-group">
+                    <input
+                      aria-label={`Edit repository ${index + 1} local path`}
+                      placeholder="/abs/path/to/folder (Git optional)"
+                      value={repo.path}
+                      onChange={(e) =>
+                        onSetEditProjectRepos((prev) =>
+                          prev.map((item, i) =>
+                            i === index ? { ...item, path: e.target.value, isGitRepo: undefined } : item,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="button sm repo-browse-btn"
+                      aria-label={`Browse edit repository ${index + 1} folder from Finder`}
+                      disabled={saving || pickingFolder !== null}
+                      onClick={() => void onBrowseRepoFolder("edit", index, false)}
+                    >
+                      <FolderOpen size={13} />
+                      Browse
+                    </button>
+                  </div>
+                  <input
+                    aria-label={`Edit repository ${index + 1} check command`}
+                    placeholder="npm test (optional)"
+                    value={repo.checkCommand}
+                    onChange={(e) =>
+                      onSetEditProjectRepos((prev) =>
+                        prev.map((item, i) =>
+                          i === index ? { ...item, checkCommand: e.target.value } : item,
+                        ),
                       )
                     }
                   />
-                  <button
-                    type="button"
-                    className="button sm repo-browse-btn"
-                    aria-label={`Browse edit repository ${index + 1} folder from Finder`}
-                    disabled={saving || pickingFolder !== null}
-                    onClick={() => void onBrowseRepoFolder("edit", index, false)}
-                  >
-                    <FolderOpen size={13} />
-                    Browse
-                  </button>
+                  {editProjectRepos.length > 0 && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Remove repository ${index + 1}`}
+                      onClick={() =>
+                        onSetEditProjectRepos((prev) => prev.filter((_, i) => i !== index))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
-                <input
-                  aria-label={`Edit repository ${index + 1} check command`}
-                  placeholder="npm test (optional)"
-                  value={repo.checkCommand}
-                  onChange={(e) =>
-                    onSetEditProjectRepos((prev) =>
-                      prev.map((item, i) =>
-                        i === index ? { ...item, checkCommand: e.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-                {editProjectRepos.length > 0 && (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={`Remove repository ${index + 1}`}
-                    onClick={() =>
-                      onSetEditProjectRepos((prev) => prev.filter((_, i) => i !== index))
-                    }
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                {repo.path.trim() && repo.isGitRepo !== true && (
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(repo.initGit)}
+                      onChange={(e) =>
+                        onSetEditProjectRepos((prev) =>
+                          prev.map((item, i) =>
+                            i === index ? { ...item, initGit: e.target.checked } : item,
+                          ),
+                        )
+                      }
+                    />
+                    Initialize local Git repository (empty folder only; otherwise runs Git-free)
+                  </label>
                 )}
               </div>
             ))}

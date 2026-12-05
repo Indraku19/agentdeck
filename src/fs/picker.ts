@@ -4,15 +4,16 @@ import { basename, join } from 'node:path';
 import type { FolderPickResult } from '../../shared/types/commands.ts';
 import { DeckError } from '../core/errors.ts';
 import { validateGitRepo } from './git.ts';
+import { validateLocalDirectory } from './local-workspace.ts';
 
 const FINDER_PICKER_TIMEOUT_MS = 120_000;
 const FINDER_APPLESCRIPT = [
   'on run argv',
   '  if (count of argv) > 0 then',
   '    set startDir to POSIX file (item 1 of argv)',
-  '    return POSIX path of (choose folder with prompt "Select a local Git repository folder" default location startDir)',
+  '    return POSIX path of (choose folder with prompt "Select a local project or Git repository folder" default location startDir)',
   '  else',
-  '    return POSIX path of (choose folder with prompt "Select a local Git repository folder")',
+  '    return POSIX path of (choose folder with prompt "Select a local project or Git repository folder")',
   '  end if',
   'end run',
 ].join('\n');
@@ -67,16 +68,51 @@ export function inspectPickedFolder(
       suggestedName,
       suggestedProjectName,
       isGitRepo: true,
+      isValidDirectory: true,
       defaultBranch,
       suggestedCheckCommand: detectSuggestedCheckCommand(repoRoot),
     };
   } catch (err) {
+    if (
+      err instanceof DeckError &&
+      err.code === 'INVALID_GIT_REPO' &&
+      err.message === 'Directory is not inside a Git repository.'
+    ) {
+      try {
+        const { repoRoot } = validateLocalDirectory(normalized, allowedRepoRoots);
+        return {
+          cancelled: false,
+          path: repoRoot,
+          suggestedName,
+          suggestedProjectName,
+          isGitRepo: false,
+          isValidDirectory: true,
+          suggestedCheckCommand: detectSuggestedCheckCommand(repoRoot),
+          warning: 'No Git repository detected. AgentDeck will run tasks in isolated local workspaces, or enable Initialize Git.',
+        };
+      } catch (localErr) {
+        return {
+          cancelled: false,
+          path: normalized,
+          suggestedName,
+          suggestedProjectName,
+          isGitRepo: false,
+          isValidDirectory: false,
+          suggestedCheckCommand: null,
+          warning:
+            localErr instanceof DeckError
+              ? localErr.message
+              : 'Selected folder could not be validated.',
+        };
+      }
+    }
     return {
       cancelled: false,
       path: normalized,
       suggestedName,
       suggestedProjectName,
       isGitRepo: false,
+      isValidDirectory: false,
       suggestedCheckCommand: null,
       warning:
         err instanceof DeckError

@@ -159,7 +159,7 @@ Open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The application service
 ### Create your first project
 
 1. Register and verify your provider accounts or API endpoints in **Accounts**.
-2. Create a project: link one or more clean local Git repositories with a default check command such as `npm test` for coding work, or create a repository-free project for artifact deliverables.
+2. Create a project: link one or more local Git repositories or plain local folders (without Git, or optionally initialize Git on an empty folder) with an optional check command such as `npm test`, or create a folder-free project for artifact deliverables.
 3. Configure your coordinator (`orchestrator`), executors (`developer` / `custom`), and independent `reviewer` agents in **Agents**, optionally adding descriptive `jobRole` and `tags`.
 4. Organize specialized **Rooms** inside the project (or start with **General**) and publish your initial **Context** revision.
 5. Choose a workflow mode (**Manual workflow**, **Plan & approve**, or **Automatic**), collaborate in **Rooms**, and monitor plans, stages, and checkpoints from **Board** and **Workflow**.

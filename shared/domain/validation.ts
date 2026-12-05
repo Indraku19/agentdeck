@@ -90,6 +90,7 @@ export function isState(value: unknown): value is State {
           (repo) =>
             Boolean(repo) &&
             typeof repo.name === "string" &&
+            (repo.kind === undefined || repo.kind === "git" || repo.kind === "local") &&
             (repo.path === null || typeof repo.path === "string") &&
             (repo.defaultBranch === undefined ||
               typeof repo.defaultBranch === "string") &&
@@ -200,6 +201,7 @@ export function isState(value: unknown): value is State {
           typeof t.conversationId === "string") &&
         (t.worktree === undefined ||
           (Boolean(t.worktree) &&
+            (t.worktree.kind === undefined || t.worktree.kind === "git" || t.worktree.kind === "local") &&
             typeof t.worktree.path === "string" &&
             typeof t.worktree.branch === "string" &&
             typeof t.worktree.repoPath === "string" &&

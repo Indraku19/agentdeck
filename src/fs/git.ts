@@ -8,7 +8,7 @@ import { DeckError } from '../core/errors.ts';
 import { privateDirectory } from '../core/profiles.ts';
 import { redactSecrets } from '../server/validation.ts';
 
-const DANGEROUS_ROOTS = new Set(['/', '/etc', '/usr', '/System', '/bin', '/sbin', '/var', '/private/etc', '/private/var']);
+export const DANGEROUS_ROOTS = new Set(['/', '/etc', '/usr', '/System', '/bin', '/sbin', '/var', '/private/etc', '/private/var']);
 const SENSITIVE_BASENAME_EXACT = new Set([
   '.env',
   '.npmrc',
@@ -95,7 +95,7 @@ export function validateGitRepo(inputPath: string, allowedRoots?: string[]): { r
   return { repoRoot, defaultBranch };
 }
 
-function repoWorktreeSlug(repoPath: string): string {
+export function repoWorktreeSlug(repoPath: string): string {
   const base = basename(repoPath).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'repo';
   const hash = createHash('sha256').update(repoPath).digest('hex').slice(0, 8);
   return `${base.slice(0, 24)}-${hash}`;

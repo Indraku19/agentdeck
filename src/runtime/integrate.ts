@@ -4,12 +4,17 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '../../shared/types/workspace.ts';
 import { isSensitivePath } from '../fs/git.ts';
+import { integrateLocalTaskWorkspace, localWorkspaceFingerprint } from '../fs/local-workspace.ts';
 import { ACTION_FILE } from './agent-protocol.ts';
 
-/** Integrate only reviewed files; preserve dirty repositories and abort our own conflicts. */
-export function integrateReviewedTask(task: Task): string {
+/** Integrate only reviewed files; preserve dirty repositories/folders and abort on conflicts. */
+export function integrateReviewedTask(task: Task, dataRoot?: string): string {
   const wt = task.worktree;
-  if (!wt) throw new Error('Automatic integration requires an isolated Git worktree.');
+  if (!wt) throw new Error('Automatic integration requires an isolated task workspace.');
+  if (wt.kind === 'local') {
+    if (!dataRoot) throw new Error('Local workspace integration requires the workspace data root.');
+    return integrateLocalTaskWorkspace(dataRoot, task);
+  }
   const git = (cwd: string, args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trimEnd();
   if (git(wt.path, ['branch', '--show-current']) !== wt.branch || !wt.branch.startsWith('agentdeck/')) throw new Error('Task branch changed; integration paused.');
   if (git(wt.repoPath, ['status', '--porcelain'])) throw new Error('Linked repository has local changes; integration paused.');
@@ -33,9 +38,12 @@ export function integrateReviewedTask(task: Task): string {
   return commit;
 }
 
-/** Bind independent review and recorded checks to the exact worktree content. */
+/** Bind independent review and recorded checks to the exact workspace content. */
 export function worktreeFingerprint(task: Task): string {
   if (!task.worktree) throw new Error('Review requires a task worktree.');
+  if (task.worktree.kind === 'local') {
+    return localWorkspaceFingerprint(task);
+  }
   const cwd = task.worktree.path;
   const git = (...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
   const hash = createHash('sha256').update(git('rev-parse', 'HEAD')).update(git('diff', 'HEAD', '--binary'));
