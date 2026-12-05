@@ -6,6 +6,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Configurable global agent concurrency (1–16, default 2), shared across tasks and room turns with one active run per account.
+- Redesigned responsive workspace navigation, project setup guidance, compact account cards and accessible supporting pages.
 - Local React/Vite workspace with a SQLite application service, Kanban tasks, project context and Team room.
 - Official CLI-provider adapters and API-compatible endpoint integrations.
 - Parallel task execution with account/capacity gates and separate Git worktrees.
