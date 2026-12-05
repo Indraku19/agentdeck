@@ -180,16 +180,16 @@ export const DOC_ENTRIES: DocEntry[] = [
     id: "repository",
     term: "Repository",
     category: "Execution & review",
-    summary: "A linked local Git repository required for coding tasks.",
+    summary: "A linked local folder or Git repository for coding tasks.",
     definition:
-      "Coding projects attach one or more local Git repositories (with optional check commands such as npm test). AgentDeck validates repository paths, prevents sensitive-file indexing, and enforces clean repository state before integrating approved changes.",
+      "Coding projects attach one or more local Git repositories or plain local folders (with optional check commands such as npm test). AgentDeck validates folder paths, prevents sensitive-file indexing, and enforces conflict-free state before syncing or integrating approved changes.",
     example:
-      "Link app pointing to /path/to/my-repo with check command npm test so coding tasks create worktrees from that repository and verify before Done.",
+      "Link app pointing to a local Git repository or plain project folder (with optional Git initialization for empty folders) so coding tasks verify changes before Done.",
     rules: [
-      "Coding tasks require a valid linked repository and worktree before execution.",
-      "Artifact projects can be created with zero repositories.",
+      "Coding tasks require a valid linked folder or Git repository and an isolated task workspace before execution.",
+      "Artifact projects can be created with zero linked folders.",
     ],
-    keywords: ["git", "repo", "coding", "branch", "integration"],
+    keywords: ["git", "repo", "local folder", "coding", "branch", "integration"],
     relatedPages: [
       { label: "Open Board", page: "Board" },
       { label: "Open Context", page: "Context" },
@@ -199,16 +199,16 @@ export const DOC_ENTRIES: DocEntry[] = [
     id: "worktree",
     term: "Worktree",
     category: "Execution & review",
-    summary: "An isolated Git working tree created per coding task.",
+    summary: "An isolated Git worktree or local snapshot workspace created per coding task.",
     definition:
-      "Each coding task gets its own dedicated Git worktree so parallel agents never overwrite each other's files or your main working copy. File tools and CLI adapters execute strictly inside that task's worktree.",
+      "Each coding task runs in its own isolated directory (a Git worktree for Git repositories, or an isolated snapshot workspace for plain local folders) so parallel agents never overwrite each other's files or your working copy. File tools and CLI adapters execute strictly inside that task directory.",
     example:
-      "Two developers running concurrently on the same repository work in separate task worktrees and integrate sequentially only after independent review.",
+      "Two developers running concurrently on the same local folder work in separate task workspaces and sync back cleanly only after independent review and checks.",
     rules: [
-      "Editing files outside the task worktree or following symlinks out of the workspace is blocked.",
-      "Changing files in a worktree after submission invalidates the pending review fingerprint.",
+      "Editing files outside the task workspace or following symlinks out of it is blocked.",
+      "Changing files in the workspace after submission invalidates the pending review fingerprint.",
     ],
-    keywords: ["git worktree", "isolation", "parallel", "fingerprint"],
+    keywords: ["git worktree", "local workspace", "isolation", "parallel", "fingerprint"],
     relatedPages: [{ label: "Open Board", page: "Board" }],
   },
   {

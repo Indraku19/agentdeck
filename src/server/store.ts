@@ -13,7 +13,13 @@ import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Disp
 import { applyCommand } from './domain.ts';
 import type { AgentTaskSpec } from '../runtime/agent-protocol.ts';
 import type { RuntimeContext } from './domain.ts';
-import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree, validateGitRepo } from '../fs/git.ts';
+import { createTaskWorktree, inspectWorktreeChanges, removeTaskWorktree } from '../fs/git.ts';
+import {
+  createLocalTaskWorkspace,
+  inspectLocalWorkspaceChanges,
+  removeLocalTaskWorkspace,
+  resolveProjectFolder,
+} from '../fs/local-workspace.ts';
 import { indexProjectRepositories } from '../fs/indexer.ts';
 import { canonicalJson, keys, object, parseCommand, redactSecrets } from './validation.ts';
 
@@ -540,10 +546,16 @@ export class WorkspaceStore {
       }
       if (action.type === 'project.create' || action.type === 'project.update') {
         if (action.repositories) {
-          const validatedRepos = new Map<string, { repoRoot: string; defaultBranch: string }>();
+          const validatedRepos = new Map<string, { repoRoot: string; defaultBranch: string; kind: 'git' | 'local' }>();
           for (const repo of action.repositories) {
             if (repo.path !== null) {
-              validatedRepos.set(repo.name, validateGitRepo(repo.path, this.allowedRepoRoots));
+              validatedRepos.set(
+                repo.name,
+                resolveProjectFolder(
+                  { path: repo.path, kind: repo.kind, initGit: repo.initGit },
+                  this.allowedRepoRoots,
+                ),
+              );
             }
           }
           runtimeContext.validatedRepos = validatedRepos;
@@ -560,13 +572,26 @@ export class WorkspaceStore {
         if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
         const proj = current.state.projects.find(p => p.id === task.project);
         const repoEntry = proj?.repositories.find(r => r.name === task.repo);
-        if (!repoEntry?.path) throw new DeckError('NO_LINKED_REPO', 'Link a local Git repository to this project before creating a worktree.');
-        runtimeContext.worktree = createTaskWorktree({ dataRoot: this.root, repoPath: repoEntry.path, taskId: task.id });
+        if (!repoEntry?.path) throw new DeckError('NO_LINKED_REPO', 'Link a local project folder or Git repository before creating a workspace.');
+        runtimeContext.worktree =
+          repoEntry.kind === 'local'
+            ? createLocalTaskWorkspace({ dataRoot: this.root, repoPath: repoEntry.path, taskId: task.id })
+            : createTaskWorktree({ dataRoot: this.root, repoPath: repoEntry.path, taskId: task.id });
       } else if (action.type === 'task.worktree.remove') {
         const task = current.state.tasks.find(t => t.id === action.taskId);
         if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
         if (!task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Task does not have an active worktree.');
-        removeTaskWorktree({ dataRoot: this.root, repoPath: task.worktree.repoPath, worktreePath: task.worktree.path, force: action.force });
+        if (task.worktree.kind === 'local') {
+          removeLocalTaskWorkspace({
+            dataRoot: this.root,
+            taskId: task.id,
+            repoPath: task.worktree.repoPath,
+            worktreePath: task.worktree.path,
+            force: action.force,
+          });
+        } else {
+          removeTaskWorktree({ dataRoot: this.root, repoPath: task.worktree.repoPath, worktreePath: task.worktree.path, force: action.force });
+        }
       } else if (action.type === 'task.delete') {
         const task = current.state.tasks.find(t => t.id === action.taskId);
         if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
@@ -584,12 +609,22 @@ export class WorkspaceStore {
           throw new DeckError('TASK_BUSY', 'Wait for or stop the running check before deleting this task.');
         }
         if (action.removeWorktree && task.worktree?.path) {
-          removeTaskWorktree({
-            dataRoot: this.root,
-            repoPath: task.worktree.repoPath,
-            worktreePath: task.worktree.path,
-            force: action.forceWorktree,
-          });
+          if (task.worktree.kind === 'local') {
+            removeLocalTaskWorkspace({
+              dataRoot: this.root,
+              taskId: task.id,
+              repoPath: task.worktree.repoPath,
+              worktreePath: task.worktree.path,
+              force: action.forceWorktree,
+            });
+          } else {
+            removeTaskWorktree({
+              dataRoot: this.root,
+              repoPath: task.worktree.repoPath,
+              worktreePath: task.worktree.path,
+              force: action.forceWorktree,
+            });
+          }
           runtimeContext.worktreeRemoved = true;
         }
       }
@@ -1383,12 +1418,20 @@ export class WorkspaceStore {
     const repoEntry = proj.repositories.find(r => r.name === task.repo);
     if (task.kind === 'artifact') return { taskId, mode: 'artifact-files', merged: false, branch: '', worktreePath: null, repoPath: null, commitsAhead: 0, dirty: false, files: [], diffPreview: '', truncated: false, inspectedAt: new Date().toISOString() };
     if (task.worktree) {
-      const changes = inspectWorktreeChanges({
-        taskId: task.id,
-        worktreePath: task.worktree.path,
-        repoPath: task.worktree.repoPath,
-        baseBranch: repoEntry?.defaultBranch,
-      });
+      const changes =
+        task.worktree.kind === 'local'
+          ? inspectLocalWorkspaceChanges({
+              dataRoot: this.root,
+              taskId: task.id,
+              worktreePath: task.worktree.path,
+              repoPath: task.worktree.repoPath,
+            })
+          : inspectWorktreeChanges({
+              taskId: task.id,
+              worktreePath: task.worktree.path,
+              repoPath: task.worktree.repoPath,
+              baseBranch: repoEntry?.defaultBranch,
+            });
       return { ...changes, merged: Boolean(task.automation?.integratedCommit) };
     }
     return {

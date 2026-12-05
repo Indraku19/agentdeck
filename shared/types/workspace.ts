@@ -153,6 +153,7 @@ export type Message = {
 };
 
 export type TaskWorktree = {
+  kind?: "git" | "local";
   path: string;
   branch: string;
   repoPath: string;
@@ -161,6 +162,7 @@ export type TaskWorktree = {
 
 export type Repository = {
   name: string;
+  kind?: "git" | "local";
   path: string | null;
   defaultBranch?: string;
   checkCommand?: string | null;

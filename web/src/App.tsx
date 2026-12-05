@@ -281,6 +281,8 @@ export function App() {
           name: nextName,
           path: res.path,
           checkCommand: nextCheck,
+          isGitRepo: res.isGitRepo,
+          initGit: false,
         };
       });
 
@@ -291,19 +293,23 @@ export function App() {
       }
       if (quickPick && !newProjectDesc.trim()) {
         setNewProjectDesc(
-          `Local repository workspace for ${res.suggestedProjectName}.`,
+          `Local ${res.isGitRepo ? "repository" : "folder"} workspace for ${res.suggestedProjectName}.`,
         );
       }
     } else {
       setEditProjectRepos(updater);
     }
 
-    if (!res.isGitRepo) {
-      setToast(res.warning ?? "Selected folder is not a Git repository.");
-    } else {
+    if (res.isGitRepo) {
       setToast(
         `Selected ${res.suggestedName}${res.defaultBranch ? ` (${res.defaultBranch})` : ""}.`,
       );
+    } else if (res.isValidDirectory) {
+      setToast(
+        `Selected ${res.suggestedName} as a local folder (no Git). Tasks run in isolated local workspaces, or enable Initialize Git.`,
+      );
+    } else {
+      setToast(res.warning ?? "Selected folder could not be validated.");
     }
   };
 
@@ -365,6 +371,8 @@ export function App() {
         name: r.name,
         path: r.path ?? "",
         checkCommand: r.checkCommand ?? "",
+        isGitRepo: r.kind !== "local",
+        initGit: false,
       })),
     );
     setDialog("edit-project");
@@ -703,6 +711,7 @@ export function App() {
         name: r.name.trim(),
         path: r.path.trim() || null,
         checkCommand: r.checkCommand.trim() || null,
+        ...(r.initGit ? { initGit: true } : {}),
       }))
       .filter((r) => r.name);
     const beforeIds = new Set(state.projects.map((item) => item.id));

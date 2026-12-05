@@ -108,14 +108,22 @@ function parseRepositories(value: unknown): ProjectRepoInput[] {
   const seen = new Set<string>();
   return value.map(item => {
     const r = object(item);
-    keys(r, ['name', 'path', 'checkCommand']);
+    keys(r, ['name', 'path', 'checkCommand', 'kind', 'initGit']);
     const name = repoName(r.name);
     if (seen.has(name)) invalid('Duplicate repository name.');
     seen.add(name);
+    if ('kind' in r && r.kind !== undefined && r.kind !== 'git' && r.kind !== 'local') {
+      invalid('Unknown repository kind.');
+    }
+    if ('initGit' in r && r.initGit !== undefined && typeof r.initGit !== 'boolean') {
+      invalid('Invalid initGit flag.');
+    }
     return {
       name,
       path: repoPath(r.path),
       ...('checkCommand' in r ? { checkCommand: parseCheckCommand(r.checkCommand) } : {}),
+      ...(r.kind !== undefined ? { kind: r.kind as 'git' | 'local' } : {}),
+      ...(r.initGit !== undefined ? { initGit: r.initGit as boolean } : {}),
     };
   });
 }

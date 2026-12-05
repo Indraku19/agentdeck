@@ -94,8 +94,9 @@ export class TaskWorkflowActions {
       throw new DeckError('INVALID_COMMAND', 'Task assignment does not match its division role. Ask PM to correct ownership before dispatch.');
     }
     clearAgentAction(cwd);
+    const isLocalWorkspace = task.worktree?.kind === 'local';
     const artifactRules = task.kind === 'artifact' ? '\nProduce real Markdown, text, HTML, CSV, JSON or SVG files in this isolated directory (up to 50 files, 1 MiB per file, 5 MiB total). Do not create source repositories, publish externally or claim a merge. The reviewer inspects these files against acceptance criteria; changing files after submission invalidates review.\n' : '';
-    return artifactRules + `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? 'Inspect the actual worktree diff and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.' : 'Implement the complete task directly in the worktree, run checks, and submit your work for independent review. Do not commit; the coordinator integrates only approved changes.'}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
+    return artifactRules + `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? `Inspect the actual ${isLocalWorkspace ? 'workspace changes' : 'worktree diff'} and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.` : `Implement the complete task directly in this isolated ${isLocalWorkspace ? 'workspace' : 'worktree'}, run checks, and submit your work for independent review. ${isLocalWorkspace ? '' : 'Do not commit; '}the coordinator integrates only approved changes.`}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
   }
   onCompleted(taskId: string, generation: number | undefined, cwd: string, text: string, submittedDecision?: import("./agent-protocol.ts").AgentDecision) {
     const task = this.task(taskId);
@@ -141,16 +142,17 @@ export class TaskWorkflowActions {
           this.h.store.beginOperation({ id: operationId, kind: 'integration', subjectId: task.id });
           let commit: string;
           try {
-            commit = integrateReviewedTask(task);
+            commit = integrateReviewedTask(task, this.h.store.root);
             this.h.store.finishOperation(operationId, 'completed');
           } catch (error) {
             this.h.store.finishOperation(operationId, 'failed');
             throw error;
           }
-          this.update(task, { phase: 'approved', integratedCommit: commit }, 'Independent review and fresh checks passed. Reviewed changes integrated.');
+          const syncedLabel = task.worktree?.kind === 'local' ? 'Reviewed changes synced to local folder.' : 'Reviewed changes integrated.';
+          this.update(task, { phase: 'approved', integratedCommit: commit }, `Independent review and fresh checks passed. ${syncedLabel}`);
         }
         this.command({ type: 'task.move', taskId, status: 'Done' });
-        this.announce(task.project, task.kind === 'artifact' ? `${task.id} is Done. Reviewed artifact files are available for export.` : `${task.id} is Done after independent review, passing checks and Git integration.`, [task.id]);
+        this.announce(task.project, task.kind === 'artifact' ? `${task.id} is Done. Reviewed artifact files are available for export.` : task.worktree?.kind === 'local' ? `${task.id} is Done after independent review, passing checks and local folder sync.` : `${task.id} is Done after independent review, passing checks and Git integration.`, [task.id]);
       } else {
         const snap = this.h.store.snapshot();
         const reviewer = snap.state.agents.find(a => a.id === task.automation!.reviewerAgentId && a.active && a.role === 'reviewer');

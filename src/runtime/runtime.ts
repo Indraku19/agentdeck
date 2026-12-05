@@ -3,7 +3,8 @@ import { artifactWorkspace, inspectArtifacts } from './artifacts.ts';
 import { generalRoomId } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Cmux } from '../cli/cmux.ts';
 import { executable } from '../core/doctor.ts';
@@ -611,7 +612,7 @@ export class WorkspaceRuntime {
     }
     if (task.automation) {
       if (task.dependencies.some(id => snap.state.tasks.find(t => t.id === id)?.status !== 'Done')) throw new DeckError('TRANSITION_REJECTED', 'Complete task dependencies before dispatching updated instructions.');
-      if (task.kind !== 'artifact' && !task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Automatic tasks require an isolated Git worktree before dispatch.');
+      if (task.kind !== 'artifact' && !task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Automatic tasks require an isolated task workspace before dispatch.');
     }
     const providerCaps = this.getProviderCapabilities()[account.provider];
     if (!providerCaps?.available) {
@@ -933,7 +934,18 @@ export class WorkspaceRuntime {
       throw new DeckError('INVALID_GIT_REPO', 'Working directory for this task does not exist on disk.');
     }
     const cwd = realpathSync(rawCwd);
-    const resolvedCmd = (command ?? repoEntry?.checkCommand ?? '').trim();
+    let fallbackCheckCmd = '';
+    const pkgPath = join(cwd, 'package.json');
+    if (!command && !repoEntry?.checkCommand && existsSync(pkgPath)) {
+      try {
+        const rawPkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, unknown> };
+        const testScript = typeof rawPkg.scripts?.test === 'string' ? rawPkg.scripts.test.trim() : '';
+        if (testScript && !/no test specified/i.test(testScript)) fallbackCheckCmd = 'npm test';
+      } catch {
+        // Ignore malformed package.json.
+      }
+    }
+    const resolvedCmd = (command ?? repoEntry?.checkCommand ?? fallbackCheckCmd).trim();
     if (!resolvedCmd) {
       throw new DeckError('INVALID_COMMAND', 'Provide a check command or configure a default check command on the repository.');
     }
