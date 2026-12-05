@@ -280,7 +280,7 @@ export class GroupRoomCoordinator {
         this.pendingQueue.push({ ...saved, triggerMessage: this.store.findRoomMessage(saved.projectId, saved.roomId, saved.triggerMessageId) });
       } catch { this.store.setRoomTurn(saved.turnId, 'attention'); }
     }
-    for (const event of [...this.store.workflowEvents()].reverse().filter(e => e.kind === 'room-message' && e.state === 'queued')) void this.workflow.run(event);
+    for (const event of this.store.recoverableWorkflowEvents().filter(e => e.kind === 'room-message' && e.state === 'queued')) void this.workflow.run(event);
     queueMicrotask(() => this.pumpQueue());
   }
 
@@ -296,7 +296,7 @@ export class GroupRoomCoordinator {
   }
 
   isRoomBusy(roomId: string): boolean {
-    return this.pendingQueue.some(q => q.roomId === roomId) || [...this.activeTurns.values()].some(r => r.summary.roomId === roomId);
+    return this.store.recoverableWorkflowEvents().some(e => e.kind === 'room-message' && e.roomId === roomId && ['queued', 'running'].includes(e.state)) || this.pendingQueue.some(q => q.roomId === roomId) || [...this.activeTurns.values()].some(r => r.summary.roomId === roomId);
   }
 
   activeSummaries(): ActiveRoomTurnSummary[] {
@@ -450,6 +450,7 @@ export class GroupRoomCoordinator {
     this.awaitingResult.delete(eventId);
     const record = this.store.workflowEvent(eventId);
     if (record?.state === 'attention') throw new DeckError('INVALID_COMMAND', record.detail ?? 'Room workflow needs attention.');
+    if (record?.state === 'superseded') { const nextVersion = this.store.updateRoomMessage(proj.id, userMessage.id, { delivery: 'cancelled' }); this.onStateChange?.(nextVersion); }
     const queuedAgents = this.queuedResults.get(eventId) ?? [];
     this.queuedResults.delete(eventId);
     return { message: userMessage, queuedAgents };
@@ -466,7 +467,7 @@ export class GroupRoomCoordinator {
     const lead = members.find(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator');
     const directedPm = proj.workflowMode === 'Automatic' && mentions[0] === lead?.handle ? [lead.handle] : undefined;
     const missingCoordinator = proj.workflowMode === "Automatic" && mentions.length === 0 && !lead;
-    const targets = missingCoordinator ? [] : resolveTargetAgents(members, userMessage.text, event.payload.handles ?? directedPm ?? implicitPm);
+    const targets = missingCoordinator ? [] : resolveTargetAgents(members, userMessage.text, event.payload.handles ?? directedPm ?? implicitPm).filter(a => !event.payload.excludedAgentIds?.includes(a.id));
     if (missingCoordinator || (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !event.payload.handles?.length)) {
       const notice: RoomMessage = {
         id: randomUUID(),
@@ -956,11 +957,13 @@ export class GroupRoomCoordinator {
   }
 
   stopAgentTurns(projectId: string, agentId: string, roomId?: string) {
+    this.store.cancelRoomRouting(projectId, roomId, agentId);
     for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId && (!roomId || this.pendingQueue[i].roomId === roomId)) { this.store.setRoomTurn(this.pendingQueue[i].turnId, 'cancelled'); this.pendingQueue.splice(i, 1); }
     for (const record of this.activeTurns.values()) if (record.summary.projectId === projectId && record.summary.agentId === agentId && (!roomId || record.summary.roomId === roomId)) { record.stopping = true; record.handle.stop(); }
   }
 
   stopProjectTurns(projectId: string, roomId?: string) {
+    this.store.cancelRoomRouting(projectId, roomId);
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
       if (this.pendingQueue[i].projectId === projectId && (!roomId || this.pendingQueue[i].roomId === roomId)) {
         this.store.setRoomTurn(this.pendingQueue[i].turnId, 'cancelled');

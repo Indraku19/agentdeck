@@ -198,7 +198,7 @@ export class TaskWorkflowActions {
     }
     this.pumpReviews();
   }
-  private awaitingCheckDecision(task: Task) { return this.h.store.workflowEvents(task.project).some(e => e.kind === 'checked' && e.taskId === task.id && e.generation === task.automation?.generation && (e.state === 'queued' || e.state === 'running')); }
+  private awaitingCheckDecision(task: Task) { return this.h.store.recoverableWorkflowEvents(task.project).some(e => e.kind === 'checked' && e.taskId === task.id && e.generation === task.automation?.generation && (e.state === 'queued' || e.state === 'running')); }
   private pumping = false;
   pumpReviews() {
     if (this.pumping) return;

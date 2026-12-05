@@ -22,6 +22,12 @@ This file records user-visible changes. Only published releases should receive a
 - Human interruption and PM redirection from task conversations.
 - Community documentation, contribution/review guidelines and GitHub issue/PR templates.
 
+### Fixed
+
+- Stop cancels room messages still routing through LangGraph, including per-agent cancellation; active routing also blocks room membership changes.
+- Workflow restart recovery includes pending events older than the bounded activity feed.
+- Local-folder integration rejects dangling destination links and supports reviewed file-to-directory changes.
+
 ### Compatibility
 
 - SQLite schema 6 preserves existing project chat history in General. Legacy `/room` endpoints address General only. Active room work blocks membership changes and archiving.

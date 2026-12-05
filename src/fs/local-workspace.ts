@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  constants,
+  openSync,
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -444,22 +447,26 @@ export function localWorkspaceFingerprint(task: Task): string {
   return hash.digest('hex');
 }
 
-function assertSafeDestinationPath(repoRoot: string, relPath: string): string {
-  if (!relPath || isAbsolute(relPath) || relPath.includes('\0')) {
-    throw new Error(`Unsafe target path in local integration: ${relPath}`);
+function destinationStat(path: string) {
+  try { return lstatSync(path); }
+  catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined;
+    throw error;
   }
-  const dest = resolve(repoRoot, relPath);
-  const rel = relative(repoRoot, dest);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-    throw new Error(`Target path escapes project folder: ${relPath}`);
-  }
-  let ancestor = dirname(dest);
-  while (!existsSync(ancestor) && ancestor !== repoRoot && ancestor !== dirname(ancestor)) {
-    ancestor = dirname(ancestor);
-  }
-  const realAncestor = realpathSync(ancestor);
-  if (realAncestor !== repoRoot && !realAncestor.startsWith(repoRoot + sep)) {
-    throw new Error(`Target parent resolves outside project folder: ${relPath}`);
+}
+
+function assertSafeDestinationPath(repoRoot: string, relPath: string, replacedFiles = new Set<string>()): string {
+  if (!relPath || isAbsolute(relPath) || relPath.includes('\0')) throw new Error(`Unsafe target path in local integration: ${relPath}`);
+  const dest = resolve(repoRoot, relPath), rel = relative(repoRoot, dest);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`Target path escapes project folder: ${relPath}`);
+  const parts = rel.split(sep);
+  for (let index = 0; index < parts.length; index++) {
+    const component = parts.slice(0, index + 1).join(sep);
+    const stat = destinationStat(join(repoRoot, component));
+    if (!stat) continue;
+    if (stat.isSymbolicLink()) throw new Error(`Project folder has a symlink conflict at ${component}; integration paused.`);
+    if (index < parts.length - 1 && !stat.isDirectory() && !replacedFiles.has(component)) throw new Error(`Target parent is not a directory: ${component}`);
+    if (stat.isFile() && stat.nlink !== 1) throw new Error(`Project folder has a hard-link conflict at ${component}; integration paused.`);
   }
   return dest;
 }
@@ -478,6 +485,7 @@ export function integrateLocalTaskWorkspace(dataRoot: string, task: Task): strin
   const writes: Array<{ relPath: string; destPath: string; buf: Buffer; sha256: string }> = [];
   const deletes: Array<{ relPath: string; destPath: string }> = [];
 
+  const replacedFiles = new Set(Object.keys(manifest.files).filter(path => !currentMap.has(path) && [...currentMap.keys()].some(next => next.startsWith(path + '/'))));
   const allPaths = Array.from(new Set([...Object.keys(manifest.files), ...currentMap.keys()])).sort();
   for (const relPath of allPaths) {
     if (isSensitivePath(relPath)) {
@@ -489,13 +497,13 @@ export function integrateLocalTaskWorkspace(dataRoot: string, task: Task): strin
 
     const baseEntry = manifest.files[relPath];
     const currEntry = currentMap.get(relPath);
-    const destPath = assertSafeDestinationPath(repoPath, relPath);
+    const destPath = assertSafeDestinationPath(repoPath, relPath, replacedFiles);
 
     if (!baseEntry && currEntry) {
       const buf = readFileSync(currEntry.fullPath);
       const sha256 = sha256Buffer(buf);
-      if (existsSync(destPath)) {
-        const destStat = lstatSync(destPath);
+      const destStat = destinationStat(destPath);
+      if (destStat) {
         if (destStat.isSymbolicLink() || !destStat.isFile()) {
           throw new Error(`Project folder has non-file conflict at ${relPath}; integration paused.`);
         }
@@ -527,8 +535,8 @@ export function integrateLocalTaskWorkspace(dataRoot: string, task: Task): strin
     }
 
     if (baseEntry && !currEntry) {
-      if (existsSync(destPath)) {
-        const destStat = lstatSync(destPath);
+      const destStat = destinationStat(destPath);
+      if (destStat) {
         if (destStat.isSymbolicLink() || !destStat.isFile()) {
           throw new Error(`Project folder has non-file conflict at ${relPath}; integration paused.`);
         }
@@ -545,14 +553,17 @@ export function integrateLocalTaskWorkspace(dataRoot: string, task: Task): strin
   }
 
   const receipt = createHash('sha256').update('local-sync-v1\0').update(task.id).update('\0');
-  for (const w of writes) {
-    mkdirSync(dirname(w.destPath), { recursive: true });
-    writeFileSync(w.destPath, w.buf);
-    receipt.update('W').update(w.relPath).update('\0').update(w.sha256);
-  }
   for (const d of deletes) {
+    assertSafeDestinationPath(repoPath, d.relPath);
     unlinkSync(d.destPath);
     receipt.update('D').update(d.relPath).update('\0');
+  }
+  for (const w of writes) {
+    assertSafeDestinationPath(repoPath, w.relPath);
+    mkdirSync(dirname(w.destPath), { recursive: true });
+    const fd = openSync(w.destPath, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW);
+    try { writeFileSync(fd, w.buf); } finally { closeSync(fd); }
+    receipt.update('W').update(w.relPath).update('\0').update(w.sha256);
   }
   return receipt.digest('hex');
 }
