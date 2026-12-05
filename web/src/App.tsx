@@ -700,7 +700,6 @@ export function App() {
         checkCommand: r.checkCommand.trim() || null,
       }))
       .filter((r) => r.name);
-    if (!repos.length) return;
     const beforeIds = new Set(state.projects.map((item) => item.id));
     const res = await execute({
       type: "project.create",
@@ -721,7 +720,7 @@ export function App() {
     setToast("Project created.");
   }
 
-  async function createTask(e: FormEvent) {
+  async function createTask(e: FormEvent, options?: { kind: "coding" | "artifact"; roomId: string; agentId?: string; reviewerAgentId?: string }) {
     e.preventDefault();
     if (!newTitle.trim() || saving) return;
     const beforeIds = new Set(state.tasks.map((t) => t.id));
@@ -729,8 +728,9 @@ export function App() {
       type: "task.create",
       project: activeProjectId,
       title: newTitle.trim(),
-      repo: effectiveNewRepo,
+      repo: options?.kind === "artifact" ? "artifacts" : effectiveNewRepo,
       account: effectiveNewAccount,
+      ...options,
     });
     if (!res.ok) return;
     const created = res.envelope.state.tasks.find((t) => !beforeIds.has(t.id));
@@ -1282,6 +1282,7 @@ export function App() {
       )}
 
       <BoardModals
+        rooms={projectRooms(state, activeProjectId)}
         dialog={dialog}
         current={current}
         currentProject={currentProject}

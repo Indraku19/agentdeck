@@ -1,3 +1,4 @@
+import { captureArtifacts, inspectArtifacts, readArtifact } from '../runtime/artifacts.ts';
 import { generalRoom, generalRoomId, projectRooms } from '../../shared/domain/rooms.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -499,6 +500,12 @@ export class WorkspaceStore {
         const affected = action.type === 'project.delete' ? rooms.filter(r => r.projectId === action.projectId) : rooms.filter(r => r.members.some(m => m.agentId === action.agentId));
         if (affected.some(r => this.roomBusy(r.id))) throw new DeckError('ROOM_BUSY', 'Stop or finish room turns before changing their agent or project.');
       }
+      if (action.type === 'artifact.submit') {
+        const task = current.state.tasks.find(t => t.id === action.taskId);
+        if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
+        if (task.messages.some(m => ['queued', 'dispatching', 'running'].includes(m.delivery ?? '')) || this.db.prepare("SELECT id FROM workspace_check_runs WHERE task_id=? AND status='running'").get(task.id)) throw new DeckError('TASK_BUSY', 'Finish or stop current work before submitting artifacts.');
+        runtimeContext.artifact = captureArtifacts(this.root, task);
+      }
       if (action.type === 'project.create' || action.type === 'project.update') {
         if (action.repositories) {
           const validatedRepos = new Map<string, { repoRoot: string; defaultBranch: string }>();
@@ -556,7 +563,7 @@ export class WorkspaceStore {
       }
 
       const { state, effects } = applyCommand(current.state, action, request.id, runtimeContext);
-      if (action.type === 'handoff.approve' || action.type === 'task.move') {
+      if (action.type === 'handoff.approve' || action.type === 'task.move' || action.type === 'artifact.submit') {
         const prevTask = current.state.tasks.find(t => t.id === action.taskId);
         const nextTask = state.tasks.find(t => t.id === action.taskId);
         if (nextTask?.automation && nextTask.checks === 0 && (prevTask?.checks !== 0 || nextTask.automation.checksBaseline === undefined)) {
@@ -613,7 +620,7 @@ export class WorkspaceStore {
         const agent = state.agents.find(a => a.handle === spec.agent && a.active && ['developer', 'custom'].includes(a.role));
         if (!agent || agent.id === reviewerId || !room.members.some(m => m.agentId === agent.id)) throw new DeckError('AGENT_NOT_FOUND', `Assign implementation to an active developer: @${spec.agent}.`);
         const prior = new Set(state.tasks.map(t => t.id));
-        state = applyCommand(state, { type: 'task.create', project: projectId, roomId: room.id, title: spec.title, repo: spec.repo, account: agent.accountId, agentId: agent.id }, randomUUID()).state;
+        state = applyCommand(state, { type: 'task.create', project: projectId, roomId: room.id, ...(spec.kind ? { kind: spec.kind } : {}), reviewerAgentId: reviewerId, title: spec.title, repo: spec.repo, account: agent.accountId, agentId: agent.id }, randomUUID()).state;
         const task = state.tasks.find(t => !prior.has(t.id))!;
         task.description = spec.description;
         task.acceptance = [...spec.acceptance];
@@ -983,6 +990,28 @@ export class WorkspaceStore {
     }
   }
 
+  artifactFile(taskId: string, artifactId: string, index: number) {
+    const task = this.snapshot().state.tasks.find(t => t.id === taskId);
+    const artifact = task?.artifacts?.find(a => a.id === artifactId);
+    if (!artifact) throw new DeckError('NOT_FOUND', 'Artifact not found for this task.');
+    return { file: artifact.files[index], data: readArtifact(this.root, artifact, index) };
+  }
+
+  approveArtifact(taskId: string, generation: number) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const snap = this.readSnapshot(), task = snap.state.tasks.find(t => t.id === taskId);
+      const artifact = task?.artifacts?.at(-1), meta = task?.automation;
+      const reviewer = snap.state.agents.find(a => a.id === meta?.reviewerAgentId && a.active && a.role === 'reviewer');
+      if (!task || !artifact || !meta || meta.generation !== generation || artifact.generation !== generation || !reviewer || task.agentId !== reviewer.id || task.account !== reviewer.accountId || artifact.authorAgentId === reviewer.id || meta.verdict !== 'approve' || task.checks < 1 || meta.worktreeFingerprint !== artifact.digest || inspectArtifacts(this.root, task.id).digest !== artifact.digest) throw new DeckError('TRANSITION_REJECTED', 'Fresh verification and independent review of the current artifact version are required.');
+      artifact.files.forEach((_, index) => readArtifact(this.root, artifact, index));
+      artifact.review = { reviewerAgentId: reviewer.id, digest: artifact.digest, approvedAt: new Date().toISOString() };
+      this.write(snap.state, snap.version + 1);
+      this.db.exec('COMMIT');
+      return snap.version + 1;
+    } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+
   taskChecks(taskId: string): CheckRun[] {
     const snap = this.snapshot();
     if (!snap.state.tasks.some(t => t.id === taskId)) {
@@ -1178,6 +1207,7 @@ export class WorkspaceStore {
     const proj = snap.state.projects.find(p => p.id === task.project);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
     const repoEntry = proj.repositories.find(r => r.name === task.repo);
+    if (task.kind === 'artifact') return { taskId, mode: 'artifact-files', merged: false, branch: '', worktreePath: null, repoPath: null, commitsAhead: 0, dirty: false, files: [], diffPreview: '', truncated: false, inspectedAt: new Date().toISOString() };
     if (task.worktree) {
       const changes = inspectWorktreeChanges({
         taskId: task.id,

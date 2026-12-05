@@ -83,7 +83,6 @@ export function isState(value: unknown): value is State {
         typeof p.description === "string" &&
         (p.workflowMode === undefined || workflowModes.includes(p.workflowMode)) &&
         Array.isArray(p.repos) &&
-        p.repos.length > 0 &&
         p.repos.every((r) => typeof r === "string") &&
         Array.isArray(p.repositories) &&
         p.repositories.length === p.repos.length &&
@@ -186,6 +185,8 @@ export function isState(value: unknown): value is State {
       (t) =>
         Boolean(t) &&
         typeof t.id === "string" &&
+        (t.kind === undefined || t.kind === 'coding' || t.kind === 'artifact') &&
+        (t.artifacts === undefined || (Array.isArray(t.artifacts) && t.artifacts.every(a => Boolean(a) && /^[a-zA-Z0-9-]{1,80}$/.test(a.id) && a.taskId === t.id && Number.isSafeInteger(a.version) && a.version > 0 && Number.isSafeInteger(a.generation) && a.generation > 0 && typeof a.authorAgentId === 'string' && typeof a.createdAt === 'string' && /^[a-f0-9]{64}$/.test(a.digest) && Array.isArray(a.files) && a.files.length > 0 && a.files.length <= 50 && a.files.every(f => Boolean(f) && typeof f.path === 'string' && /^[a-f0-9]{64}$/.test(f.sha256) && Number.isSafeInteger(f.bytes) && f.bytes > 0) && (a.review === undefined || (Boolean(a.review) && typeof a.review.reviewerAgentId === 'string' && typeof a.review.approvedAt === 'string' && a.review.digest === a.digest)))) ) &&
         typeof t.project === "string" &&
         (t.roomId === undefined || (typeof t.roomId === "string" && Boolean(s.rooms?.some(r => r.id === t.roomId && r.projectId === t.project)))) &&
         typeof t.title === "string" &&

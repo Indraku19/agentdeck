@@ -20,7 +20,8 @@ export type WorkspaceCommand =
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
-  | { type: 'task.create'; project: string; roomId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
+  | { type: 'task.create'; kind?: 'coding' | 'artifact'; reviewerAgentId?: string; project: string; roomId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
+  | { type: 'artifact.submit'; taskId: string }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.delete'; taskId: string; removeWorktree?: boolean; forceWorktree?: boolean }
   | { type: 'task.move'; taskId: string; status: Status }
@@ -73,7 +74,7 @@ export type FileChange = {
 
 export type TaskChanges = {
   taskId: string;
-  mode: 'git-worktree' | 'sample-fixture';
+  mode: 'git-worktree' | 'sample-fixture' | 'artifact-files';
   merged: boolean;
   branch: string;
   worktreePath: string | null;
@@ -88,7 +89,7 @@ export type TaskChanges = {
 
 export type ContextPacket = {
   id: string; project: string; taskId: string; revision: number;
-  sourceStatus: 'indexed-repository' | 'sample-fixture';
+  sourceStatus: 'indexed-repository' | 'sample-fixture' | 'project-context';
   brief: string; rules: string[]; architectureDecisions?: string; repositories: string[];
   indexedSources?: IndexedRepoSummary[];
   task: { title: string; description: string; acceptance: string[]; repo: string };

@@ -1,3 +1,4 @@
+import { inspectArtifacts } from './artifacts.ts';
 import { generalRoomId, roomAgents } from '../../shared/domain/rooms.ts';
 import { randomUUID } from 'node:crypto';
 import { transitionError } from '../../shared/domain/transitions.ts';
@@ -23,7 +24,8 @@ export class AutonomyCoordinator {
   private readonly h: Hooks;
   constructor(h: Hooks) { this.h = h; }
   private task(id: string) { return this.h.store.snapshot().state.tasks.find(t => t.id === id); }
-  private active(task: Task) { return this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode === 'Automatic'; }
+  private fingerprint(task: Task) { return task.kind === 'artifact' ? inspectArtifacts(this.h.store.root, task.id).digest : worktreeFingerprint(task); }
+  private active(task: Task) { return task.kind === 'artifact' || this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode === 'Automatic'; }
   private command(action: WorkspaceCommand, authorAgentId?: string | null) {
     const result = this.h.store.command({ id: randomUUID(), baseVersion: this.h.store.snapshot().version, action });
     this.h.changed(result.version);
@@ -92,7 +94,8 @@ export class AutonomyCoordinator {
       throw new DeckError('INVALID_COMMAND', 'Task assignment does not match its division role. Ask PM to correct ownership before dispatch.');
     }
     clearAgentAction(cwd);
-    return `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? 'Inspect the actual worktree diff and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.' : 'Implement the complete task directly in the worktree, run checks, and submit your work for independent review. Do not commit; the coordinator integrates only approved changes.'}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
+    const artifactRules = task.kind === 'artifact' ? '\nProduce real Markdown, text, HTML, CSV, JSON or SVG files in this isolated directory (up to 50 files, 1 MiB per file, 5 MiB total). Do not create source repositories, publish externally or claim a merge. The reviewer inspects these files against acceptance criteria; changing files after submission invalidates review.\n' : '';
+    return artifactRules + `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? 'Inspect the actual worktree diff and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.' : 'Implement the complete task directly in the worktree, run checks, and submit your work for independent review. Do not commit; the coordinator integrates only approved changes.'}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
   }
   onCompleted(taskId: string, generation: number | undefined, cwd: string, text: string) {
     const task = this.task(taskId);
@@ -103,16 +106,19 @@ export class AutonomyCoordinator {
       if (task.automation.phase === 'reviewing') {
         const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
         if (!agent?.active || agent.role !== 'reviewer' || agent.accountId !== task.account || agent.id !== task.automation.reviewerAgentId || agent.id === task.automation.developerAgentId) throw new Error('Independent reviewer required.');
-        if (worktreeFingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed after submission. The developer must resubmit before independent approval.');
+        if (this.fingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed after submission. The developer must resubmit before independent approval.');
         if (decision.action === 'revise') { this.revise(task, decision.summary, task.automation.reviewerAgentId); return; }
         if (decision.action !== 'approve') throw new Error('Reviewer must approve or request revisions.');
         this.update(task, { phase: 'checking', verdict: 'approve', summary: decision.summary }, `Reviewer approved: ${decision.summary}`, { resetChecks: true });
       } else {
         const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
         if (!agent?.active || !['developer', 'custom'].includes(agent.role) || agent.accountId !== task.account || task.agentId !== task.automation.developerAgentId || decision.action !== 'review') throw new Error('Developers may submit to Review; only reviewers may approve.');
-        const changes = this.h.store.taskChanges(task.id);
-        if (!changes.files.length && !changes.commitsAhead) throw new Error('No implementation changes found; refusing an empty submission.');
-        this.update(task, { phase: 'checking', verdict: undefined, summary: decision.summary, worktreeFingerprint: worktreeFingerprint(task) }, `Developer submitted to Review: ${decision.summary}`, { resetChecks: true });
+        if (task.kind === 'artifact') this.command({ type: 'artifact.submit', taskId: task.id });
+        else {
+          const changes = this.h.store.taskChanges(task.id);
+          if (!changes.files.length && !changes.commitsAhead) throw new Error('No implementation changes found; refusing an empty submission.');
+        }
+        this.update(task, { phase: 'checking', verdict: undefined, summary: decision.summary, worktreeFingerprint: this.fingerprint(task) }, `Developer submitted to Review: ${decision.summary}`, { resetChecks: true });
       }
       this.pendingChecks.add(task.id);
       this.pumpReviews();
@@ -122,22 +128,27 @@ export class AutonomyCoordinator {
     const task = this.task(taskId);
     if (!task?.automation || !this.active(task) || task.automation.generation !== generation || task.automation.phase !== 'checking') return;
     try {
-      if (worktreeFingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed during verification. Previous check/review is superseded.');
+      if (this.fingerprint(task) !== task.automation.worktreeFingerprint) throw new Error('Worktree changed during verification. Previous check/review is superseded.');
       if (!passed) { this.revise(task, 'Recorded checks failed. Inspect the latest check output, fix the failure and resubmit.', null); return; }
       if (task.automation.verdict === 'approve') {
         const moveErr = transitionError(task, 'Done', this.h.store.snapshot().state.tasks);
         if (moveErr) throw new Error(moveErr);
-        const commit = integrateReviewedTask(task);
-        this.update(task, { phase: 'approved', integratedCommit: commit }, 'Independent review and fresh checks passed. Reviewed changes integrated.');
+        if (task.kind === 'artifact') {
+          this.h.changed(this.h.store.approveArtifact(task.id, generation!));
+          this.update(task, { phase: 'approved' }, 'Independent review and fresh file verification passed. Artifact accepted locally.');
+        } else {
+          const commit = integrateReviewedTask(task);
+          this.update(task, { phase: 'approved', integratedCommit: commit }, 'Independent review and fresh checks passed. Reviewed changes integrated.');
+        }
         this.command({ type: 'task.move', taskId, status: 'Done' });
-        this.announce(task.project, `${task.id} is Done after independent review, passing checks and Git integration.`, [task.id]);
+        this.announce(task.project, task.kind === 'artifact' ? `${task.id} is Done. Reviewed artifact files are available for export.` : `${task.id} is Done after independent review, passing checks and Git integration.`, [task.id]);
       } else {
         const snap = this.h.store.snapshot();
         const reviewer = snap.state.agents.find(a => a.id === task.automation!.reviewerAgentId && a.active && a.role === 'reviewer');
         if (!reviewer) throw new Error('Assigned reviewer is unavailable.');
         const pm = snap.state.agents.find(a => a.active && a.role === 'orchestrator');
         this.update(task, { phase: 'reviewing' }, `Automatic handoff to @${reviewer.handle} for independent review.`, { reviewAssignment: reviewer.id });
-        this.command({ type: 'instruction.queue', taskId, text: `Review ${task.title}. Inspect the real Git diff, read acceptance criteria and check output. Approve or request actionable revisions using your Board decision. Developer summary: ${task.automation.summary ?? ''}` }, pm?.id ?? null);
+        this.command({ type: 'instruction.queue', taskId, text: `Review ${task.title}. Inspect ${task.kind === 'artifact' ? 'the submitted artifact files' : 'the real Git diff'}, read acceptance criteria and check output. Approve or request actionable revisions using your Board decision. Developer summary: ${task.automation.summary ?? ''}` }, pm?.id ?? null);
         this.announce(task.project, `${task.id} entered Review and was handed to @${reviewer.handle}.`, [task.id]);
         this.pumpReviews();
       }
@@ -176,7 +187,12 @@ export class AutonomyCoordinator {
     }
     this.pumpReviews();
   }
+  private pumping = false;
   pumpReviews() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+    for (const task of this.h.store.snapshot().state.tasks) if (task.kind === 'artifact' && task.automation?.phase === 'checking' && !task.blocked && !this.h.store.taskChecks(task.id).some(c => c.status === 'running')) this.pendingChecks.add(task.id);
     for (const taskId of this.pendingChecks) {
       const task = this.task(taskId);
       if (!task?.automation || task.automation.phase !== 'checking' || !this.active(task)) { this.pendingChecks.delete(taskId); continue; }
@@ -186,9 +202,11 @@ export class AutonomyCoordinator {
     }
     for (const task of this.h.store.snapshot().state.tasks) {
       if (!this.h.slotsFree()) break;
+      if (this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode !== 'Automatic') continue;
       if (!task.automation || task.automation.phase !== 'reviewing' || !this.active(task) || !task.account || task.blocked || this.h.accountBusy(task.account)) continue;
       if (!task.messages.some(m => m.delivery === 'queued')) continue;
       try { this.h.dispatch(task.id); } catch { /* Keep queued when auth/account/capacity is unavailable. */ }
     }
+    } finally { this.pumping = false; }
   }
 }

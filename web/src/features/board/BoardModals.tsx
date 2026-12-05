@@ -1,3 +1,5 @@
+import { useState } from "react";
+import type { Room } from "../../../../shared/types/workspace.ts";
 import type { FormEvent } from "react";
 import {
   AlertCircle,
@@ -27,6 +29,7 @@ import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { Avatar, Modal } from "../../components/common/ui";
 
 export function BoardModals({
+  rooms,
   dialog,
   current,
   currentProject,
@@ -79,6 +82,7 @@ export function BoardModals({
   onNavigateToAccounts,
   onToast,
 }: {
+  rooms: Room[];
   dialog: string | null;
   current: Task | undefined;
   currentProject: Project;
@@ -113,7 +117,7 @@ export function BoardModals({
   onNewTitleChange: (value: string) => void;
   onNewRepoChange: (value: string) => void;
   onNewAccountChange: (value: AccountId | null) => void;
-  onCreateTask: (e: FormEvent) => Promise<void>;
+  onCreateTask: (e: FormEvent, options?: { kind: "coding" | "artifact"; roomId: string; agentId?: string; reviewerAgentId?: string }) => Promise<void>;
   onGoalChange: (value: string) => void;
   onModeChange: (value: WorkflowMode) => void;
   onPlannerAccountChange: (value: AccountId) => void;
@@ -131,6 +135,13 @@ export function BoardModals({
   onNavigateToAccounts: () => void;
   onToast: (message: string) => void;
 }) {
+  const [kind, setKind] = useState<'coding' | 'artifact'>('coding');
+  const [originRoomId, setOriginRoomId] = useState('');
+  const [authorId, setAuthorId] = useState('');
+  const [reviewerId, setReviewerId] = useState('');
+  const taskKind = project.repos.length ? kind : 'artifact';
+  const originRoom = rooms.find(r => r.id === originRoomId && !r.archived) ?? rooms.find(r => !r.archived);
+  const members = agents.filter(a => a.active && originRoom?.members.some(m => m.agentId === a.id));
   return (
     <>
       <Modal
@@ -236,7 +247,7 @@ export function BoardModals({
         onClose={onClose}
         title="New task"
       >
-        <form onSubmit={(e) => void onCreateTask(e)} className="dialog-form">
+        <form onSubmit={(e) => void onCreateTask(e, { kind: taskKind, roomId: originRoom!.id, ...(taskKind === "artifact" ? { agentId: authorId, reviewerAgentId: reviewerId || originRoom?.reviewerId || undefined } : {}) })} className="dialog-form">
           {error && (
             <div className="dialog-alert" role="alert">
               <AlertCircle size={15} />
@@ -255,6 +266,13 @@ export function BoardModals({
             />
           </label>
           <div className="form-grid">
+            <label>Work kind<select aria-label="Work kind" value={taskKind} onChange={e => setKind(e.target.value as 'coding' | 'artifact')}><option value="coding" disabled={!project.repos.length}>Coding</option><option value="artifact">Artifact</option></select></label>
+            <label>Room<select aria-label="Task room" value={originRoom?.id ?? ''} onChange={e => { setOriginRoomId(e.target.value); setAuthorId(''); setReviewerId(''); }}>{rooms.filter(r => !r.archived).map(r => <option value={r.id} key={r.id}>{r.name}</option>)}</select></label>
+          </div>
+          {taskKind === 'artifact' ? <div className="form-grid">
+            <label>Author<select aria-label="Artifact author" required value={authorId} onChange={e => setAuthorId(e.target.value)}><option value="">Choose author</option>{members.filter(a => ['developer', 'custom'].includes(a.role)).map(a => <option value={a.id} key={a.id}>@{a.handle} · {a.jobRole ?? a.role}</option>)}</select></label>
+            <label>Reviewer<select aria-label="Artifact reviewer" required value={reviewerId || originRoom?.reviewerId || ''} onChange={e => setReviewerId(e.target.value)}><option value="">Choose reviewer</option>{members.filter(a => a.role === 'reviewer').map(a => <option value={a.id} key={a.id}>@{a.handle}</option>)}</select></label>
+          </div> : <div className="form-grid">
             <label>
               Repository
               <select
@@ -282,7 +300,7 @@ export function BoardModals({
                 ))}
               </select>
             </label>
-          </div>
+          </div>}
           <div className="dialog-footer">
             <div className="dialog-footer-actions ml-auto">
               <button type="button" className="button" onClick={onClose}>

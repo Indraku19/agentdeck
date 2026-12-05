@@ -33,7 +33,7 @@ export function ContextPacketModal({
             <span className="badge neutral">
               {contextPacket.sourceStatus === "indexed-repository"
                 ? "Indexed repository sources"
-                : "Sample fixture sources · not indexed"}
+                : contextPacket.sourceStatus === "project-context" ? "Project brief and task context" : "Sample fixture sources · not indexed"}
             </span>
             <span className="muted">{contextPacket.id}</span>
           </div>

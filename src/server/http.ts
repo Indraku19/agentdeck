@@ -394,6 +394,14 @@ export function createWorkspaceService(options: {
           json(res, 200, { paused: true, runtime: runtime.status() });
           return;
         }
+        const artifactDownload = /^\/api\/tasks\/([^/]+)\/artifacts\/([a-zA-Z0-9-]{1,80})\/files\/(\d+)$/.exec(url.pathname);
+        if (artifactDownload && req.method === 'GET') {
+          const taskId = decodePathSegment(artifactDownload[1]);
+          const { file, data } = store.artifactFile(taskId, artifactDownload[2], Number(artifactDownload[3]));
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="artifact"; filename*=UTF-8''${encodeURIComponent(file.path.split('/').at(-1)!)}`, 'X-Content-Type-Options': 'nosniff' });
+          res.end(data);
+          return;
+        }
         const roomGetMatch = /^\/api\/projects\/([^/]+)\/(?:room|rooms\/([^/]+))$/.exec(url.pathname);
         if (roomGetMatch && req.method === 'GET') {
           const projectId = decodePathSegment(roomGetMatch[1]);

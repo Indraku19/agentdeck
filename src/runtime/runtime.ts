@@ -1,3 +1,4 @@
+import { artifactWorkspace, inspectArtifacts } from './artifacts.ts';
 import { generalRoomId } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
@@ -605,7 +606,7 @@ export class WorkspaceRuntime {
     }
     if (task.automation) {
       if (task.dependencies.some(id => snap.state.tasks.find(t => t.id === id)?.status !== 'Done')) throw new DeckError('TRANSITION_REJECTED', 'Complete task dependencies before dispatching updated instructions.');
-      if (!task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Automatic tasks require an isolated Git worktree before dispatch.');
+      if (task.kind !== 'artifact' && !task.worktree) throw new DeckError('WORKTREE_NOT_FOUND', 'Automatic tasks require an isolated Git worktree before dispatch.');
     }
     const providerCaps = this.getProviderCapabilities()[account.provider];
     if (!providerCaps?.available) {
@@ -620,7 +621,7 @@ export class WorkspaceRuntime {
     if (!userMsg) throw new DeckError('NOT_QUEUED', 'Queued instruction message not found.');
 
     const repoEntry = proj.repositories.find((r) => r.name === task.repo);
-    const rawCwd = task.worktree?.path ?? repoEntry?.path ?? prepareProfile(this.store.root, account.profileId).workspace;
+    const rawCwd = task.kind === 'artifact' ? artifactWorkspace(this.store.root, task.id) : task.worktree?.path ?? repoEntry?.path ?? prepareProfile(this.store.root, account.profileId).workspace;
     if (!existsSync(rawCwd)) {
       throw new DeckError('INVALID_GIT_REPO', 'Working directory for this task does not exist on disk.');
     }
@@ -896,6 +897,28 @@ export class WorkspaceRuntime {
     if (!task) throw new DeckError('TASK_NOT_FOUND', 'Task not found.');
     const proj = snap.state.projects.find((p) => p.id === task.project);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    if (task.kind === 'artifact') {
+      if (command) throw new DeckError('INVALID_COMMAND', 'Artifact checks validate files; no shell command is needed.');
+      const generation = task.automation?.generation;
+      const check = this.checkRunner.startValidation({ taskId, projectId: proj.id, repo: 'artifacts', cwd: artifactWorkspace(this.store.root, task.id),
+        validate: () => {
+          const latest = this.store.snapshot().state.tasks.find(t => t.id === taskId), artifact = latest?.artifacts?.at(-1);
+          if (!artifact || artifact.generation !== generation || inspectArtifacts(this.store.root, taskId).digest !== artifact.digest) throw new DeckError('TRANSITION_REJECTED', 'Artifact files changed or have not been submitted.');
+          artifact.files.forEach((_, index) => this.store.artifactFile(taskId, artifact.id, index));
+          return `Verified ${artifact.files.length} file(s) against artifact version ${artifact.version}. Acceptance criteria require independent review.`;
+        },
+        onComplete: result => {
+          const version = this.store.finishCheckRun(result);
+          this.onStateChange?.(version);
+          if (!this.closed) this.autonomy.onChecked(taskId, generation, result.status === 'passed');
+          this.onRuntimeChange?.(); this.onWorkspaceChanged();
+        },
+      });
+      const version = this.store.startCheckRun(check);
+      this.onStateChange?.(version);
+      this.onRuntimeChange?.();
+      return check;
+    }
     const repoEntry = proj.repositories.find((r) => r.name === task.repo);
     const rawCwd = task.worktree?.path ?? repoEntry?.path ?? null;
     if (!rawCwd) {
@@ -1085,7 +1108,7 @@ export class WorkspaceRuntime {
 
       const repoEntry = proj.repositories.find((r) => r.name === task.repo);
       let refreshedTask = this.store.snapshot().state.tasks.find((t) => t.id === task.id)!;
-      if (repoEntry?.path && !refreshedTask.worktree) {
+      if (task.kind !== 'artifact' && repoEntry?.path && !refreshedTask.worktree) {
         try {
           runStoreCommand({ type: 'task.worktree.create', taskId: task.id });
           worktreesCreated.push(task.id);
@@ -1099,7 +1122,7 @@ export class WorkspaceRuntime {
         refreshedTask = this.store.snapshot().state.tasks.find((t) => t.id === task.id)!;
       }
 
-      const rawCwd = refreshedTask.worktree?.path ?? repoEntry?.path ?? prepareProfile(this.store.root, acc.profileId).workspace;
+      const rawCwd = task.kind === 'artifact' ? artifactWorkspace(this.store.root, task.id) : refreshedTask.worktree?.path ?? repoEntry?.path ?? prepareProfile(this.store.root, acc.profileId).workspace;
       if (!existsSync(rawCwd)) {
         skipped.push({ taskId: task.id, reason: 'Working directory does not exist on disk' });
         continue;
@@ -1212,7 +1235,7 @@ export class WorkspaceRuntime {
     for (const taskId of this.interruptedTasks) {
       const task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
       if (!task || !task.messages.some(m => m.delivery === 'queued')) { this.interruptedTasks.delete(taskId); continue; }
-      if (task.automation && (!task.worktree || task.dependencies.some(id => this.store.snapshot().state.tasks.find(t => t.id === id)?.status !== 'Done'))) continue;
+      if (task.automation && ((task.kind !== 'artifact' && !task.worktree) || task.dependencies.some(id => this.store.snapshot().state.tasks.find(t => t.id === id)?.status !== 'Done'))) continue;
       try { this.dispatch({ taskId }); this.interruptedTasks.delete(taskId); } catch { /* Wait for the stopped process/account slot. */ }
     }
     if (this.activeSchedulerProjects.size === 0) return;

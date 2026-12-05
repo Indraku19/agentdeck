@@ -40,6 +40,8 @@ flowchart LR
 
 ## State and lifecycle
 
+Tasks use `coding` (the legacy default) or `artifact` work. Artifact tasks require an assigned author and independent reviewer, produce files under a private task directory and retain immutable submissions with SHA-256 manifests in task state. File checks share the existing two check slots; provider runs retain global/account admission gates. Acceptance requires the current generation, exact file digest, independent reviewer decision and a fresh file check. Exports verify the stored version again and use authenticated attachment downloads. Supported outputs are Markdown, text, HTML, CSV, JSON and SVG, capped at 50 files, 1 MiB per file and 5 MiB per submission. Symlinks and hard links are rejected; hidden and credential directories are excluded. External publishing is not performed.
+
 Projects contain Rooms with explicit members, coordinator and reviewer assignments. Room history, runtime queues, prompts, working directories and stop/clear actions are scoped to a room; account locks and global capacity remain shared. SQLite schema 6 maps legacy messages to each project's General room without changing message or task IDs. Legacy `/api/projects/:projectId/room` routes address General; `/api/projects/:projectId/rooms/:roomId` routes select a room. Room commands use the existing versioned command API. Agent `jobRole` and `tags` are labels; `role` remains the authorization field.
 
 The local service stores workspace state in `.agentdeck/workspace.db`, including projects, accounts, agents, tasks, room messages, dispatches, checks, context revisions and usage data. The experimental CLI has a separate metadata store. Account API keys are kept in restricted local files outside the workspace database.

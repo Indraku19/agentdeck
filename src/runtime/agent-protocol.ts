@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DeckError } from '../core/errors.ts';
 
 export const ACTION_FILE = '.agentdeck-action.json';
-export type AgentTaskSpec = { key: string; title: string; agent: string; repo: string; description: string; acceptance: string[]; dependsOn: string[] };
+export type AgentTaskSpec = { kind?: 'coding' | 'artifact'; key: string; title: string; agent: string; repo: string; description: string; acceptance: string[]; dependsOn: string[] };
 export type AgentDecision = { action: 'review' | 'approve' | 'revise'; generation: number; summary: string };
 const fail = (message: string): never => { throw new DeckError('INVALID_COMMAND', message); };
 const obj = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : fail('Agent directive must be an object.');
@@ -20,12 +20,13 @@ export function parseAgentPlan(text: string): AgentTaskSpec[] | null {
   if (!Array.isArray(envelope.tasks) || envelope.tasks.length < 1 || envelope.tasks.length > 12) return fail('PM plans require 1–12 tasks.');
   const tasks = envelope.tasks.map(value => {
     const t = obj(value);
+    if (t.kind !== undefined && t.kind !== 'coding' && t.kind !== 'artifact') return fail('Unknown task kind.');
     const key = str(t.key, 40);
     if (!/^[a-zA-Z0-9_-]+$/.test(key)) return fail('Invalid plan task key.');
     if (!Array.isArray(t.acceptance) || !t.acceptance.length || t.acceptance.length > 12) return fail('Each PM task needs acceptance criteria.');
     const dependsOn = t.dependsOn ?? [];
     if (!Array.isArray(dependsOn)) return fail('Invalid plan dependencies.');
-    return { key, title: str(t.title, 160), agent: str(t.agent, 25).replace(/^@/, '').toLowerCase(), repo: str(t.repo, 80), description: str(t.description, 8000), acceptance: t.acceptance.map(x => str(x, 1000)), dependsOn: dependsOn.map(x => str(x, 40)) };
+    return { ...(t.kind ? { kind: t.kind as 'coding' | 'artifact' } : {}), key, title: str(t.title, 160), agent: str(t.agent, 25).replace(/^@/, '').toLowerCase(), repo: t.kind === 'artifact' && t.repo === undefined ? 'artifacts' : str(t.repo, 80), description: str(t.description, 8000), acceptance: t.acceptance.map(x => str(x, 1000)), dependsOn: dependsOn.map(x => str(x, 40)) };
   });
   const byKey = new Map(tasks.map(t => [t.key, t]));
   if (byKey.size !== tasks.length) return fail('PM task keys must be unique.');

@@ -13,7 +13,7 @@ export function projectSetup(project: Project, accounts: AccountProfile[], agent
   const active = agents.filter(agent => agent.active && usableAccounts.some(account => account.id === agent.accountId));
   const repositories = project.repositories;
   const steps: SetupStep[] = [
-    { id: 'repositories', title: 'Link repositories', detail: 'Connect each project repository to a local folder.', complete: repositories.length > 0 && repositories.every(repo => Boolean(repo.path?.trim())), action: 'project' },
+    { id: 'repositories', title: repositories.length ? 'Link repositories' : 'Artifact workspace', detail: repositories.length ? 'Connect each project repository to a local folder.' : 'Business tasks produce reviewed local files without a Git repository.', complete: repositories.every(repo => Boolean(repo.path?.trim())), action: 'project' },
     { id: 'accounts', title: 'Connect a provider', detail: 'Confirm account identity and make its provider available. Rate limits remain visible in Accounts.', complete: usableAccounts.length > 0, action: 'accounts' },
     { id: 'agents', title: 'Prepare your agents', detail: 'Activate an agent hosted by an available, confirmed account.', complete: active.length > 0, action: 'agents' },
   ];
@@ -21,7 +21,7 @@ export function projectSetup(project: Project, accounts: AccountProfile[], agent
     const developers = active.filter(agent => agent.role === 'developer' || agent.role === 'custom');
     steps.push(
       { id: 'roles', title: 'Prepare automatic workflow', detail: 'Use a PM, a developer, and a separate reviewer. Sharing an account still queues their turns.', complete: active.some(agent => agent.role === 'orchestrator') && developers.some(developer => active.some(agent => agent.role === 'reviewer' && agent.id !== developer.id)), action: 'agents' },
-      { id: 'checks', title: 'Configure verification', detail: 'Set a check command for each repository. Git cleanliness is checked again during execution.', complete: repositories.length > 0 && repositories.every(repo => Boolean(repo.checkCommand?.trim())), action: 'project' },
+      { id: 'checks', title: 'Configure verification', detail: repositories.length ? 'Set a check command for each repository. Git cleanliness is checked again during execution.' : 'Artifact file integrity is verified before and after independent review.', complete: repositories.every(repo => Boolean(repo.checkCommand?.trim())), action: 'project' },
     );
   }
   steps.push({ id: 'goal', title: 'Plan your first task', detail: 'Describe an outcome and acceptance criteria, then review the proposed work.', complete: tasks.some(task => task.project === project.id), action: 'goal' });
@@ -36,6 +36,7 @@ export function taskSignal(task: Task, tasks: Task[], runtime: GuidanceRuntime, 
   if (run?.state === 'unknown') return { title: 'Outcome unknown', detail: 'The provider run has an uncertain outcome. Inspect its conversation before replacing the instruction.', tone: 'warning' };
   if (run?.state === 'dispatching') return { title: 'Starting agent', detail: 'Provider dispatch is in progress. Execution has not been confirmed yet.', tone: 'neutral' };
   if (run) return { title: task.automation?.phase === 'reviewing' ? 'Reviewing' : 'Agent running', detail: 'Open the conversation to follow progress or send an instruction.', tone: 'neutral' };
+  if (task.status === 'Done' && task.kind === 'artifact') return { title: 'Artifact accepted', detail: 'The reviewed local files are available for export in Artifacts.', tone: 'success' };
   if (task.status === 'Done') return { title: task.automation?.integratedCommit ? 'Integrated locally' : 'Done', detail: task.automation?.integratedCommit ? 'Reviewed changes were integrated locally. This does not indicate a remote push.' : 'Accepted in the Board workflow. Inspect Changes for recorded verification.', tone: 'success' };
   const dependencies = task.dependencies.filter(id => tasks.find(other => other.id === id)?.status !== 'Done');
   if (dependencies.length) return { title: 'Waiting for dependencies', detail: `Complete ${dependencies.join(', ')} before implementation can continue.`, tone: 'warning' };
@@ -46,7 +47,7 @@ export function taskSignal(task: Task, tasks: Task[], runtime: GuidanceRuntime, 
   if (account.authState !== 'user-confirmed') return { title: 'Confirm account identity', detail: 'Complete provider login and identity confirmation in Accounts.', tone: 'warning' };
   if (account.quotaStatus === 'limited') return { title: 'Account rate limited', detail: account.quotaNote || 'Wait for the provider limit to reset or explicitly hand off this task.', tone: 'warning' };
   if (!runtime.providers[account.provider]?.available || !runtime.providers[account.provider]?.execSupported) return { title: 'Provider unavailable', detail: 'Inspect provider setup in Accounts before execution.', tone: 'warning' };
-  if (task.status === 'Review') return { title: task.automation?.phase === 'approved' ? 'Review approved; completion pending' : 'Awaiting review', detail: task.automation ? 'Independent review, fresh checks, and local integration must finish before Done.' : 'Inspect the work and recorded checks before accepting it.', tone: 'neutral' };
+  if (task.status === 'Review') return { title: task.automation?.phase === 'approved' ? 'Review approved; completion pending' : 'Awaiting review', detail: task.automation ? task.kind === 'artifact' ? 'Independent review and fresh file verification must finish before Done.' : 'Independent review, fresh checks, and local integration must finish before Done.' : 'Inspect the work and recorded checks before accepting it.', tone: 'neutral' };
   if (lastInstruction?.delivery === 'queued' || lastInstruction?.delivery === 'dispatching') {
     const busy = runtime.activeRuns.some(run => run.accountId === account.id) || runtime.activeRoomTurns.some(turn => turn.accountId === account.id && turn.state === 'running');
     const count = runtime.activeRuns.length + runtime.activeRoomTurns.filter(turn => turn.state === 'running').length;
