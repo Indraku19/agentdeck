@@ -32,7 +32,7 @@ export function Topbar({
   onReconnect: () => void;
   onOpenAgentsModal: () => void;
 }) {
-  const pageTitle = page === "Agent presets" ? "Agents" : page;
+  const pageTitle = page === "Agent presets" ? "Agents" : page === "Team room" ? "Rooms" : page;
   const isWorkspacePage =
     page === "Accounts" ||
     page === "Agent presets" ||

@@ -1,3 +1,4 @@
+import { generalRoom, generalRoomId, projectRooms } from '../../shared/domain/rooms.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
@@ -47,6 +48,8 @@ const CHECK_STATUS_CHECK = "CHECK(status IN ('running','passed','failed','cancel
 export class WorkspaceStore {
   db: DatabaseSync;
   readonly root: string;
+  private roomBusy: (roomId: string) => boolean = () => false;
+  setRoomBusyGuard(guard: (roomId: string) => boolean) { this.roomBusy = guard; }
   readonly allowedRepoRoots?: string[];
 
   constructor(root: string, options?: { allowedRepoRoots?: string[] }) {
@@ -65,7 +68,7 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 5) {
+    if (version > 6) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
@@ -162,6 +165,17 @@ export class WorkspaceStore {
           }
         }
       }
+    }
+
+    const roomVersion = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    if (roomVersion === 5) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE workspace_rooms(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL);
+        ALTER TABLE workspace_room_messages ADD COLUMN room_id TEXT NOT NULL DEFAULT '';
+        UPDATE workspace_room_messages SET room_id='general-' || project_id;
+        CREATE INDEX room_history ON workspace_room_messages(project_id,room_id,position);
+        PRAGMA user_version=6;
+        COMMIT;`);
     }
 
     // Reconcile stale running check runs from previous service process.
@@ -266,6 +280,9 @@ export class WorkspaceStore {
     const agents: WorkspaceAgent[] = agentRows.length > 0 ? agentRows.map(r => JSON.parse(r.data)) : buildDefaultAgentsForAccounts(accounts);
     const projectRows = this.db.prepare('SELECT data FROM workspace_projects ORDER BY position').all() as { data: string }[];
     const projects: Project[] = projectRows.length > 0 ? projectRows.map(r => JSON.parse(r.data)) : structuredClone(defaultProjects);
+    const roomRows = this.db.prepare('SELECT data FROM workspace_rooms ORDER BY rowid').all() as { data: string }[];
+    const storedRooms = roomRows.map(r => JSON.parse(r.data));
+    const rooms = projects.flatMap(p => storedRooms.some(r => r.projectId === p.id) ? storedRooms.filter(r => r.projectId === p.id) : [generalRoom(p.id, agents)]);
     const messages = new Map<string, Task['messages']>();
     for (const msgRow of this.db.prepare('SELECT task_id,data FROM workspace_messages ORDER BY position').all() as { task_id: string; data: string }[]) {
       const list = messages.get(msgRow.task_id) ?? [];
@@ -280,7 +297,7 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { maxConcurrency: prefs.maxConcurrency === undefined ? DEFAULT_MAX_CONCURRENCY : prefs.maxConcurrency, projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    const state = { rooms, maxConcurrency: prefs.maxConcurrency === undefined ? DEFAULT_MAX_CONCURRENCY : prefs.maxConcurrency, projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
     if (!isState(state)) {
       throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
     }
@@ -415,6 +432,13 @@ export class WorkspaceStore {
     for (const [position, proj] of state.projects.entries()) {
       this.db.prepare('INSERT INTO workspace_projects(id,position,data) VALUES(?,?,?)').run(proj.id, position, JSON.stringify(proj));
     }
+    this.db.exec('DELETE FROM workspace_rooms;');
+    for (const room of state.rooms ?? state.projects.map(p => generalRoom(p.id, state.agents))) {
+      this.db.prepare('INSERT INTO workspace_rooms(id,project_id,data) VALUES(?,?,?)').run(room.id, room.projectId, JSON.stringify(room));
+    }
+    for (const row of this.db.prepare('SELECT DISTINCT project_id FROM workspace_room_messages').all() as { project_id: string }[]) {
+      if (!state.projects.some(p => p.id === row.project_id)) this.db.prepare('DELETE FROM workspace_room_messages WHERE project_id=?').run(row.project_id);
+    }
     const ids = state.tasks.map(t => t.id);
     for (const row of this.db.prepare('SELECT id FROM workspace_tasks').all() as { id: string }[]) {
       if (!ids.includes(row.id)) {
@@ -467,6 +491,14 @@ export class WorkspaceStore {
       }
 
       const runtimeContext: RuntimeContext = {};
+      if (action.type === 'room.update' || action.type === 'room.archive') {
+        if (this.roomBusy(action.roomId) || current.state.tasks.some(t => (t.roomId ?? generalRoomId(t.project)) === action.roomId && (t.status === 'In progress' || t.status === 'Review' || t.messages.some(m => ['queued', 'dispatching', 'running'].includes(m.delivery ?? ''))))) throw new DeckError('ROOM_BUSY', 'Stop or finish room work before changing the room.');
+      }
+      if (action.type === 'agent.update' || action.type === 'agent.delete' || action.type === 'project.delete') {
+        const rooms = current.state.rooms ?? [];
+        const affected = action.type === 'project.delete' ? rooms.filter(r => r.projectId === action.projectId) : rooms.filter(r => r.members.some(m => m.agentId === action.agentId));
+        if (affected.some(r => this.roomBusy(r.id))) throw new DeckError('ROOM_BUSY', 'Stop or finish room turns before changing their agent or project.');
+      }
       if (action.type === 'project.create' || action.type === 'project.update') {
         if (action.repositories) {
           const validatedRepos = new Map<string, { repoRoot: string; defaultBranch: string }>();
@@ -571,13 +603,17 @@ export class WorkspaceStore {
       const message = JSON.parse(row.data) as RoomMessage;
       if (message.senderRole !== 'orchestrator' || message.delivery !== 'completed') throw new DeckError('INVALID_COMMAND', 'Only a completed PM plan can create autonomous tasks.');
       if (message.delegatedTaskIds?.length) { this.db.exec('COMMIT'); return snap.state.tasks.filter(t => message.delegatedTaskIds!.includes(t.id)); }
+      const room = projectRooms(snap.state, projectId).find(r => r.id === (message.roomId ?? generalRoomId(projectId)) && !r.archived);
+      const pm = snap.state.agents.find(a => a.id === message.agentId && a.active && a.role === 'orchestrator');
+      const reviewer = snap.state.agents.find(a => a.id === reviewerId && a.active && a.role === 'reviewer');
+      if (!room || room.coordinatorId !== pm?.id || room.reviewerId !== reviewer?.id || !reviewer || !room.members.some(m => m.agentId === reviewer.id)) throw new DeckError('INVALID_COMMAND', 'Plan requires the assigned room coordinator and independent reviewer.');
       let state = snap.state;
       const created = new Map<string, Task>();
       for (const spec of specs) {
         const agent = state.agents.find(a => a.handle === spec.agent && a.active && ['developer', 'custom'].includes(a.role));
-        if (!agent) throw new DeckError('AGENT_NOT_FOUND', `Assign implementation to an active developer: @${spec.agent}.`);
+        if (!agent || agent.id === reviewerId || !room.members.some(m => m.agentId === agent.id)) throw new DeckError('AGENT_NOT_FOUND', `Assign implementation to an active developer: @${spec.agent}.`);
         const prior = new Set(state.tasks.map(t => t.id));
-        state = applyCommand(state, { type: 'task.create', project: projectId, title: spec.title, repo: spec.repo, account: agent.accountId, agentId: agent.id }, randomUUID()).state;
+        state = applyCommand(state, { type: 'task.create', project: projectId, roomId: room.id, title: spec.title, repo: spec.repo, account: agent.accountId, agentId: agent.id }, randomUUID()).state;
         const task = state.tasks.find(t => !prior.has(t.id))!;
         task.description = spec.description;
         task.acceptance = [...spec.acceptance];
@@ -956,18 +992,29 @@ export class WorkspaceStore {
       .map(row => JSON.parse(row.data));
   }
 
-  roomMessages(projectId: string): RoomMessage[] {
+  requireRoom(projectId: string, roomId = generalRoomId(projectId), active = false) {
+    const state = this.snapshot().state;
+    if (!state.projects.some(p => p.id === projectId)) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const room = projectRooms(state, projectId).find(r => r.id === roomId);
+    if (!room) throw new DeckError('NOT_FOUND', 'Room not found in this project.');
+    if (active && room.archived) throw new DeckError('INVALID_COMMAND', 'This room is archived.');
+    return room;
+  }
+
+  roomMessages(projectId: string, roomId = generalRoomId(projectId)): RoomMessage[] {
+    this.requireRoom(projectId, roomId);
     const snap = this.snapshot();
     if (!snap.state.projects.some(p => p.id === projectId)) {
       throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
     }
     const rows = this.db
-      .prepare('SELECT data FROM workspace_room_messages WHERE project_id=? ORDER BY position DESC LIMIT 200')
-      .all(projectId) as { data: string }[];
-    return rows.reverse().map(row => JSON.parse(row.data));
+      .prepare('SELECT data FROM workspace_room_messages WHERE project_id=? AND room_id=? ORDER BY position DESC LIMIT 200')
+      .all(projectId, roomId) as { data: string }[];
+    return rows.reverse().map(row => ({ ...JSON.parse(row.data), roomId }));
   }
 
   appendRoomMessage(message: RoomMessage): number {
+    const room = this.requireRoom(message.projectId, message.roomId, true);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const snap = this.readSnapshot();
@@ -979,11 +1026,12 @@ export class WorkspaceStore {
         .get(message.projectId) as { maxPos: number };
       const cleanMessage: RoomMessage = {
         ...message,
+        roomId: room.id,
         text: redactSecrets(message.text),
       };
       this.db
-        .prepare('INSERT INTO workspace_room_messages(id,project_id,position,data) VALUES(?,?,?,?)')
-        .run(cleanMessage.id, cleanMessage.projectId, Number(maxRow.maxPos) + 1, JSON.stringify(cleanMessage));
+        .prepare('INSERT INTO workspace_room_messages(id,project_id,position,data,room_id) VALUES(?,?,?,?,?)')
+        .run(cleanMessage.id, cleanMessage.projectId, Number(maxRow.maxPos) + 1, JSON.stringify(cleanMessage), room.id);
       const nextVersion = snap.version + 1;
       this.db
         .prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
@@ -1011,6 +1059,7 @@ export class WorkspaceStore {
       const updated: RoomMessage = {
         ...prev,
         ...patch,
+        id: prev.id, projectId: prev.projectId, roomId: prev.roomId ?? generalRoomId(projectId),
         ...(patch.text !== undefined ? { text: redactSecrets(patch.text) } : {}),
       };
       this.db.prepare('UPDATE workspace_room_messages SET data=? WHERE id=?').run(JSON.stringify(updated), messageId);
@@ -1026,13 +1075,14 @@ export class WorkspaceStore {
     }
   }
 
-  clearRoomMessages(projectId: string): number {
+  clearRoomMessages(projectId: string, roomId = generalRoomId(projectId)): number {
+    this.requireRoom(projectId, roomId, true);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const snap = this.readSnapshot();
       const proj = snap.state.projects.find(p => p.id === projectId);
       if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
-      this.db.prepare('DELETE FROM workspace_room_messages WHERE project_id=?').run(projectId);
+      this.db.prepare('DELETE FROM workspace_room_messages WHERE project_id=? AND room_id=?').run(projectId, roomId);
       snap.state.activity.unshift({
         id: randomUUID(),
         title: 'Team room cleared',
@@ -1051,6 +1101,7 @@ export class WorkspaceStore {
   }
 
   recordRoomUsage(params: {
+    roomId?: string;
     accountId: string;
     projectId: string;
     turnId: string;
@@ -1077,7 +1128,7 @@ export class WorkspaceStore {
         .run(
           randomUUID(),
           params.accountId,
-          `room:${params.projectId}`,
+          `room:${params.roomId ?? generalRoomId(params.projectId)}`,
           params.turnId,
           inputTokens,
           outputTokens,

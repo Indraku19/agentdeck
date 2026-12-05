@@ -141,6 +141,8 @@ export function isState(value: unknown): value is State {
         /^[a-z0-9][a-z0-9_-]{0,23}$/.test(ag.handle) &&
         typeof ag.name === "string" &&
         agentRoles.includes(ag.role) &&
+        (ag.jobRole === undefined || (typeof ag.jobRole === "string" && ag.jobRole.length <= 80)) &&
+        (ag.tags === undefined || (Array.isArray(ag.tags) && ag.tags.length <= 16 && ag.tags.every(t => typeof t === "string" && t.length <= 40))) &&
         hasAccount(ag.accountId) &&
         (ag.model === undefined ||
           ag.model === null ||
@@ -159,6 +161,13 @@ export function isState(value: unknown): value is State {
     return false;
   }
   const hasAgent = (id: unknown) => typeof id === "string" && agentIds.has(id);
+  if (s.rooms !== undefined && (!Array.isArray(s.rooms) || new Set(s.rooms.map(r => r?.id)).size !== s.rooms.length || !s.rooms.every(r =>
+    Boolean(r) && typeof r.id === 'string' && typeof r.projectId === 'string' && s.projects.some(p => p.id === r.projectId) &&
+    typeof r.name === 'string' && typeof r.purpose === 'string' && typeof r.archived === 'boolean' &&
+    Array.isArray(r.members) && r.members.every(m => Boolean(m) && hasAgent(m.agentId)) && new Set(r.members.map(m => m.agentId)).size === r.members.length &&
+    (r.coordinatorId === null || r.members.some(m => m.agentId === r.coordinatorId)) &&
+    (r.reviewerId === null || r.members.some(m => m.agentId === r.reviewerId))
+  ))) return false;
   return (
     (s.maxConcurrency === undefined || isMaxConcurrency(s.maxConcurrency)) &&
     typeof s.compact === "boolean" &&
@@ -178,6 +187,7 @@ export function isState(value: unknown): value is State {
         Boolean(t) &&
         typeof t.id === "string" &&
         typeof t.project === "string" &&
+        (t.roomId === undefined || (typeof t.roomId === "string" && Boolean(s.rooms?.some(r => r.id === t.roomId && r.projectId === t.project)))) &&
         typeof t.title === "string" &&
         typeof t.description === "string" &&
         typeof t.repo === "string" &&

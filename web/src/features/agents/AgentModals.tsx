@@ -99,6 +99,7 @@ function ModelField({
 }
 
 export function AgentModals({
+  agentLabels,
   dialog,
   accounts,
   saving,
@@ -144,6 +145,7 @@ export function AgentModals({
   onExecute,
   onToast,
 }: {
+  agentLabels?: { jobRole?: string; tags?: string[] };
   dialog: string | null;
   accounts: AccountProfile[];
   saving: boolean;
@@ -189,6 +191,16 @@ export function AgentModals({
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
+  const [jobRole, setJobRole] = useState('');
+  const [tags, setTags] = useState('');
+  useEffect(() => {
+    setJobRole(agentLabels?.jobRole ?? '');
+    setTags((agentLabels?.tags ?? []).join(', '));
+  }, [dialog, editAgentId]);
+  const labelFields = <div className="form-grid">
+    <label>Job role<input value={jobRole} onChange={e => setJobRole(e.target.value)} maxLength={80} placeholder="Frontend, Copywriter, Sales…" /></label>
+    <label>Tags<input value={tags} onChange={e => setTags(e.target.value)} maxLength={650} placeholder="marketing, content" /></label>
+  </div>;
   return (
     <>
       <Modal
@@ -207,6 +219,8 @@ export function AgentModals({
               handle: newAgentHandle.trim().replace(/^@/, "").toLowerCase(),
               name: newAgentName.trim(),
               role: newAgentRole,
+              ...(jobRole.trim() ? { jobRole: jobRole.trim() } : {}),
+              tags: tags.split(",").map(t => t.trim()).filter(Boolean),
               accountId: newAgentAccountId,
               model: newAgentModel.trim() || null,
               color: newAgentColor,
@@ -247,9 +261,10 @@ export function AgentModals({
               />
             </label>
           </div>
+          {labelFields}
           <div className="form-grid">
             <label>
-              Role
+              System role
               <select
                 value={newAgentRole}
                 onChange={(e) => onSetNewAgentRole(e.target.value as AgentRole)}
@@ -356,6 +371,8 @@ export function AgentModals({
               handle: editAgentHandle.trim().replace(/^@/, "").toLowerCase(),
               name: editAgentName.trim(),
               role: editAgentRole,
+              jobRole: jobRole.trim() || editAgentRole,
+              tags: tags.split(",").map(t => t.trim()).filter(Boolean),
               accountId: editAgentAccountId,
               model: editAgentModel.trim() || null,
               color: editAgentColor,
@@ -396,9 +413,10 @@ export function AgentModals({
               />
             </label>
           </div>
+          {labelFields}
           <div className="form-grid">
             <label>
-              Role
+              System role
               <select
                 value={editAgentRole}
                 onChange={(e) => onSetEditAgentRole(e.target.value as AgentRole)}

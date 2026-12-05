@@ -713,9 +713,10 @@ export function useWorkspace() {
   const fetchRoomMessages = useCallback(
     async (
       projectId: string,
+      roomId?: string,
     ): Promise<{ messages: RoomMessage[]; activeRoomTurns: ActiveRoomTurnSummary[] } | null> => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}`, {
           credentials: 'same-origin',
         });
         if (!response.ok) return null;
@@ -735,13 +736,14 @@ export function useWorkspace() {
       projectId: string,
       text: string,
       autoDelegate = true,
+      roomId?: string,
     ): Promise<{
       message: RoomMessage;
       queuedAgents: Array<{ agentId: string; handle: string; accountId: string }>;
       runtime: WorkspaceEnvelope['runtime'];
     } | null> => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/messages`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}/messages`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -785,6 +787,7 @@ export function useWorkspace() {
       projectId: string,
       goal: string,
       autoDelegate = true,
+      roomId?: string,
     ): Promise<{
       message: RoomMessage;
       queuedAgents: Array<{ agentId: string; handle: string; accountId: string }>;
@@ -792,7 +795,7 @@ export function useWorkspace() {
       runtime: WorkspaceEnvelope['runtime'];
     } | null> => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/delegate`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}/delegate`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -836,6 +839,7 @@ export function useWorkspace() {
     async (
       projectId: string,
       messageId: string,
+      roomId?: string,
     ): Promise<{
       createdTasks: Task[];
       message: RoomMessage;
@@ -843,7 +847,7 @@ export function useWorkspace() {
     } | null> => {
       try {
         const response = await fetch(
-          `/api/projects/${encodeURIComponent(projectId)}/room/messages/${encodeURIComponent(messageId)}/create-tasks`,
+          `/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}/messages/${encodeURIComponent(messageId)}/create-tasks`,
           {
             method: 'POST',
             credentials: 'same-origin',
@@ -884,9 +888,9 @@ export function useWorkspace() {
   );
 
   const stopRoomTurns = useCallback(
-    async (projectId: string): Promise<boolean> => {
+    async (projectId: string, roomId?: string): Promise<boolean> => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/stop`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}/stop`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -915,9 +919,9 @@ export function useWorkspace() {
   );
 
   const clearRoomMessages = useCallback(
-    async (projectId: string): Promise<boolean> => {
+    async (projectId: string, roomId?: string): Promise<boolean> => {
       try {
-        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/room/clear`, {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/${roomId ? `rooms/${encodeURIComponent(roomId)}` : "room"}/clear`, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },

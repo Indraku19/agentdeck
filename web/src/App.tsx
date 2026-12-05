@@ -1,3 +1,5 @@
+import { generalRoomId, projectRooms, roomAgents } from "../../shared/domain/rooms.ts";
+import { RoomControls } from "./features/room/RoomControls";
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { FormEvent, ReactNode } from "react";
@@ -201,6 +203,7 @@ export function App() {
   const [indexLoading, setIndexLoading] = useState(false);
   const [fullTask, setFullTask] = useState(false);
 
+  const [selectedRoomId, setSelectedRoomId] = useState("");
   const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([]);
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomInput, setRoomInput] = useState("");
@@ -540,10 +543,16 @@ export function App() {
     return () => document.removeEventListener("keydown", handle);
   }, [dialog, selected]);
 
+  const rooms = projectRooms(state, activeProjectId);
+  const currentRoom = rooms.find(r => r.id === selectedRoomId && !r.archived) ?? rooms.find(r => !r.archived)!;
+  const activeRoomId = currentRoom?.id ?? generalRoomId(activeProjectId);
+  const activeRoomRef = useRef(activeRoomId);
+  activeRoomRef.current = activeRoomId;
   const projectActiveRoomTurns = runtime.activeRoomTurns.filter(
-    (t) => t.projectId === activeProjectId,
+    (t) => t.projectId === activeProjectId && t.roomId === activeRoomId,
   );
-  const activeAgents = state.agents.filter((a) => a.active);
+  const members = currentRoom ? roomAgents(state, currentRoom) : [];
+  const activeAgents = members.filter((a) => a.active);
   const mentionMatch = roomInput.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
   const mentionPrefix = mentionMatch ? mentionMatch[1].toLowerCase() : null;
   const mentionSuggestions =
@@ -561,21 +570,21 @@ export function App() {
       : [];
 
   const refreshRoom = async (targetProject = activeProjectId) => {
-    const res = await fetchRoomMessages(targetProject);
-    if (res) {
+    const res = await fetchRoomMessages(targetProject, activeRoomId);
+    if (res && activeRoomRef.current === activeRoomId) {
       setRoomMessages(res.messages);
     }
   };
 
   useEffect(() => {
     setRoomMessages([]);
-  }, [activeProjectId]);
+  }, [activeProjectId, activeRoomId]);
 
   useEffect(() => {
     if (page !== "Team room") return;
     let active = true;
     setRoomLoading((prev) => (roomMessages.length === 0 ? true : prev));
-    void fetchRoomMessages(activeProjectId).then((res) => {
+    void fetchRoomMessages(activeProjectId, activeRoomId).then((res) => {
       if (!active) return;
       setRoomLoading(false);
       if (res) setRoomMessages(res.messages);
@@ -583,7 +592,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [page, activeProjectId, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
+  }, [page, activeProjectId, activeRoomId, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
 
   useEffect(() => {
     if (page !== "Team room" || !roomFeedRef.current) return;
@@ -610,7 +619,7 @@ export function App() {
     const text = (overrideText ?? roomInput).trim();
     if (!text || roomSending) return;
     setRoomSending(true);
-    const res = await postRoomMessage(activeProjectId, text, overrideAuto ?? roomAutoDelegate);
+    const res = await postRoomMessage(activeProjectId, text, overrideAuto ?? roomAutoDelegate, activeRoomId);
     setRoomSending(false);
     if (res) {
       if (!overrideText) setRoomInput("");
@@ -1121,10 +1130,13 @@ export function App() {
 
           {page === "Team room" && (
             <TeamRoomPage
+              key={activeRoomId}
+              roomName={currentRoom?.name ?? "General"}
+              controls={<RoomControls rooms={rooms} room={currentRoom} agents={state.agents} projectId={activeProjectId} saving={saving} onSelect={setSelectedRoomId} onExecute={execute} />}
               projectId={activeProjectId}
               currentProject={p}
               accounts={state.accounts}
-              agents={state.agents}
+              agents={members}
               activeAgents={activeAgents}
               roomMessages={roomMessages}
               roomLoading={roomLoading}
@@ -1145,7 +1157,7 @@ export function App() {
                 setRoomDelegateGoal("");
                 setDialog("room-delegate");
               }}
-              onStopRoomTurns={stopRoomTurns}
+              onStopRoomTurns={projectId => stopRoomTurns(projectId, activeRoomId)}
               onClearRoomMessages={async (targetProjectId) => {
                 const ok = await clearRoomMessages(targetProjectId);
                 if (ok) setRoomMessages([]);
@@ -1156,7 +1168,7 @@ export function App() {
               onInsertMention={insertMention}
               onCreateTasksFromRoomMessage={async (messageId) => {
                 setRoomCreatingTaskMsgId(messageId);
-                const res = await createTasksFromRoomMessage(activeProjectId, messageId);
+                const res = await createTasksFromRoomMessage(activeProjectId, messageId, activeRoomId);
                 setRoomCreatingTaskMsgId(null);
                 if (res) {
                   await refreshRoom(activeProjectId);
@@ -1458,6 +1470,7 @@ export function App() {
       />
 
       <AgentModals
+        agentLabels={dialog === "edit-agent" ? state.agents.find(a => a.id === editAgentId) : undefined}
         dialog={dialog}
         accounts={state.accounts}
         saving={saving}
@@ -1522,6 +1535,7 @@ export function App() {
             activeProjectId,
             roomDelegateGoal.trim(),
             roomAutoDelegate,
+            activeRoomId,
           );
           setRoomSending(false);
           if (!res) return;

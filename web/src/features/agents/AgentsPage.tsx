@@ -68,6 +68,8 @@ export function AgentsPage({
                 </div>
               </div>
               <h2>{ag.name}</h2>
+              {ag.jobRole && <p>{ag.jobRole}</p>}
+              <div className="account-badges">{ag.tags?.map(tag => <span className="badge neutral" key={tag}>{tag}</span>)}</div>
               <p className="agent-card-host">
                 <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
                 {hostAcc ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name}` : "Account missing"}

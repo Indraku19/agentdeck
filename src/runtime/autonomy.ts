@@ -1,3 +1,4 @@
+import { generalRoomId, roomAgents } from '../../shared/domain/rooms.ts';
 import { randomUUID } from 'node:crypto';
 import { transitionError } from '../../shared/domain/transitions.ts';
 import { DeckError } from '../core/errors.ts';
@@ -37,20 +38,24 @@ export class AutonomyCoordinator {
     if (!task.automation) throw new Error('Task has no autonomous assignment.');
     this.h.changed(this.h.store.updateAutomation(task.id, { ...task.automation, ...patch }, text, options));
   }
-  announce(projectId: string, text: string, taskIds: string[] = []) {
-    this.h.changed(this.h.store.appendRoomMessage({ id: randomUUID(), projectId, senderType: 'system', agentId: null, accountId: null, senderName: 'Team coordination', kind: 'system', text, mentions: [], delivery: 'sent', time: new Date().toISOString(), delegatedTaskIds: taskIds }));
+  announce(projectId: string, text: string, taskIds: string[] = [], roomId?: string) {
+    const task = this.h.store.snapshot().state.tasks.find(t => taskIds.includes(t.id));
+    this.h.changed(this.h.store.appendRoomMessage({ id: randomUUID(), projectId, roomId: roomId ?? task?.roomId, senderType: 'system', agentId: null, accountId: null, senderName: 'Team coordination', kind: 'system', text, mentions: [], delivery: 'sent', time: new Date().toISOString(), delegatedTaskIds: taskIds }));
   }
   onPlan(input: { projectId: string; agent: WorkspaceAgent; message: RoomMessage; depth: number; autoDelegate: boolean }) {
     const state = this.h.store.snapshot().state;
     if (input.depth !== 0 || input.agent.role !== 'orchestrator' || state.projects.find(p => p.id === input.projectId)?.workflowMode !== 'Automatic') return;
+    const room = this.h.store.requireRoom(input.projectId, input.message.roomId, true);
+    if (room.coordinatorId !== input.agent.id) return;
+    const members = roomAgents(state, room);
     try {
       const updates = parseAgentUpdates(input.message.text);
       if (updates) {
         const targets = updates.map(update => {
-          const task = state.tasks.find(t => t.id === update.taskId && t.project === input.projectId);
+          const task = state.tasks.find(t => t.id === update.taskId && t.project === input.projectId && (t.roomId ?? generalRoomId(input.projectId)) === room.id);
           if (!task) throw new Error('PM updates must target tasks in this project.');
           if (update.agent === undefined) return undefined;
-          const developer = state.agents.find(a => a.handle === update.agent && a.active && ['developer', 'custom'].includes(a.role));
+          const developer = members.find(a => a.handle === update.agent && a.active && ['developer', 'custom'].includes(a.role));
           if (!task.automation || !developer || developer.id === task.automation.reviewerAgentId) throw new Error('PM reassignment requires an active implementation developer on an autonomous task.');
           return developer.id;
         });
@@ -68,13 +73,13 @@ export class AutonomyCoordinator {
       if (!input.autoDelegate) return;
       const specs = parseAgentPlan(input.message.text);
       if (!specs) return;
-      const reviewer = state.agents.find(a => a.active && a.role === 'reviewer');
+      const reviewer = members.find(a => a.id === room.reviewerId && a.active && a.role === 'reviewer');
       if (!reviewer) throw new Error('Add an active reviewer before starting an autonomous division.');
       const tasks = this.h.store.createAgentPlan(input.projectId, input.message.id, specs, reviewer.id);
       this.h.changed(this.h.store.snapshot().version);
       this.announce(input.projectId, `PM delegated ${tasks.length} tasks. Developers will execute ready work; review handoff is automatic.`, tasks.map(t => t.id));
       this.h.start(input.projectId);
-    } catch (error) { this.announce(input.projectId, `PM plan needs attention: ${error instanceof Error ? error.message : 'Invalid task plan.'}`); }
+    } catch (error) { this.announce(input.projectId, `PM plan needs attention: ${error instanceof Error ? error.message : 'Invalid task plan.'}`, [], room.id); }
   }
   beforeTurn(task: Task, cwd: string): string {
     if (!task.automation || !this.active(task)) return '';
