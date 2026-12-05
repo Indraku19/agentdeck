@@ -1,4 +1,4 @@
-import type { WorkflowOperation } from '../../shared/types/commands.ts';
+import type { WorkflowEvent, WorkflowOperation } from '../../shared/types/commands.ts';
 import { captureArtifacts, inspectArtifacts, readArtifact } from '../runtime/artifacts.ts';
 import { generalRoom, generalRoomId, projectRooms } from '../../shared/domain/rooms.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -70,7 +70,7 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 7) {
+    if (version > 8) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
@@ -193,6 +193,21 @@ export class WorkspaceStore {
       const operation = JSON.parse(row.data) as WorkflowOperation;
       operation.state = 'attention';
       this.db.prepare("UPDATE workflow_operations SET state='attention',data=? WHERE id=?").run(JSON.stringify(operation), operation.id);
+    }
+
+    const eventVersion = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    if (eventVersion === 7) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE workflow_events(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,scope_id TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE workspace_room_turns(id TEXT PRIMARY KEY,room_id TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL);
+        PRAGMA user_version=8;
+        COMMIT;`);
+    }
+    this.db.prepare("UPDATE workspace_room_turns SET state='attention' WHERE state='running'").run();
+    for (const row of this.db.prepare("SELECT data FROM workflow_events WHERE state='running'").all() as { data: string }[]) {
+      const event = JSON.parse(row.data) as WorkflowEvent;
+      event.state = 'attention'; event.detail = 'Service stopped during a workflow action. Inspect its effects before sending replacement instructions.';
+      this.db.prepare("UPDATE workflow_events SET state='attention',data=? WHERE id=?").run(JSON.stringify(event), event.id);
     }
 
     // Reconcile stale running check runs from previous service process.
@@ -507,6 +522,7 @@ export class WorkspaceStore {
         throw new DeckError('PENDING_INSTRUCTIONS', 'Cancel or wait for this task’s active/queued instructions before changing its account.');
       }
 
+      if (action.type === "workspace.reset" && (this.db.prepare("SELECT id FROM workflow_events WHERE state IN ('queued','running') LIMIT 1").get() || this.db.prepare("SELECT id FROM workspace_room_turns WHERE state IN ('queued','running') LIMIT 1").get())) throw new DeckError("WORKSPACE_BUSY", "Finish or stop queued and active workflows before resetting the workspace.");
       const runtimeContext: RuntimeContext = {};
       if (action.type === 'room.update' || action.type === 'room.archive') {
         if (this.roomBusy(action.roomId) || current.state.tasks.some(t => (t.roomId ?? generalRoomId(t.project)) === action.roomId && (t.status === 'In progress' || t.status === 'Review' || t.messages.some(m => ['queued', 'dispatching', 'running'].includes(m.delivery ?? ''))))) throw new DeckError('ROOM_BUSY', 'Stop or finish room work before changing the room.');
@@ -590,7 +606,7 @@ export class WorkspaceStore {
         prepareProfile(this.root, effects.createdProfileId);
       }
       if (effects.reset) {
-        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs; DELETE FROM workspace_room_messages; DELETE FROM workflow_operations; DELETE FROM workflow_checkpoint_writes; DELETE FROM workflow_checkpoints;');
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs; DELETE FROM workspace_room_messages; DELETE FROM workflow_operations; DELETE FROM workflow_checkpoint_writes; DELETE FROM workflow_checkpoints; DELETE FROM workflow_events; DELETE FROM workspace_room_turns;');
       }
       this.write(state, current.version + 1);
       for (const packet of effects.contexts) {
@@ -617,7 +633,7 @@ export class WorkspaceStore {
     }
   }
 
-  createAgentPlan(projectId: string, messageId: string, specs: AgentTaskSpec[], reviewerId: string): Task[] {
+  createAgentPlan(projectId: string, messageId: string, specs: AgentTaskSpec[], reviewerId: string, manualReview = false): Task[] {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const snap = this.readSnapshot();
@@ -641,7 +657,7 @@ export class WorkspaceStore {
         task.description = spec.description;
         task.acceptance = [...spec.acceptance];
         task.tags = ['PM delegated'];
-        task.automation = { developerAgentId: agent.id, reviewerAgentId: reviewerId, generation: 1, round: 0, phase: 'implementing' };
+        task.automation = { engine: 'langgraph', definitionVersion: 1, manualReview, developerAgentId: agent.id, reviewerAgentId: reviewerId, generation: 1, round: 0, phase: 'implementing' };
         created.set(spec.key, task);
       }
       for (const spec of specs) {
@@ -1027,6 +1043,46 @@ export class WorkspaceStore {
       return snap.version + 1;
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
   }
+
+  enqueueWorkflowEvent(event: Omit<WorkflowEvent, 'state' | 'createdAt'>) {
+    const record: WorkflowEvent = { ...event, payload: { ...event.payload, ...(event.payload.decision ? { decision: { ...event.payload.decision, summary: redactSecrets(event.payload.decision.summary) } } : {}), ...(event.payload.summary ? { summary: redactSecrets(event.payload.summary) } : {}) }, state: 'queued', createdAt: new Date().toISOString() };
+    this.db.prepare('INSERT INTO workflow_events(id,project_id,scope_id,state,data) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(record.id, record.projectId, record.scopeId, record.state, JSON.stringify(record));
+    return this.workflowEvent(record.id)!;
+  }
+  workflowEvent(id: string): WorkflowEvent | undefined {
+    const row = this.db.prepare('SELECT data FROM workflow_events WHERE id=?').get(id) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) : undefined;
+  }
+  workflowEvents(projectId?: string): WorkflowEvent[] {
+    const rows = (projectId ? this.db.prepare('SELECT data FROM workflow_events WHERE project_id=? ORDER BY rowid DESC LIMIT 500').all(projectId) : this.db.prepare('SELECT data FROM workflow_events ORDER BY rowid DESC LIMIT 500').all()) as { data: string }[];
+    return rows.map(row => JSON.parse(row.data));
+  }
+  setWorkflowEvent(id: string, state: WorkflowEvent['state'], detail?: string) {
+    const event = this.workflowEvent(id);
+    if (!event) throw new DeckError('NOT_FOUND', 'Workflow event not found.');
+    event.state = state;
+    if (detail) event.detail = redactSecrets(detail).slice(0, 1000);
+    if (state !== 'queued' && state !== 'running') event.finishedAt = new Date().toISOString();
+    this.db.prepare('UPDATE workflow_events SET state=?,data=? WHERE id=?').run(state, JSON.stringify(event), id);
+  }
+  bindWorkflow(taskId: string, generation: number) {
+    const snap = this.snapshot(), task = snap.state.tasks.find(t => t.id === taskId);
+    if (!task?.automation || task.automation.generation !== generation) return false;
+    if (task.automation.definitionVersion !== undefined && task.automation.definitionVersion !== 1) throw new DeckError('DATA_INVALID', 'Stored workflow definition is incompatible. Inspect it before continuing.');
+    if (task.automation.engine === 'langgraph') return true;
+    this.updateAutomation(taskId, { ...task.automation, engine: 'langgraph', definitionVersion: 1 }, 'Workflow ownership transferred to LangGraph after the previous execution ended.');
+    return true;
+  }
+  findRoomMessage(projectId: string, roomId: string, messageId: string): RoomMessage {
+    const row = this.db.prepare('SELECT data FROM workspace_room_messages WHERE project_id=? AND room_id=? AND id=?').get(projectId, roomId, messageId) as { data: string } | undefined;
+    if (!row) throw new DeckError('NOT_FOUND', 'Room message not found.');
+    return { ...JSON.parse(row.data), roomId };
+  }
+  saveRoomTurn(id: string, roomId: string, data: unknown) {
+    this.db.prepare("INSERT INTO workspace_room_turns(id,room_id,state,data) VALUES(?,?,'queued',?) ON CONFLICT(id) DO NOTHING").run(id, roomId, JSON.stringify(data));
+  }
+  setRoomTurn(id: string, state: string) { this.db.prepare('UPDATE workspace_room_turns SET state=? WHERE id=?').run(state, id); }
+  queuedRoomTurns(): unknown[] { return (this.db.prepare("SELECT data FROM workspace_room_turns WHERE state='queued' ORDER BY rowid").all() as { data: string }[]).map(row => JSON.parse(row.data)); }
 
   beginOperation(input: Pick<WorkflowOperation, 'id' | 'kind' | 'subjectId' | 'accountId'>): WorkflowOperation {
     const operation: WorkflowOperation = { ...input, state: 'started', createdAt: new Date().toISOString() };

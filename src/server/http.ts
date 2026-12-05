@@ -347,7 +347,7 @@ export function createWorkspaceService(options: {
           const taskId = decodePathSegment(interruptMatch[1]);
           if (!/^[A-Za-z0-9-]{1,80}$/.test(taskId)) throw new DeckError('INVALID_COMMAND', 'Invalid task reference.');
           const body = parseInterruptBody(await readJsonBody(req));
-          const result = runtime.interruptTask(taskId, body.text);
+          const result = await runtime.interruptTask(taskId, body.text);
           json(res, 200, { ...result, workspace: { ...store.snapshot(), runtime: runtime.status() } });
           return;
         }
@@ -419,7 +419,7 @@ export function createWorkspaceService(options: {
           const messageId = decodePathSegment(roomCreateTasksMatch[3]);
           if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
           if (!/^[a-zA-Z0-9-]{16,80}$/.test(messageId)) throw new DeckError('INVALID_COMMAND', 'Invalid message reference.');
-          const created = runtime.createTasksFromRoomMessage(projectId, messageId, roomId);
+          const created = await runtime.createTasksFromRoomMessage(projectId, messageId, roomId);
           json(res, 200, { ...created, workspace: { ...store.snapshot(), runtime: runtime.status() } });
           return;
         }
@@ -431,13 +431,13 @@ export function createWorkspaceService(options: {
           const action = roomActionMatch[3];
           if (action === 'messages') {
             const body = parseRoomMessageBody(await readJsonBody(req));
-            const resPayload = runtime.postRoomMessage(projectId, body.text, body.autoDelegate, roomId);
+            const resPayload = await runtime.postRoomMessage(projectId, body.text, body.autoDelegate, roomId);
             json(res, 200, { ...resPayload, runtime: runtime.status() });
             return;
           }
           if (action === 'delegate') {
             const body = parseRoomDelegateBody(await readJsonBody(req));
-            const resPayload = runtime.delegateViaPmInRoom(projectId, body.goal, body.autoDelegate, roomId);
+            const resPayload = await runtime.delegateViaPmInRoom(projectId, body.goal, body.autoDelegate, roomId);
             json(res, 200, { ...resPayload, runtime: runtime.status() });
             return;
           }

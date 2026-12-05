@@ -81,7 +81,7 @@ test('PM can plan repository-free artifact work and complete it through the auto
   const t = setup('Automatic');
   try {
     t.command({ type: 'task.delete', taskId: t.taskId });
-    t.runtime.delegateViaPmInRoom('business', 'Prepare a launch brief.', true);
+    await t.runtime.delegateViaPmInRoom('business', 'Prepare a launch brief.', true);
     const pm = t.turns[0];
     pm.onEvent({ type: 'assistant', text: '```agentdeck\n' + JSON.stringify({ tasks: [{ kind: 'artifact', key: 'brief', title: 'Launch brief', agent: t.author.handle, description: 'Write launch.md with the launch brief.', acceptance: ['A complete launch brief exists.'], dependsOn: [] }] }) + '\n```' });
     pm.onEvent({ type: 'exit', code: 0, signal: null });
@@ -114,7 +114,7 @@ test('artifact review refuses changed files and never accepts an empty submissio
     t.runtime.dispatch({ taskId: t.taskId });
     writeFileSync(join(cwd, 'brief.md'), 'Changed by reviewer');
     t.finish(t.turns[0], 'approve');
-    assert.equal(t.task().automation?.phase, 'blocked');
+    await until(() => t.task().automation?.phase === 'blocked');
     assert.equal(t.task().artifacts![0].review, undefined);
     assert.notEqual(t.task().status, 'Done');
   } finally { await t.close(); }

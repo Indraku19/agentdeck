@@ -9,7 +9,7 @@ import type { WorkspaceStore } from '../server/store.ts';
 import { ACTION_FILE, clearAgentAction, parseAgentPlan, parseAgentUpdates, readAgentDecision } from './agent-protocol.ts';
 import { integrateReviewedTask, worktreeFingerprint } from './integrate.ts';
 
-type Hooks = {
+export type WorkflowHooks = {
   store: WorkspaceStore;
   changed: (version: number) => void;
   start: (projectId: string) => void;
@@ -19,13 +19,13 @@ type Hooks = {
   accountBusy: (accountId: string) => boolean;
   slotsFree: () => boolean;
 };
-export class AutonomyCoordinator {
+export class TaskWorkflowActions {
   private readonly pendingChecks = new Set<string>();
-  private readonly h: Hooks;
-  constructor(h: Hooks) { this.h = h; }
+  private readonly h: WorkflowHooks;
+  constructor(h: WorkflowHooks) { this.h = h; }
   private task(id: string) { return this.h.store.snapshot().state.tasks.find(t => t.id === id); }
   private fingerprint(task: Task) { return task.kind === 'artifact' ? inspectArtifacts(this.h.store.root, task.id).digest : worktreeFingerprint(task); }
-  private active(task: Task) { return task.kind === 'artifact' || this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode === 'Automatic'; }
+  private active(task: Task) { return (task.automation?.definitionVersion === undefined || task.automation.definitionVersion === 1) && (task.kind === 'artifact' || task.automation?.manualReview === true || this.h.store.snapshot().state.projects.find(p => p.id === task.project)?.workflowMode === 'Automatic'); }
   private command(action: WorkspaceCommand, authorAgentId?: string | null) {
     const result = this.h.store.command({ id: randomUUID(), baseVersion: this.h.store.snapshot().version, action });
     this.h.changed(result.version);
@@ -44,9 +44,9 @@ export class AutonomyCoordinator {
     const task = this.h.store.snapshot().state.tasks.find(t => taskIds.includes(t.id));
     this.h.changed(this.h.store.appendRoomMessage({ id: randomUUID(), projectId, roomId: roomId ?? task?.roomId, senderType: 'system', agentId: null, accountId: null, senderName: 'Team coordination', kind: 'system', text, mentions: [], delivery: 'sent', time: new Date().toISOString(), delegatedTaskIds: taskIds }));
   }
-  onPlan(input: { projectId: string; agent: WorkspaceAgent; message: RoomMessage; depth: number; autoDelegate: boolean }) {
+  onPlan(input: { projectId: string; agent: WorkspaceAgent; message: RoomMessage; depth: number; autoDelegate: boolean; approved?: boolean }) {
     const state = this.h.store.snapshot().state;
-    if (input.depth !== 0 || input.agent.role !== 'orchestrator' || state.projects.find(p => p.id === input.projectId)?.workflowMode !== 'Automatic') return;
+    if (input.depth !== 0 || input.agent.role !== 'orchestrator' || (state.projects.find(p => p.id === input.projectId)?.workflowMode !== 'Automatic' && !input.approved)) return;
     const room = this.h.store.requireRoom(input.projectId, input.message.roomId, true);
     if (room.coordinatorId !== input.agent.id) return;
     const members = roomAgents(state, room);
@@ -77,10 +77,10 @@ export class AutonomyCoordinator {
       if (!specs) return;
       const reviewer = members.find(a => a.id === room.reviewerId && a.active && a.role === 'reviewer');
       if (!reviewer) throw new Error('Add an active reviewer before starting an autonomous division.');
-      const tasks = this.h.store.createAgentPlan(input.projectId, input.message.id, specs, reviewer.id);
+      const tasks = this.h.store.createAgentPlan(input.projectId, input.message.id, specs, reviewer.id, input.approved ?? false);
       this.h.changed(this.h.store.snapshot().version);
-      this.announce(input.projectId, `PM delegated ${tasks.length} tasks. Developers will execute ready work; review handoff is automatic.`, tasks.map(t => t.id));
-      this.h.start(input.projectId);
+      this.announce(input.projectId, `Coordinator planned ${tasks.length} tasks. ${state.projects.find(p => p.id === input.projectId)?.workflowMode === 'Automatic' ? 'Developers will execute ready work; review handoff is automatic.' : 'Dispatch each task explicitly. Independent review remains required.'}`, tasks.map(t => t.id));
+      if (state.projects.find(p => p.id === input.projectId)?.workflowMode === 'Automatic') this.h.start(input.projectId);
     } catch (error) { this.announce(input.projectId, `PM plan needs attention: ${error instanceof Error ? error.message : 'Invalid task plan.'}`, [], room.id); }
   }
   beforeTurn(task: Task, cwd: string): string {
@@ -97,11 +97,11 @@ export class AutonomyCoordinator {
     const artifactRules = task.kind === 'artifact' ? '\nProduce real Markdown, text, HTML, CSV, JSON or SVG files in this isolated directory (up to 50 files, 1 MiB per file, 5 MiB total). Do not create source repositories, publish externally or claim a merge. The reviewer inspects these files against acceptance criteria; changing files after submission invalidates review.\n' : '';
     return artifactRules + `\n\n## Division coordination\nYou are ${reviewer ? 'the independent reviewer' : 'the assigned developer'} for ${task.id}.\n${reviewer ? 'Inspect the actual worktree diff and acceptance criteria. Do not approve your own implementation. Request revisions when needed; do not implement fixes during review.' : 'Implement the complete task directly in the worktree, run checks, and submit your work for independent review. Do not commit; the coordinator integrates only approved changes.'}\nHuman instructions in this task are authoritative and supersede earlier plans.\nWhen finished, write ${ACTION_FILE} in this working directory with exactly this JSON schema: {"action":"${reviewer ? 'approve' : 'review'}","generation":${meta.generation},"summary":"Your actual findings and verification"}. ${reviewer ? 'Use action "revise" with actionable feedback if changes are needed.' : 'Use action "review" only after completing implementation.'}\nThis file requests a real Board transition; it is not part of the product. Never claim unrun checks.\n`;
   }
-  onCompleted(taskId: string, generation: number | undefined, cwd: string, text: string) {
+  onCompleted(taskId: string, generation: number | undefined, cwd: string, text: string, submittedDecision?: import("./agent-protocol.ts").AgentDecision) {
     const task = this.task(taskId);
     if (!task?.automation || !this.active(task) || task.automation.generation !== generation) return;
     try {
-      const decision = readAgentDecision(cwd, text);
+      const decision = submittedDecision ?? readAgentDecision(cwd, text);
       if (!decision || decision.generation !== generation) throw new Error('Agent did not submit a current Board decision. Work remains unaccepted.');
       if (task.automation.phase === 'reviewing') {
         const agent = this.h.store.snapshot().state.agents.find(a => a.id === task.agentId);
@@ -137,7 +137,16 @@ export class AutonomyCoordinator {
           this.h.changed(this.h.store.approveArtifact(task.id, generation!));
           this.update(task, { phase: 'approved' }, 'Independent review and fresh file verification passed. Artifact accepted locally.');
         } else {
-          const commit = integrateReviewedTask(task);
+          const operationId = `integration:${task.id}:${generation}:${task.automation.worktreeFingerprint}`;
+          this.h.store.beginOperation({ id: operationId, kind: 'integration', subjectId: task.id });
+          let commit: string;
+          try {
+            commit = integrateReviewedTask(task);
+            this.h.store.finishOperation(operationId, 'completed');
+          } catch (error) {
+            this.h.store.finishOperation(operationId, 'failed');
+            throw error;
+          }
           this.update(task, { phase: 'approved', integratedCommit: commit }, 'Independent review and fresh checks passed. Reviewed changes integrated.');
         }
         this.command({ type: 'task.move', taskId, status: 'Done' });
@@ -187,15 +196,16 @@ export class AutonomyCoordinator {
     }
     this.pumpReviews();
   }
+  private awaitingCheckDecision(task: Task) { return this.h.store.workflowEvents(task.project).some(e => e.kind === 'checked' && e.taskId === task.id && e.generation === task.automation?.generation && (e.state === 'queued' || e.state === 'running')); }
   private pumping = false;
   pumpReviews() {
     if (this.pumping) return;
     this.pumping = true;
     try {
-    for (const task of this.h.store.snapshot().state.tasks) if (task.kind === 'artifact' && task.automation?.phase === 'checking' && !task.blocked && !this.h.store.taskChecks(task.id).some(c => c.status === 'running')) this.pendingChecks.add(task.id);
+    for (const task of this.h.store.snapshot().state.tasks) if (task.kind === 'artifact' && task.automation?.phase === 'checking' && !task.blocked && !this.awaitingCheckDecision(task) && !this.h.store.taskChecks(task.id).some(c => c.status === 'running')) this.pendingChecks.add(task.id);
     for (const taskId of this.pendingChecks) {
       const task = this.task(taskId);
-      if (!task?.automation || task.automation.phase !== 'checking' || !this.active(task)) { this.pendingChecks.delete(taskId); continue; }
+      if (!task?.automation || task.automation.phase !== 'checking' || !this.active(task) || this.awaitingCheckDecision(task)) { this.pendingChecks.delete(taskId); continue; }
       try { this.h.check(taskId); this.pendingChecks.delete(taskId); } catch (error) {
         if ((error as { code?: string }).code !== 'CHECK_CAPACITY' && (error as { code?: string }).code !== 'CHECK_BUSY') { this.pendingChecks.delete(taskId); this.block(task, error instanceof Error ? error.message : 'Check could not start.'); }
       }

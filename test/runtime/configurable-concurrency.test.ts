@@ -81,7 +81,7 @@ test('room and Board share configured capacity; raising capacity wakes queued ro
   try {
     f.command({ type: 'preferences.update', maxConcurrency: 1 });
     f.service.runtime.dispatch({ taskId: f.task('personal') });
-    f.service.runtime.postRoomMessage(f.project.id, '@pm @backend @third @fourth status', false);
+    await f.service.runtime.postRoomMessage(f.project.id, '@pm @backend @third @fourth status', false);
     assert.equal(f.service.runtime.status().activeRoomTurns.filter(turn => turn.state === 'running').length, 0);
     f.command({ type: 'preferences.update', maxConcurrency: 4 });
     const status = f.service.runtime.status();
@@ -120,7 +120,7 @@ test('HTTP preference update returns the latest version after queued room work s
     const cookie = session.headers.get('set-cookie')!.split(';')[0];
     const headers = { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' };
     f.command({ type: 'preferences.update', maxConcurrency: 1 });
-    f.service.runtime.postRoomMessage(f.project.id, '@pm @backend @third status', false);
+    await f.service.runtime.postRoomMessage(f.project.id, '@pm @backend @third status', false);
     const response = await fetch(`${origin}/api/commands`, { method: 'POST', headers, body: JSON.stringify({ id: randomUUID(), baseVersion: f.service.store.snapshot().version, action: { type: 'preferences.update', maxConcurrency: 3 } }) });
     assert.equal(response.status, 200);
     const snapshot = await response.json() as WorkspaceEnvelope;

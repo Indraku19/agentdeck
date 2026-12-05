@@ -405,3 +405,23 @@ export type WorkflowOperation = {
   createdAt: string;
   finishedAt?: string;
 };
+
+export type WorkflowEvent = {
+  id: string;
+  projectId: string;
+  scopeId: string;
+  roomId?: string;
+  taskId?: string;
+  generation: number;
+  definitionVersion: number;
+  kind: 'plan' | 'completed' | 'checked' | 'attention' | 'recover' | 'room-message';
+  state: 'queued' | 'running' | 'completed' | 'attention' | 'superseded';
+  payload: {
+    handles?: string[]; directive?: string; messageId?: string; agentId?: string; depth?: number; autoDelegate?: boolean;
+    approved?: boolean; passed?: boolean; checkId?: string; summary?: string;
+    decision?: { action: 'review' | 'approve' | 'revise'; generation: number; summary: string };
+  };
+  createdAt: string;
+  finishedAt?: string;
+  detail?: string;
+};

@@ -205,6 +205,9 @@ export function isState(value: unknown): value is State {
             typeof t.worktree.repoPath === "string" &&
             typeof t.worktree.createdAt === "string")) &&
         (t.automation === undefined || (Boolean(t.automation) &&
+          (t.automation.engine === undefined || t.automation.engine === "langgraph") &&
+          (t.automation.manualReview === undefined || typeof t.automation.manualReview === "boolean") &&
+          (t.automation.definitionVersion === undefined || (Number.isSafeInteger(t.automation.definitionVersion) && t.automation.definitionVersion > 0)) &&
           typeof t.automation.developerAgentId === "string" && typeof t.automation.reviewerAgentId === "string" &&
           Number.isSafeInteger(t.automation.generation) && t.automation.generation > 0 &&
           Number.isSafeInteger(t.automation.round) && t.automation.round >= 0 &&

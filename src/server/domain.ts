@@ -575,7 +575,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         if (!room || !author || !reviewer || author.id === reviewer.id || !room.members.some(m => m.agentId === author.id) || !room.members.some(m => m.agentId === reviewer.id)) throw new DeckError('INVALID_COMMAND', 'Artifact tasks need an assigned author and an independent reviewer from their room.');
         task.roomId = room.id;
         task.artifacts = [];
-        task.automation = { developerAgentId: author.id, reviewerAgentId: reviewer.id, generation: 1, round: 0, phase: 'implementing' };
+        task.automation = { engine: 'langgraph', definitionVersion: 1, developerAgentId: author.id, reviewerAgentId: reviewer.id, generation: 1, round: 0, phase: 'implementing' };
       }
       state.tasks.push(task);
       activity('Task added to backlog', `${task.id} · ${task.title}`);

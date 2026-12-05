@@ -30,17 +30,19 @@ flowchart LR
 | `src/server/http.ts` | Local HTTP API, session/origin controls and event streaming. |
 | `src/server/store.ts` | SQLite state, transactions, dispatch records, context packets and migrations. |
 | `src/runtime/runtime.ts` | Provider dispatch, account/capacity gates, scheduling and interruption lifecycle. |
-| `src/runtime/room.ts` | Team room and PM delegation/update coordination. |
-| `src/runtime/autonomy.ts` | Developer/reviewer/check/revision/integration state machine. |
+| `src/runtime/room.ts` | Team room coordination, LangGraph message routing and queued room turns. |
+| `src/runtime/workflow-engine.ts` | Versioned LangGraph `DurableWorkflowEngine` backed by `WorkspaceCheckpointer`. |
+| `src/runtime/workflows.ts` | `WorkflowCoordinator` routing task/plan/check/recovery events through LangGraph. |
+| `src/runtime/task-workflow.ts` | `TaskWorkflowActions` for developer/reviewer/check/revision/integration transitions. |
 | `src/runtime/agent-protocol.ts` | Structured PM plans and scoped agent decisions. |
 | `src/runtime/checks.ts` / `integrate.ts` | Recorded command execution and approved local Git integration. |
-| `src/runtime/providers/` | Official provider CLI/login/model adapters and API-compatible execution. |
+| `src/runtime/providers/` | Official provider CLI/login/model adapters and LangChain/LangGraph API-compatible execution. |
 | `src/core/` / `src/fs/` | Private profile/secret storage, repository validation, Git and context indexing. |
 | `src/cli/` | Experimental cmux/session CLI and separate metadata persistence. |
 
 ## State and lifecycle
 
-Task and Room provider launches pass through `ExecutionService`, which enforces shared account/capacity/directory admission and records operation receipts before launch. Restart marks unfinished receipts as requiring attention; a recorded operation ID cannot silently launch again. SQLite schema 7 adds operation receipts and LangGraph checkpoint/pending-write tables. `WorkspaceCheckpointer` uses Node's existing SQLite connection and plain JSON encoding without constructor hydration or environment secret lookup. Checkpoints hold workflow decisions and identity references; they are not evidence of successful side effects. The existing task/room coordinators remain the production workflow owners until the separate graph cutover.
+Task and Room provider launches pass through `ExecutionService`, which enforces shared account/capacity/directory admission and records operation receipts before launch. Restart marks unfinished receipts as requiring attention; a recorded operation ID cannot silently launch again. SQLite schema 7 adds operation receipts and LangGraph checkpoint/pending-write tables, and schema 8 adds durable `workflow_events` and `workspace_room_turns` for task/room orchestration. `WorkspaceCheckpointer` uses Node's existing SQLite connection and plain JSON encoding without constructor hydration or environment secret lookup. Checkpoints hold workflow decisions and identity references; they are not evidence of successful side effects. `WorkflowCoordinator` and `GroupRoomCoordinator` drive production transitions through `DurableWorkflowEngine`, and `HttpApiAdapter` runs API-compatible provider tool loops through a LangChain `BaseChatModel` and LangGraph `ToolNode` graph.
 
 Tasks use `coding` (the legacy default) or `artifact` work. Artifact tasks require an assigned author and independent reviewer, produce files under a private task directory and retain immutable submissions with SHA-256 manifests in task state. File checks share the existing two check slots; provider runs retain global/account admission gates. Acceptance requires the current generation, exact file digest, independent reviewer decision and a fresh file check. Exports verify the stored version again and use authenticated attachment downloads. Supported outputs are Markdown, text, HTML, CSV, JSON and SVG, capped at 50 files, 1 MiB per file and 5 MiB per submission. Symlinks and hard links are rejected; hidden and credential directories are excluded. External publishing is not performed.
 
