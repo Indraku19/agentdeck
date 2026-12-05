@@ -88,7 +88,7 @@ export class WorkflowCoordinator {
   announce(projectId: string, text: string, taskIds: string[] = [], roomId?: string) { this.actions.announce(projectId, text, taskIds, roomId); }
   block(task: Task, summary: string) { this.submit('attention', task, { summary }); }
   resume(projectId?: string) {
-    for (const event of [...this.hooks.store.workflowEvents()].reverse()) {
+    for (const event of this.hooks.store.recoverableWorkflowEvents()) {
       if (event.kind === 'room-message' || (projectId && event.projectId !== projectId)) continue;
       if (event.state === 'queued') void this.engine.run(event);
       if (event.state === 'attention' && event.taskId) { const task = this.hooks.store.snapshot().state.tasks.find(t => t.id === event.taskId); if (task?.automation && task.status !== 'Done' && task.automation.generation === event.generation) this.actions.block(task, event.detail ?? 'Previous workflow action needs attention.'); }

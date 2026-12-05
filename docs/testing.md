@@ -22,6 +22,7 @@ node --test test/runtime/autonomous-division.test.ts
 node --test test/runtime/parallel-runtime.test.ts
 node --test test/runtime/configurable-concurrency.test.ts test/workspace/concurrency-settings.test.ts
 node --test test/runtime/pm-delegation-room.test.ts
+node --test test/runtime/room-activation-regressions.test.ts
 node --test test/workspace/workspace-service.test.ts
 ```
 

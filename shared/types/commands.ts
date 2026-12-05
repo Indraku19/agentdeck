@@ -424,7 +424,7 @@ export type WorkflowEvent = {
   kind: 'plan' | 'completed' | 'checked' | 'attention' | 'recover' | 'room-message';
   state: 'queued' | 'running' | 'completed' | 'attention' | 'superseded';
   payload: {
-    handles?: string[]; directive?: string; messageId?: string; agentId?: string; depth?: number; autoDelegate?: boolean;
+    excludedAgentIds?: string[]; handles?: string[]; directive?: string; messageId?: string; agentId?: string; depth?: number; autoDelegate?: boolean;
     approved?: boolean; passed?: boolean; checkId?: string; summary?: string;
     decision?: { action: 'review' | 'approve' | 'revise'; generation: number; summary: string };
   };

@@ -1092,6 +1092,22 @@ export class WorkspaceStore {
     const rows = (projectId ? this.db.prepare('SELECT data FROM workflow_events WHERE project_id=? ORDER BY rowid DESC LIMIT 500').all(projectId) : this.db.prepare('SELECT data FROM workflow_events ORDER BY rowid DESC LIMIT 500').all()) as { data: string }[];
     return rows.map(row => JSON.parse(row.data));
   }
+  recoverableWorkflowEvents(projectId?: string): WorkflowEvent[] {
+    const rows = (projectId
+      ? this.db.prepare("SELECT data FROM workflow_events WHERE project_id=? AND state IN ('queued','running','attention') ORDER BY rowid").all(projectId)
+      : this.db.prepare("SELECT data FROM workflow_events WHERE state IN ('queued','running','attention') ORDER BY rowid").all()) as { data: string }[];
+    return rows.map(row => JSON.parse(row.data));
+  }
+  cancelRoomRouting(projectId: string, roomId?: string, agentId?: string) {
+    for (const event of this.recoverableWorkflowEvents(projectId)) {
+      if (event.kind !== 'room-message' || (roomId && event.roomId !== roomId) || !['queued', 'running'].includes(event.state)) continue;
+      if (!agentId) this.setWorkflowEvent(event.id, 'superseded', 'Room routing stopped by the user.');
+      else {
+        event.payload.excludedAgentIds = [...new Set([...(event.payload.excludedAgentIds ?? []), agentId])];
+        this.db.prepare('UPDATE workflow_events SET data=? WHERE id=?').run(JSON.stringify(event), event.id);
+      }
+    }
+  }
   setWorkflowEvent(id: string, state: WorkflowEvent['state'], detail?: string) {
     const event = this.workflowEvent(id);
     if (!event) throw new DeckError('NOT_FOUND', 'Workflow event not found.');

@@ -23,7 +23,11 @@ export class DurableWorkflowEngine {
       if (this.closed) throw new Error('Workflow interrupted during service shutdown.');
       return record;
     };
-    const act = (node: Node) => async (state: typeof GraphState.State) => { await options.handlers[node]?.(event(state)); return {}; };
+    const act = (node: Node) => async (state: typeof GraphState.State) => {
+      const record = event(state);
+      if (record.state === 'running') await options.handlers[node]?.(record);
+      return {};
+    };
     this.graph = new StateGraph(GraphState)
       .addNode('route', () => ({}))
       .addNode('plan', act('plan')).addNode('submit', act('submit')).addNode('review', act('review'))
