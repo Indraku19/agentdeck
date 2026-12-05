@@ -1,46 +1,48 @@
-# AgentDeck — PRD awal
+# AgentDeck — Initial PRD
 
-Status: rancangan kondisional; 26 November 2026. Authentication gate belum lulus. Akun pengguna personal; FAQ Google menyatakan consumer wrapper tidak didukung. Dukungan resmi harus diselesaikan sebelum implementasi MVP meskipun uji teknis nantinya lulus.
+> Historical planning document (November 26, 2026). See [README](../README.md), [architecture](architecture.md), and [autonomous division](autonomous-division.md) for current shipped behavior.
 
-## Arah produk yang diperbarui
+Status at authoring time: conditional draft; November 26, 2026. The authentication gate had not yet passed. User accounts were personal; Google's FAQ stated consumer wrappers were unsupported. Official support needed resolution before any MVP implementation even if technical tests later passed.
 
-AgentDeck ditujukan sebagai alternatif Orca + Flow yang lebih ringan. Target akhirnya orkestrasi lintas akun/provider, dengan project context bersama: Antigravity lebih dahulu, kemudian Codex dan Claude Code melalui subscription CLI. Satu project dapat mencakup beberapa repo; agent menerima brief, aturan, keputusan, progres dan referensi artefak yang relevan, tanpa membagikan percakapan privat secara otomatis.
+## Updated product direction
 
-Board Kanban menjadi halaman utama project. Satu kartu adalah task, dengan detail/chat/changes/context di panel kanan. Orchestrator menyiapkan draft backlog untuk ditinjau; workflow manual, plan-and-approve dan automatic nantinya memakai engine serta permission model yang sama. Handoff ke akun lain tetap pilihan eksplisit pengguna.
+AgentDeck was conceived as a lighter-weight alternative to Orca + Flow. Its target end state is cross-account and cross-provider orchestration with shared project context: Antigravity first, followed by Codex and Claude Code via subscription CLIs. One project can span multiple repositories; agents receive relevant briefs, rules, decisions, progress, and artifact references without automatically sharing private conversations.
 
-Prototype UI sudah tersedia untuk menilai alur tersebut dengan data demo. UI tidak mengakses SQLite CLI atau menjalankan agent, dan ketiga mode workflow belum dieksekusi. Lihat [ui-prototype.md](ui-prototype.md) untuk cakupan aktual dan QA.
+The Kanban Board serves as the primary project view. Each card is a task, with details, chat, changes, and context in a side drawer. The orchestrator prepares backlog drafts for review; manual, plan-and-approve, and automatic workflows share the same underlying engine and permission model. Handoff to another account remains an explicit user choice.
 
-## Masalah dan pengguna
+An initial UI prototype was built to evaluate these flows with demo data. That prototype did not access CLI SQLite storage or launch agents, and the three workflow modes were not yet live-executed. See [ui-prototype.md](ui-prototype.md) for actual service integration and QA scope.
 
-Developer macOS yang memiliki akun personal/work atau project client berbeda ingin dua agent Antigravity berjalan bersamaan tanpa logout/login berulang. Akun dipilih secara eksplisit oleh pengguna, dan identitas harus dapat diverifikasi sebelum menjalankan task.
+## Problem and users
 
-## Sasaran
+macOS developers holding separate personal and work accounts—or multiple client projects—want two Antigravity agents running concurrently without repeated sign-outs and sign-ins. Accounts must be chosen explicitly by the user, and account identity must be verifiable before running tasks.
 
-- Dua akun sah, dua sesi simultan, workspace terpisah, resume setelah restart.
-- Pengelola lokal ringan berbasis Node.js/TypeScript dan SQLite metadata.
-- Terminal, permission prompt dan interaksi agent tetap di cmux/agy resmi.
-- Pengguna dapat melihat akun yang dipilih, status belum diverifikasi, status proses, dan alasan task gagal.
+## Goals
 
-## Cakupan MVP setelah gate
+- Two legitimate accounts, two simultaneous sessions, separate workspaces, and resume after restart.
+- Lightweight local manager built on Node.js/TypeScript and SQLite metadata.
+- Terminals, permission prompts, and agent interactions remain inside official cmux/`agy` surfaces.
+- Users can clearly see the selected account, unverified status, process status, and why a task failed.
 
-CLI untuk profile registration, login handoff resmi, start/list/focus/stop sesi, dispatch prompt ke akun pilihan, dan resume conversation terikat profil. Local status view sederhana hanya setelah core stabil. Account identity dari adapter/provider resmi atau observasi yang jelas sumbernya; label profile tidak diperlakukan sebagai identitas terautentikasi.
+## MVP scope (gated by authentication verification)
 
-Di luar cakupan: terminal emulator, IDE, inference proxy, cloud synchronization, token vault buatan sendiri, auto-rotation berdasarkan kuota, quota scraping dan private API. Tidak menjanjikan dukungan akun personal paralel sebelum diuji.
+CLI support for profile registration, official login handoff, start/list/focus/stop session management, prompt dispatch to a selected account, and profile-bound conversation resume. A simple local status view follows only after the core stabilizes. Account identity comes from official adapters/providers or clearly sourced observations; profile labels are never treated as authenticated identities.
+
+Out of scope: building a custom terminal emulator, IDE, inference proxy, cloud sync, custom token vault, quota-based auto-rotation, quota scraping, or private APIs. Parallel personal-account support is not promised until verified.
 
 ## Acceptance criteria
 
-1. Seluruh case autentikasi di protokol dua akun PASS pada versi terpin.
-2. Dispatch A tidak masuk sesi B; resume yang salah ditolak sebelum eksekusi.
-3. Status launching/running/waiting-user/exited/failed/unknown dibedakan; terminal text tidak dianggap API status yang andal.
-4. Limit hanya menghentikan/mengantrikan akun terkait. Tidak memilih akun lain otomatis.
-5. DB dan log aplikasi tidak memuat raw credential, authorization code atau OAuth URL.
-6. Hanya sesi milik AgentDeck yang dapat dihentikan, berbasis reference terverifikasi.
-7. Target awal overhead manager idle RSS <100 MiB, CPU idle <1%, concurrency default dua. Ini target, belum hasil ukur. Anggaran keseluruhan dua agent ditetapkan setelah PoC di RAM 16 GB; memory pressure harus tetap terkendali.
+1. All authentication cases in the two-account protocol PASS on the pinned versions.
+2. Dispatches for A never enter session B; mismatched resumes are rejected before execution.
+3. States `launching`, `running`, `waiting-user`, `exited`, `failed`, and `unknown` are cleanly distinguished; terminal text is never treated as a reliable API status.
+4. Rate limits only pause or queue the affected account—never auto-select another account.
+5. Application DB and logs never store raw credentials, authorization codes, or OAuth URLs.
+6. Only sessions owned by AgentDeck can be stopped, based on verified references.
+7. Initial overhead target: idle manager RSS <100 MiB, idle CPU <1%, default concurrency of 2 (targets, not measured benchmarks; full two-agent budget calibrated after PoC on 16 GiB RAM so memory pressure stays controlled).
 
 ## User flow
 
-Daftarkan profil → login di aplikasi resmi → verifikasi identitas → pilih profil dan workspace → mulai sesi cmux → lihat izin/hasil di terminal → fokus atau stop. Jika identitas ambigu, dispatch ditolak sampai diverifikasi. Tidak ada login ulang tersembunyi.
+Register profile → sign in via official app → verify identity → select profile and workspace → start cmux session → inspect permissions/output in terminal → focus or stop. If identity is ambiguous, dispatch is refused until verified. No hidden re-logins.
 
-## Risiko produk
+## Product risks
 
-Global keyring collision adalah risiko kelayakan utama. Jika tidak ada mekanisme independen yang resmi atau terbukti stabil, hentikan MVP multi-account pada macOS user tunggal dan dokumentasikan alternatif (user OS terpisah atau enterprise ADC) beserta perubahan UX/billing. Jangan mengubah tujuan diam-diam menjadi account switcher.
+Global keyring collision is the primary feasibility risk. If no official or provably stable independent mechanism exists, stop the single-user macOS multi-account MVP and document alternatives (separate OS users or enterprise ADC) along with UX/billing implications. Never silently pivot into an account switcher.

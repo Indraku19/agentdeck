@@ -1,53 +1,53 @@
-# PoC dua akun — protokol dan acceptance gate
+# Two-account PoC — protocol and acceptance gate
 
-Status 26 November 2026: **PARTIAL / UNVERIFIED**. Login A dan short restart tanpa popup teramati/dikonfirmasi; pengguna melaporkan tiga terminal berakun berbeda. Refresh dan independensi backend belum diuji. Atas arahan pengguna, uji berikutnya manual memakai [panduan ini](../manual-testing.md); unit tests bukan bukti isolasi autentikasi. Lihat [live-test.md](live-test.md).
+Status as of November 26, 2026: **PARTIAL / UNVERIFIED**. Login A and a popup-free short restart were observed/confirmed; the user reported three terminals running different accounts. Token refresh and backend independence remain untested. Under user direction, subsequent checks are run manually using [this guide](../manual-testing.md); unit tests are not proof of authentication isolation. See [live-test.md](live-test.md).
 
-## Prasyarat
+## Prerequisites
 
-- cmux macOS terpasang dan berjalan; CLI `cmux ping` berhasil. Periksa versi dan capability terhadap kontrak source yang dipin.
-- `agy --version` dan `agy --help` direkam; versi saat audit 1.5.14 ARM64.
-- Dua akun uji sah A dan B; pengguna menyelesaikan browser OAuth sendiri. Gunakan akun uji dan sebaiknya macOS user uji terpisah agar sesi utama tidak terganggu.
-- Boleh mengonsumsi permintaan model minimal untuk uji. Tidak ada pengalihan akun saat limit tercapai.
-- Jangan menyalin token host, mengubah Keychain search list, menjalankan `agm switch`, atau menggunakan `/logout` sebelum dampak global diketahui.
+- `cmux` for macOS installed and running; `cmux ping` succeeds. Verify version and capabilities against pinned source contracts.
+- `agy --version` and `agy --help` recorded; audited baseline was 1.5.14 ARM64.
+- Two legitimate test accounts A and B; the user completes browser OAuth directly. Use test accounts—and ideally a separate macOS test user—so your primary session stays unaffected.
+- Minimal model requests are acceptable for testing. Never rotate accounts when rate limits are reached.
+- Never copy host tokens, modify Keychain search lists, run `agm switch`, or invoke `/logout` before global side effects are understood.
 
-## Hipotesis
+## Hypotheses
 
-H1: proses baru dengan HOME/GEMINI_HOME terpisah mendapatkan identitas terpisah. H1 dapat gagal karena Keychain dibagikan ke semua proses pengguna macOS yang sama. XDG dan HOME hanya kandidat pemisahan file, bukan sandbox keamanan.
+H1: A new process with isolated `HOME`/`GEMINI_HOME` obtains an isolated identity. H1 may fail because macOS Keychain is shared across all processes under the same macOS user. `XDG` and `HOME` are file-separation candidates only, not a security sandbox.
 
-H2: SDK/ADC enterprise mendukung pemilihan kredensial per proses. Ini jalur riset alternatif yang mengubah entitlement/billing; belum dibuktikan pada build ini dan bukan pengganti otomatis subscription personal.
+H2: Enterprise SDK/ADC supports per-process credential selection. This is an alternative research track with different entitlement and billing semantics; unverified in this build and not an automatic drop-in for personal subscriptions.
 
-Variabel `ANTIGRAVITY_CREDENTIAL_SCOPE` ditemukan sebagai string binary, tetapi semantik, namespace Keychain, dan dukungan resminya belum diketahui. Jangan mengaktifkannya sebagai kontrak produk. Memalsukan SSH atau menonaktifkan DBus tidak membuktikan isolasi Keychain macOS.
+The environment variable `ANTIGRAVITY_CREDENTIAL_SCOPE` appeared as a binary string, but its semantics, Keychain namespace, and official support remain unknown. Do not enable it as a product contract. Spoofing SSH or disabling DBus does not prove macOS Keychain isolation.
 
-## Langkah
+## Steps
 
-1. Jalankan doctor, prepare, plan dari README. Pastikan profil A/B kosong pada uji pertama dan workspace scratch berbeda. Catat versi OS, agy, cmux dan hash binary.
-2. Simpan baseline identitas sesi host **secara manual**, tanpa ekspor token atau screenshot email ke repository. Jika memakai macOS user uji, baseline host bisa tidak ada.
-3. Buka kandidat A melalui cmux. Selesaikan login resmi. Amati identitas dari header/account UI resmi, bukan jawaban model atau file token. Catat hanya `A` sebagai alias. Jika A masuk otomatis ke akun host, tandai collision dan hentikan login B sampai lingkungan uji aman.
-4. Buka B saat A tetap hidup. Login sebagai akun berbeda. Jika B langsung memakai A, atau login B mengubah identitas A/host: hasil **FAIL**. Jangan menulis ulang token global untuk membuat tampilan seolah terisolasi.
-5. Verifikasi identitas A dan B kembali dari UI resmi, lalu jalankan prompt nonmutasi `Reply exactly A_READY` dan `Reply exactly B_READY` secara bersamaan. Respons marker hanya membuktikan dispatch, **bukan identitas**. Catat start/end monotonic/wall-clock agar overlap terbukti.
-6. Tutup lalu buka ulang proses A, kemudian B. Periksa identitas dan conversation ID masing-masing; resume hanya conversation milik profil itu. Hindari `--continue` lintas profil. Pastikan host tetap sama.
-7. Uji refresh setelah masa berlaku sesi/access token terlewati secara alami; jangan membaca atau mengedit token. Periksa kembali identitas A/B dan lakukan permintaan ringan. Jika masa refresh tidak diketahui, status refresh tetap `NOT TESTED`, bukan PASS.
-8. Uji putus jaringan, reconnect, terminate A saat B aktif. Verifikasi B tetap berjalan. Revocation/logout hanya di lingkungan uji disposable setelah perilaku global jelas; cek B/host tidak ikut keluar.
-9. Ukur RSS seluruh process tree (termasuk shared backend), CPU idle dan peak, waktu startup serta memory pressure/swap saat dua sesi aktif. Tidak boleh menjumlahkan shared process dua kali.
-10. Simpan bukti terstruktur berupa versi, alias, case ID, timestamp, expected/observed, observer, backend/session reference dan hasil. Jangan simpan email, browser authorization URL/code, prompt sensitif, terminal dump, refresh/access token, atau raw credential file.
+1. Run `doctor`, `prepare`, and `plan` per README. Ensure profiles A and B start empty on the first run with separate scratch workspaces. Record OS, `agy`, and `cmux` versions and binary hashes.
+2. Save a baseline of the host session identity **manually**, without exporting tokens or committing email screenshots to the repository. On a dedicated macOS test user, the host baseline may be absent.
+3. Open candidate A inside `cmux`. Complete official sign-in. Observe identity from the official UI/account header rather than model replies or token files. Record only alias `A`. If A signs into the host account automatically, record a collision and stop before testing B until the test environment is safe.
+4. Open B while A remains alive. Sign in with a different account. If B immediately reuses A, or logging into B changes A's or the host's identity: result **FAIL**. Never overwrite global tokens to simulate isolation.
+5. Re-verify both A and B identities from the official UI, then run non-mutating prompts `Reply exactly A_READY` and `Reply exactly B_READY` concurrently. Marker replies prove dispatch only, **not identity**. Record monotonic/wall-clock start and end timestamps to prove real overlap.
+6. Close and reopen process A, then process B. Inspect each identity and conversation ID; resume only the conversation belonging to that profile. Avoid cross-profile `--continue`. Confirm the host session remains unchanged.
+7. Test token refresh after natural session/access-token expiration without reading or editing token files. Re-verify A/B identities and run a lightweight request. If refresh windows are unknown, status remains `NOT TESTED`, not `PASS`.
+8. Test network disconnect, reconnect, and terminating A while B stays active. Verify B keeps running. Perform revocation/logout only in disposable test environments once global impact is clear; verify B and host remain signed in.
+9. Measure RSS across the entire process tree (including shared backends), idle and peak CPU, startup latency, and memory pressure/swap with two active sessions. Never double-count shared backend processes.
+10. Store structured evidence containing versions, aliases, case IDs, timestamps, expected/observed outcomes, observer, backend/session references, and results. Never store emails, browser authorization URLs/codes, sensitive prompts, terminal dumps, refresh/access tokens, or raw credential files.
 
-## Matriks hasil saat ini
+## Current result matrix
 
-| Case | Hasil | Bukti |
+| Case | Result | Evidence |
 |---|---|---|
-| Node/agy ARM64 | PASS lokal | doctor + `file agy`; lihat environment.json |
-| Direktori A/B berbeda, mode 0700 | PASS lokal | automated tests + prepare |
-| Environment host credential/LS tidak diwariskan | PASS kontrak | allowlist environment tests |
-| Shell escaping | PASS kontrak | nilai berisi quote, substitution dan backtick tetap literal |
-| cmux launch/socket | PARTIAL | app ARM64 terpasang, CLI resmi A diluncurkan melalui UI; socket eksternal dibatasi default |
-| Dua login / identitas resmi berbeda | PARTIAL | A teramati; pengguna melaporkan tiga akun berbeda; mapping backend belum diverifikasi |
-| Dispatch nyata overlap | NOT RUN | bergantung login dan cmux |
-| Restart / resume isolation | PARTIAL | A restart langsung login; B dan conversation resume belum diuji |
-| Refresh / revoke isolation | NOT RUN | sesi belum diuji melewati refresh alami |
-| RSS / CPU dua agent | NOT RUN | belum ada pengukuran terkontrol pada dua profil terpetakan |
+| Node/`agy` ARM64 | Local PASS | `doctor` + `file agy`; see `environment.json` |
+| Separate A/B directories, mode `0700` | Local PASS | Automated tests + `prepare` |
+| Host credentials/LS env excluded | Contract PASS | Environment allowlist tests |
+| Shell escaping | Contract PASS | Quotes, substitutions, and backticks remain literal |
+| `cmux` launch/socket | PARTIAL | ARM64 app installed, official CLI A launched via UI; external socket restricted by default |
+| Two distinct logins / official identities | PARTIAL | A observed; user reported three distinct accounts; backend mapping unverified |
+| Real overlapping dispatch | NOT RUN | Depends on live login and `cmux` |
+| Restart / resume isolation | PARTIAL | A restarted logged-in; B and conversation resume untested |
+| Refresh / revoke isolation | NOT RUN | Sessions not tested past natural refresh window |
+| Two-agent RSS / CPU | NOT RUN | No controlled measurements on two mapped profiles |
 
-## Keputusan gate
+## Gate decision
 
-GO hanya jika identitas berbeda tetap benar setelah login B, parallel prompt, restart/resume, refresh, serta host tidak berubah; cmux berjalan dan resource budget terukur. FAIL pada collision identitas. UNKNOWN jika bukti kurang. Keputusan sekarang **UNKNOWN / HOLD MVP**.
+`GO` only if distinct identities hold after B login, parallel prompts, restart/resume, and refresh, with the host untouched, `cmux` running, and resource budgets measured. `FAIL` on any identity collision. `UNKNOWN` when evidence is incomplete. Current decision: **UNKNOWN / HOLD MVP**.
 
-Cleanup: keluar dari proses uji di cmux. Hapus direktori `.agentdeck` hanya jika semua proses uji berhenti dan pengguna tidak membutuhkan conversation. Penghapusan file tidak membuktikan token Keychain telah dicabut; revocation dilakukan melalui mekanisme resmi pada akun uji.
+Cleanup: exit test processes inside `cmux`. Delete `.agentdeck` only after all test processes have stopped and conversations are no longer needed. Deleting local files does not prove Keychain tokens were revoked; revoke tokens through the provider's official account mechanisms.
