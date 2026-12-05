@@ -1,3 +1,4 @@
+import type { WorkflowOperation } from '../../shared/types/commands.ts';
 import { captureArtifacts, inspectArtifacts, readArtifact } from '../runtime/artifacts.ts';
 import { generalRoom, generalRoomId, projectRooms } from '../../shared/domain/rooms.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -69,7 +70,7 @@ export class WorkspaceStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE;');
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    if (version > 6) {
+    if (version > 7) {
       this.db.close();
       throw new DeckError('DB_VERSION', 'Workspace schema is newer than this service.');
     }
@@ -177,6 +178,21 @@ export class WorkspaceStore {
         CREATE INDEX room_history ON workspace_room_messages(project_id,room_id,position);
         PRAGMA user_version=6;
         COMMIT;`);
+    }
+
+    const workflowVersion = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    if (workflowVersion === 6) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE workflow_operations(id TEXT PRIMARY KEY,subject_id TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL);
+        CREATE TABLE workflow_checkpoints(thread_id TEXT NOT NULL,namespace TEXT NOT NULL,checkpoint_id TEXT NOT NULL,parent_id TEXT,checkpoint TEXT NOT NULL,metadata TEXT NOT NULL,PRIMARY KEY(thread_id,namespace,checkpoint_id));
+        CREATE TABLE workflow_checkpoint_writes(thread_id TEXT NOT NULL,namespace TEXT NOT NULL,checkpoint_id TEXT NOT NULL,task_id TEXT NOT NULL,task_path TEXT NOT NULL,idx INTEGER NOT NULL,channel TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(thread_id,namespace,checkpoint_id,task_id,idx));
+        PRAGMA user_version=7;
+        COMMIT;`);
+    }
+    for (const row of this.db.prepare("SELECT data FROM workflow_operations WHERE state='started'").all() as { data: string }[]) {
+      const operation = JSON.parse(row.data) as WorkflowOperation;
+      operation.state = 'attention';
+      this.db.prepare("UPDATE workflow_operations SET state='attention',data=? WHERE id=?").run(JSON.stringify(operation), operation.id);
     }
 
     // Reconcile stale running check runs from previous service process.
@@ -574,7 +590,7 @@ export class WorkspaceStore {
         prepareProfile(this.root, effects.createdProfileId);
       }
       if (effects.reset) {
-        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs; DELETE FROM workspace_room_messages;');
+        this.db.exec('DELETE FROM workspace_dispatches; DELETE FROM workspace_context_packets; DELETE FROM workspace_messages; DELETE FROM workspace_check_runs; DELETE FROM workspace_room_messages; DELETE FROM workflow_operations; DELETE FROM workflow_checkpoint_writes; DELETE FROM workflow_checkpoints;');
       }
       this.write(state, current.version + 1);
       for (const packet of effects.contexts) {
@@ -1010,6 +1026,23 @@ export class WorkspaceStore {
       this.db.exec('COMMIT');
       return snap.version + 1;
     } catch (error) { try { this.db.exec('ROLLBACK'); } catch {} throw error; }
+  }
+
+  beginOperation(input: Pick<WorkflowOperation, 'id' | 'kind' | 'subjectId' | 'accountId'>): WorkflowOperation {
+    const operation: WorkflowOperation = { ...input, state: 'started', createdAt: new Date().toISOString() };
+    const result = this.db.prepare('INSERT INTO workflow_operations(id,subject_id,state,data) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING').run(operation.id, operation.subjectId, operation.state, JSON.stringify(operation));
+    if (!result.changes) throw new DeckError('OPERATION_RECORDED', 'This operation already has execution evidence. Inspect its outcome before issuing replacement work.');
+    return operation;
+  }
+  finishOperation(id: string, state: Exclude<WorkflowOperation['state'], 'started'>) {
+    const row = this.db.prepare("SELECT data FROM workflow_operations WHERE id=? AND state='started'").get(id) as { data: string } | undefined;
+    if (!row) return;
+    const operation: WorkflowOperation = { ...JSON.parse(row.data), state, finishedAt: new Date().toISOString() };
+    this.db.prepare("UPDATE workflow_operations SET state=?,data=? WHERE id=? AND state='started'").run(state, JSON.stringify(operation), id);
+  }
+  operations(subjectId?: string): WorkflowOperation[] {
+    const rows = (subjectId === undefined ? this.db.prepare('SELECT data FROM workflow_operations ORDER BY rowid DESC LIMIT 200').all() : this.db.prepare('SELECT data FROM workflow_operations WHERE subject_id=? ORDER BY rowid DESC LIMIT 200').all(subjectId)) as { data: string }[];
+    return rows.map(row => JSON.parse(row.data));
   }
 
   taskChecks(taskId: string): CheckRun[] {

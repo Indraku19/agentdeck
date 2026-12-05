@@ -1,3 +1,4 @@
+import { ExecutionService } from './execution-service.ts';
 import { artifactWorkspace, inspectArtifacts } from './artifacts.ts';
 import { generalRoomId } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
@@ -58,6 +59,7 @@ export class WorkspaceRuntime {
   private readonly loginManager: OfficialLoginManager;
   private readonly checkRunner: CheckRunner;
   private readonly room: GroupRoomCoordinator;
+  private readonly execution: ExecutionService;
   private readonly autonomy: AutonomyCoordinator;
   private readonly interruptedTasks = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
@@ -90,6 +92,7 @@ export class WorkspaceRuntime {
     this.store = options.store;
     this.lastMaxConcurrency = getMaxConcurrency(this.store.snapshot().state);
     this.adapter = options.adapter;
+    this.execution = new ExecutionService(this.store, this.adapter);
     this.agyPath = options.agyPath;
     this.claudePath = options.claudePath;
     this.codexPath = options.codexPath;
@@ -121,6 +124,7 @@ export class WorkspaceRuntime {
     this.room = new GroupRoomCoordinator({
       store: this.store,
       adapter: this.adapter,
+      execution: this.execution,
       getProviderCapabilities: () => this.getProviderCapabilities(),
       getActiveTaskRunsCount: () => this.activeRuns.size,
       isAccountBusyInTaskRun: (accountId) =>
@@ -701,7 +705,7 @@ export class WorkspaceRuntime {
     const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${agents.find(a => a.id === m.authorAgentId)?.handle ?? m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
     const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + coordinationPrompt;
     try {
-      record.handle = this.adapter.startTurn({
+      record.handle = this.execution.start({
         runId,
         dispatchId: prepared.dispatch.id,
         taskId: prepared.task.id,
@@ -1321,6 +1325,7 @@ export class WorkspaceRuntime {
     this.loginManager.close();
     this.checkRunner.close();
     this.room.close();
+    this.execution.close();
     for (const timer of this.schedulerTimers.values()) {
       clearTimeout(timer);
     }

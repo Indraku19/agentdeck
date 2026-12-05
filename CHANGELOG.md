@@ -6,6 +6,7 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Shared task/room execution admission with durable provider operation receipts. Previously recorded operations cannot be silently dispatched again; unfinished receipts require inspection after restart.
 - Artifact tasks for repository-free business work, with isolated local directories, immutable file versions, independent review, fresh file verification and authenticated exports. Accepted artifacts are local results, not Git merges or published content.
 - Project Rooms with separate membership, coordinator/reviewer assignments, history, queues, provider working directories, scoped mentions and stop/clear actions; rooms can be created, edited, archived and restored.
 - Custom agent job roles and tags, separate from the system roles that authorize orchestration and review.

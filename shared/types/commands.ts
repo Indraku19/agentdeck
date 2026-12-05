@@ -395,3 +395,13 @@ export type WorkspaceEnvelope = {
   state: import('./workspace.ts').State;
   runtime: RuntimeStatus;
 };
+
+export type WorkflowOperation = {
+  id: string;
+  kind: 'provider' | 'integration' | 'artifact';
+  subjectId: string;
+  accountId?: string;
+  state: 'started' | 'completed' | 'failed' | 'cancelled' | 'attention';
+  createdAt: string;
+  finishedAt?: string;
+};

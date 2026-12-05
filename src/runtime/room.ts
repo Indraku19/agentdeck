@@ -1,3 +1,4 @@
+import { ExecutionService } from './execution-service.ts';
 import { generalRoomId, roomAgents } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
@@ -214,6 +215,7 @@ type ActiveRoomTurnRecord = {
 export class GroupRoomCoordinator {
   private readonly store: WorkspaceStore;
   private readonly adapter: RuntimeAdapter;
+  private readonly execution: ExecutionService;
   private readonly getProviderCapabilities?: () => Record<AccountProvider, ProviderCapability>;
   private readonly getActiveTaskRunsCount: () => number;
   private readonly isAccountBusyInTaskRun: (accountId: string) => boolean;
@@ -235,6 +237,7 @@ export class GroupRoomCoordinator {
   constructor(options: {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
+    execution?: ExecutionService;
     getProviderCapabilities?: () => Record<AccountProvider, ProviderCapability>;
     getActiveTaskRunsCount: () => number;
     isAccountBusyInTaskRun: (accountId: string) => boolean;
@@ -251,6 +254,7 @@ export class GroupRoomCoordinator {
   }) {
     this.store = options.store;
     this.adapter = options.adapter;
+    this.execution = options.execution ?? new ExecutionService(options.store, options.adapter);
     this.getProviderCapabilities = options.getProviderCapabilities;
     this.getActiveTaskRunsCount = options.getActiveTaskRunsCount;
     this.isAccountBusyInTaskRun = options.isAccountBusyInTaskRun;
@@ -566,7 +570,7 @@ export class GroupRoomCoordinator {
       let errorMessage: string | undefined;
 
       try {
-        record.handle = this.adapter.startTurn({
+        record.handle = this.execution.start({
           runId: item.turnId,
           dispatchId: item.turnId,
           taskId: `room:${room.id}`,
