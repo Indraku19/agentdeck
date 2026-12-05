@@ -1,5 +1,7 @@
 # Testing AgentDeck
 
+Artifact regressions: `node --test test/runtime/artifact-tasks.test.ts` covers all three project modes, PM delegation without repositories, exact-version independent review, tamper/link rejection, idempotency and persistence. Browser fixtures use `test/ui/serve.ts` with a temporary workspace and a provider adapter that refuses live execution; after `npm run build`, run `test/ui/rooms.py` and `test/ui/artifacts.py` against its loopback port 5186 with Python Playwright.
+
 ## Automated checks
 
 Use Node.js 24+ and install the locked dependencies:

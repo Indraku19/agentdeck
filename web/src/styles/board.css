@@ -664,3 +664,8 @@
   padding-top: 6px;
 }
 
+
+.artifact-results { display: grid; gap: 16px; }
+.artifact-version { padding: 16px; border: 1px solid var(--border-default); border-radius: var(--radius-md); display: grid; gap: 8px; }
+.artifact-results .page-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.artifact-version .file-row { justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }

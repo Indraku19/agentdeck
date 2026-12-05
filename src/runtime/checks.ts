@@ -61,6 +61,7 @@ export class CheckRunner {
   private readonly maxOutputChars: number;
   private readonly active = new Map<string, ActiveCheckRecord>();
   private closed = false;
+  private readonly validations = new Map<string, { summary: ActiveCheckSummary; cancelled: boolean }>();
 
   constructor(options?: { timeoutMs?: number; maxOutputChars?: number }) {
     this.timeoutMs = options?.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
@@ -85,7 +86,7 @@ export class CheckRunner {
   }
 
   activeSummaries(): ActiveCheckSummary[] {
-    return Array.from(this.active.values()).map((entry) => ({ ...entry.summary }));
+    return [...this.active.values(), ...this.validations.values()].map(entry => ({ ...entry.summary }));
   }
 
   startCheck(input: {
@@ -96,10 +97,10 @@ export class CheckRunner {
     cwd: string;
     onComplete: (result: CheckCompletionResult) => void;
   }): CheckRun {
-    if (this.active.size >= MAX_CONCURRENT_CHECKS) {
+    if (this.active.size + this.validations.size >= MAX_CONCURRENT_CHECKS) {
       throw new DeckError('CHECK_CAPACITY', `Both check slots (${MAX_CONCURRENT_CHECKS}/${MAX_CONCURRENT_CHECKS}) are busy. Wait for a check to finish or stop one first.`);
     }
-    for (const running of this.active.values()) {
+    for (const running of [...this.active.values(), ...this.validations.values()]) {
       if (running.summary.taskId === input.taskId) {
         throw new DeckError('CHECK_BUSY', 'A check is already running for this task.');
       }
@@ -226,7 +227,25 @@ export class CheckRunner {
     };
   }
 
+  startValidation(input: { taskId: string; projectId: string; repo: string; cwd: string; validate: () => string; onComplete: (result: CheckCompletionResult) => void }): CheckRun {
+    if (this.active.size + this.validations.size >= MAX_CONCURRENT_CHECKS) throw new DeckError('CHECK_CAPACITY', 'Wait for a check slot.');
+    if (this.activeSummaries().some(c => c.taskId === input.taskId)) throw new DeckError('CHECK_BUSY', 'A check is already running for this task.');
+    const id = randomUUID(), startedAt = new Date().toISOString(), start = Date.now();
+    const record = { summary: { checkId: id, taskId: input.taskId, projectId: input.projectId, repo: input.repo, cwd: input.cwd, command: 'Validate artifact files', startedAt }, cancelled: false };
+    this.validations.set(id, record);
+    queueMicrotask(() => {
+      this.validations.delete(id);
+      if (this.closed) return;
+      let outputPreview = '', status: 'passed' | 'failed' | 'cancelled' = record.cancelled ? 'cancelled' : 'passed';
+      if (!record.cancelled) try { outputPreview = input.validate(); } catch (error) { status = 'failed'; outputPreview = error instanceof Error ? error.message : 'Artifact validation failed.'; }
+      input.onComplete({ checkId: id, taskId: input.taskId, status, exitCode: status === 'passed' ? 0 : 1, durationMs: Date.now() - start, outputPreview, truncated: false, finishedAt: new Date().toISOString() });
+    });
+    return { id, taskId: input.taskId, projectId: input.projectId, repo: input.repo, cwd: input.cwd, command: record.summary.command, status: 'running', exitCode: null, durationMs: null, outputPreview: '', truncated: false, startedAt };
+  }
+
   stopCheck(checkId: string): { stopped: boolean; checkId: string } {
+    const validation = this.validations.get(checkId);
+    if (validation) { validation.cancelled = true; return { stopped: true, checkId }; }
     const record = this.active.get(checkId);
     if (!record) {
       throw new DeckError('CHECK_NOT_FOUND', 'Active check run not found.');
@@ -253,5 +272,6 @@ export class CheckRunner {
       this.killRecord(record, 'SIGKILL');
     }
     this.active.clear();
+    this.validations.clear();
   }
 }

@@ -104,7 +104,7 @@ function parseWorkflowMode(value: unknown): WorkflowMode {
   return value as WorkflowMode;
 }
 function parseRepositories(value: unknown): ProjectRepoInput[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 12) invalid('Provide 1–12 repositories.');
+  if (!Array.isArray(value) || value.length > 12) invalid('Provide up to 12 repositories.');
   const seen = new Set<string>();
   return value.map(item => {
     const r = object(item);
@@ -584,11 +584,17 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     case 'workflow.mode.set':
       keys(data, ['type', 'projectId', 'mode']);
       return { type, projectId: projectId(data.projectId), mode: parseWorkflowMode(data.mode) };
+    case 'artifact.submit':
+      keys(data, ['type', 'taskId']);
+      return { type, taskId: text(data.taskId, 80) };
     case 'task.create': {
-      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId']);
+      if (data.kind !== undefined && data.kind !== 'coding' && data.kind !== 'artifact') invalid('Unknown task kind.');
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId', 'kind', 'reviewerAgentId']);
       return {
         type,
         project: projectId(data.project),
+        ...(data.kind !== undefined ? { kind: data.kind as 'coding' | 'artifact' } : {}),
+        ...(data.reviewerAgentId !== undefined ? { reviewerAgentId: parseAgentId(data.reviewerAgentId)! } : {}),
         ...(data.roomId !== undefined ? { roomId: roomId(data.roomId) } : {}),
         title: text(data.title, 160),
         repo: repoName(data.repo),

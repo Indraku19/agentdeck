@@ -1,3 +1,4 @@
+import { ArtifactResults } from "./ArtifactResults";
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 import {
@@ -197,11 +198,12 @@ export function TaskDrawer({
         <h2>{current.title}</h2>
         <div className={`task-signal ${signal.tone}`}><strong>{signal.title}</strong><p>{signal.detail}</p></div>
         <div className="task-repo">
+          {current.kind === "artifact" ? <span>Local artifact files · independent review required</span> : <>
           <FolderGit2 size={13} />
           {current.repo}
           <span>·</span>
           <GitBranch size={13} />
-          agentdeck/{current.id.toLowerCase()}
+          agentdeck/{current.id.toLowerCase()}</> }
         </div>
       </div>
       <div className="task-tabs" role="tablist" aria-label="Task details">
@@ -238,7 +240,7 @@ export function TaskDrawer({
               }
             }}
           >
-            {t}
+            {t === "Changes" && current.kind === "artifact" ? "Artifacts" : t}
             {t === "Conversation" && current.messages.length > 0 && (
               <span>{current.messages.length}</span>
             )}
@@ -625,7 +627,7 @@ export function TaskDrawer({
         )}
         {tab === "Changes" && (
           <>
-            {changesLoading ? (
+            {current.kind === 'artifact' ? <ArtifactResults task={current} saving={saving} onExecute={onExecute} /> : changesLoading ? (
               <div className="notice">
                 <LoaderCircle size={17} className="spin" />
                 <p>Inspecting isolated worktree changes…</p>
@@ -712,7 +714,7 @@ export function TaskDrawer({
               const hasCwd = Boolean(current.worktree?.path || linkedRepo?.path);
               return (
                 <>
-                  {hasCwd ? (
+                  {current.kind === 'artifact' ? <p className="muted-sm">File integrity checks run on submission and after independent approval.</p> : hasCwd ? (
                     <form
                       className="check-runner-box"
                       onSubmit={async (e) => {
@@ -862,7 +864,7 @@ export function TaskDrawer({
                   Context · rev. {current.contextRevision}
                 </strong>
                 <p>
-                  {projectIndex?.sourceStatus === "indexed-repository"
+                  {current.kind === "artifact" ? `${currentProject.name} project context` : projectIndex?.sourceStatus === "indexed-repository"
                     ? `${currentProject.name} indexed repositories`
                     : `${currentProject.name} sample fixture`}
                 </p>
@@ -877,7 +879,7 @@ export function TaskDrawer({
               </div>
             )}
             <h3>
-              {projectIndex?.sourceStatus === "indexed-repository"
+              {current.kind === "artifact" ? "Project context" : projectIndex?.sourceStatus === "indexed-repository"
                 ? "Indexed repositories"
                 : "Sample sources"}
             </h3>
@@ -887,7 +889,7 @@ export function TaskDrawer({
                 <p>Loading repository context index…</p>
               </div>
             )}
-            {projectIndex?.sourceStatus === "indexed-repository"
+            {current.kind === "artifact" ? <p>{currentProject.context?.brief ?? currentProject.description}</p> : projectIndex?.sourceStatus === "indexed-repository"
               ? projectIndex.repositories.map((repo) => (
                   <div className="context-source" key={repo.repo}>
                     <FolderGit2 size={15} />

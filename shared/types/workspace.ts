@@ -200,6 +200,8 @@ export type TaskAutomation = {
 };
 
 export type Task = {
+  kind?: 'coding' | 'artifact';
+  artifacts?: Artifact[];
   id: string;
   project: string;
   roomId?: string;
@@ -220,6 +222,18 @@ export type Task = {
   worktree?: TaskWorktree;
   conversationId?: string;
   automation?: TaskAutomation;
+};
+
+export type Artifact = {
+  id: string;
+  taskId: string;
+  version: number;
+  generation: number;
+  authorAgentId: string;
+  digest: string;
+  files: { path: string; sha256: string; bytes: number }[];
+  createdAt: string;
+  review?: { reviewerAgentId: string; approvedAt: string; digest: string };
 };
 
 export type Activity = {

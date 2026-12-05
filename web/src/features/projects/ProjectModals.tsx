@@ -158,6 +158,7 @@ export function ProjectModals({
               ))}
             </select>
           </label>
+          <label className="checkbox-label"><input type="checkbox" checked={newProjectRepos.length === 0} onChange={e => onSetNewProjectRepos(() => e.target.checked ? [] : [{ name: 'app', path: '', checkCommand: '' }])} />No repositories — use artifact tasks for business work</label>
           <div className="repo-inputs">
             <div className="brief-heading">
               <h3>Repositories</h3>
@@ -223,7 +224,7 @@ export function ProjectModals({
                     )
                   }
                 />
-                {newProjectRepos.length > 1 && (
+                {newProjectRepos.length > 0 && (
                   <button
                     type="button"
                     className="icon-button"
@@ -273,7 +274,6 @@ export function ProjectModals({
                 checkCommand: r.checkCommand.trim() || null,
               }))
               .filter((r) => r.name);
-            if (!repos.length) return;
             const res = await onExecute({
               type: "project.update",
               projectId: project.id,
@@ -391,7 +391,7 @@ export function ProjectModals({
                     )
                   }
                 />
-                {editProjectRepos.length > 1 && (
+                {editProjectRepos.length > 0 && (
                   <button
                     type="button"
                     className="icon-button"

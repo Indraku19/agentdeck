@@ -1,7 +1,7 @@
 import { generalRoom, generalRoomId } from '../../shared/domain/rooms.ts';
 import { randomUUID } from 'node:crypto';
 import { buildDefaultAgentsForAccounts, getMaxConcurrency, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
-import type { AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
+import type { Artifact, AccountProfile, Project, Repository, State, Task, TaskWorktree, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { ContextPacket, Dispatch, IndexedRepoSummary, ProjectRepoInput, WorkspaceCommand } from '../../shared/types/commands.ts';
 import { DeckError } from '../core/errors.ts';
 
@@ -15,6 +15,7 @@ export type Effects = {
 export type RuntimeContext = {
   validatedRepos?: Map<string, { repoRoot: string; defaultBranch: string }>;
   indexedSources?: IndexedRepoSummary[];
+  artifact?: Artifact;
   worktree?: TaskWorktree;
   worktreeRemoved?: boolean;
 };
@@ -29,7 +30,7 @@ export function buildContext(state: State, task: Task, indexedSources?: IndexedR
     project: p.id,
     taskId: task.id,
     revision: state.contextRevisions[p.id],
-    sourceStatus: hasIndexed ? 'indexed-repository' : 'sample-fixture',
+    sourceStatus: task.kind === 'artifact' ? 'project-context' : hasIndexed ? 'indexed-repository' : 'sample-fixture',
     brief: ctx.brief,
     repositories: [...p.repos],
     ...(hasIndexed ? { indexedSources } : {}),
@@ -499,7 +500,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const proj = requireProject(command.projectId);
       if (command.repositories) {
         const nextNames = new Set(command.repositories.map(r => r.name));
-        if (state.tasks.some(t => t.project === proj.id && !nextNames.has(t.repo))) {
+        if (state.tasks.some(t => t.project === proj.id && t.kind !== 'artifact' && !nextNames.has(t.repo))) {
           throw new DeckError('REPO_IN_USE', 'Cannot remove a repository that still has tasks assigned to it.');
         }
         const repositories = buildRepositories(command.repositories, runtimeContext?.validatedRepos);
@@ -539,7 +540,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
     }
     case 'task.create': {
       const proj = requireProject(command.project);
-      requireRepoInProject(proj, command.repo);
+      if (command.kind !== 'artifact') requireRepoInProject(proj, command.repo);
       let resolvedAccount = command.account;
       let resolvedAgentId: string | null | undefined;
       if (command.agentId !== undefined) {
@@ -552,7 +553,8 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         }
       }
       if (resolvedAccount !== null) requireAccount(resolvedAccount);
-      const task = newTask(command.project, command.title, command.repo, resolvedAccount);
+      const task = newTask(command.project, command.title, command.kind === 'artifact' ? 'artifacts' : command.repo, resolvedAccount);
+      if (command.kind) task.kind = command.kind;
       if (command.roomId) {
         const room = state.rooms.find(r => r.id === command.roomId && r.projectId === proj.id && !r.archived);
         if (!room) throw new DeckError('INVALID_COMMAND', 'Choose an active room in this project.');
@@ -566,13 +568,38 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         }
         task.dependencies = [...command.dependencies];
       }
+      if (task.kind === 'artifact') {
+        const room = state.rooms.find(r => r.id === (task.roomId ?? generalRoomId(proj.id)) && !r.archived);
+        const author = state.agents.find(a => a.id === task.agentId && a.active && ['developer', 'custom'].includes(a.role));
+        const reviewer = state.agents.find(a => a.id === (command.reviewerAgentId ?? room?.reviewerId) && a.active && a.role === 'reviewer');
+        if (!room || !author || !reviewer || author.id === reviewer.id || !room.members.some(m => m.agentId === author.id) || !room.members.some(m => m.agentId === reviewer.id)) throw new DeckError('INVALID_COMMAND', 'Artifact tasks need an assigned author and an independent reviewer from their room.');
+        task.roomId = room.id;
+        task.artifacts = [];
+        task.automation = { developerAgentId: author.id, reviewerAgentId: reviewer.id, generation: 1, round: 0, phase: 'implementing' };
+      }
       state.tasks.push(task);
       activity('Task added to backlog', `${task.id} · ${task.title}`);
+      break;
+    }
+    case 'artifact.submit': {
+      const task = requireTask(command.taskId);
+      if (task.kind !== 'artifact' || !task.automation || !runtimeContext?.artifact || task.agentId !== task.automation.developerAgentId || !['implementing', 'revising'].includes(task.automation.phase)) throw new DeckError('INVALID_COMMAND', 'Only the assigned artifact author can submit current work.');
+      if (task.dependencies.some(id => requireTask(id).status !== 'Done')) throw new DeckError('TRANSITION_REJECTED', 'Complete dependencies before submitting artifacts.');
+      if (task.messages.some(m => ['queued', 'dispatching', 'running'].includes(m.delivery ?? ''))) throw new DeckError('TASK_BUSY', 'Finish or stop the current instruction before submitting artifacts.');
+      const author = task.agentId ? requireAgent(task.agentId) : undefined;
+      if (!author?.active || !['developer', 'custom'].includes(author.role) || author.accountId !== task.account) throw new DeckError('INVALID_COMMAND', 'Artifact submission requires the active assigned author.');
+      const artifact = runtimeContext.artifact;
+      task.artifacts ??= [];
+      if (!task.artifacts.some(a => a.id === artifact.id)) task.artifacts.push(artifact);
+      task.automation = { ...task.automation, phase: 'checking', verdict: undefined, worktreeFingerprint: artifact.digest, summary: 'Artifact files submitted for independent review.' };
+      task.checks = 0; task.blocked = undefined; task.status = 'Review';
+      activity('Artifact submitted', `${task.id} · version ${artifact.version}`);
       break;
     }
     case 'task.update': {
       const task = requireTask(command.taskId);
       const patch = { ...command.patch };
+      if (task.kind === 'artifact' && task.artifacts?.at(-1)?.generation === task.automation?.generation && (patch.description !== undefined || patch.acceptance !== undefined || patch.dependencies !== undefined)) throw new DeckError('REOPEN_REQUIRED', 'Send replacement instructions or reopen the artifact task before changing submitted acceptance criteria.');
       if ('agentId' in patch && patch.agentId !== undefined && patch.agentId !== task.agentId) {
         if (task.status === 'Done') throw new DeckError('REOPEN_REQUIRED', 'Reopen a completed task before changing its assignment.');
         if (task.automation || task.status === 'In progress' || task.messages.length) throw new DeckError('HANDOFF_REQUIRED', 'Use an explicit handoff to change the agent of an active task or conversation.');
@@ -614,6 +641,10 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const task = requireTask(command.taskId);
       if (task.messages.some(m => m.delivery === 'running')) {
         throw new DeckError('TASK_BUSY', 'Stop the running turn before changing this task’s status.');
+      }
+      if (command.status === 'Done' && task.kind === 'artifact') {
+        const artifact = task.artifacts?.at(-1);
+        if (!artifact || artifact.generation !== task.automation?.generation || artifact.review?.digest !== artifact.digest || artifact.review.reviewerAgentId !== task.automation.reviewerAgentId || artifact.authorAgentId === artifact.review.reviewerAgentId) throw new DeckError('TRANSITION_REJECTED', 'Artifact acceptance requires independent review of the current version.');
       }
       const prevStatus = task.status;
       const error = transitionError(task, command.status, state.tasks, getMaxConcurrency(state));
