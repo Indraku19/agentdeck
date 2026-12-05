@@ -38,7 +38,7 @@ export type WorkspaceCommand =
       publishRevision?: boolean;
     }
   | { type: 'plan.approve'; project: string; goal: string; mode: WorkflowMode; drafts: DraftTask[] }
-  | { type: 'preferences.update'; compact?: boolean; notifications?: boolean }
+  | { type: 'preferences.update'; compact?: boolean; notifications?: boolean; maxConcurrency?: number }
   | { type: 'workspace.reset' };
 
 export type IndexedRepoSummary = {
@@ -346,7 +346,7 @@ export type RuntimeStatus = {
   cmuxAvailable: boolean;
   cmuxSocketReachable: boolean;
   providers: Record<AccountProvider, ProviderCapability>;
-  maxConcurrency: 2;
+  maxConcurrency: number;
   activeRuns: ActiveRunSummary[];
   activeChecks: ActiveCheckSummary[];
   activeRoomTurns: ActiveRoomTurnSummary[];

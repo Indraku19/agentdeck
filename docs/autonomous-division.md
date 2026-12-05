@@ -1,6 +1,6 @@
 # Autonomous project division
 
-Select **Automatic** on a project with a clean linked Git repository and a default check command. Keep an active PM/orchestrator, implementation developers, and an independent reviewer. Accounts still obey authentication, quota, one-run-per-account, isolated-worktree, and two-global-slot limits.
+Select **Automatic** on a project with a clean linked Git repository and a default check command. Keep an active PM/orchestrator, implementation developers, and an independent reviewer. Accounts still obey authentication, quota, one-run-per-account, isolated-worktree, and the configured global slot limit (default 2).
 
 Send the desired outcome to the PM in Team room (an unmentioned message targets the PM in Automatic mode). The PM supplies complete task instructions, acceptance criteria, file ownership and dependencies. Its validated plan creates actual Kanban tasks atomically and starts the scheduler. Manual and Plan & approve retain their existing behavior.
 

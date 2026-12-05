@@ -2,6 +2,7 @@ import type { ConnectionState, CommandResult } from "../../api/useWorkspace";
 import type { RuntimeStatus, WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { AgentDeckLogo } from "../../components/common/BrandMark";
 import { PageHeading } from "../../components/common/ui";
+import { DEFAULT_MAX_CONCURRENCY, MAX_CONFIGURABLE_CONCURRENCY } from "../../model";
 
 export function SettingsPage({
   compact,
@@ -100,9 +101,19 @@ export function SettingsPage({
         <div className="settings-row">
           <div>
             <strong>Concurrent agent limit</strong>
-            <p>Shared across planner and workers</p>
+            <p id="concurrency-help">Shared across Board tasks and Team room. One run per account. Lowering this limit lets active runs finish before new work starts.</p>
           </div>
-          <span className="badge neutral">{runtime.maxConcurrency} agents</span>
+          <select
+            aria-label="Concurrent agent limit"
+            aria-describedby="concurrency-help"
+            value={runtime.maxConcurrency}
+            disabled={saving || connection !== "connected"}
+            onChange={(event) => void onExecute({ type: "preferences.update", maxConcurrency: Number(event.target.value) })}
+          >
+            {Array.from({ length: MAX_CONFIGURABLE_CONCURRENCY }, (_, index) => index + 1).map(limit => (
+              <option key={limit} value={limit}>{limit} {limit === 1 ? "slot" : "slots"}{limit === DEFAULT_MAX_CONCURRENCY ? " (default)" : ""}</option>
+            ))}
+          </select>
         </div>
         <div className="settings-row">
           <div>

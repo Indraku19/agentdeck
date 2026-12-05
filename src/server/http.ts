@@ -515,6 +515,7 @@ export function createWorkspaceService(options: {
               }
             }
             runtime.onWorkspaceChanged();
+            snapshot = { ...store.snapshot(), duplicate: false };
           }
           const envelope = { ...snapshot, runtime: runtime.status() };
           json(res, 200, envelope);

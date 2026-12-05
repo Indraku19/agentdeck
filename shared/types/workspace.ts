@@ -216,6 +216,7 @@ export type Activity = {
 };
 
 export type State = {
+  maxConcurrency?: number;
   projectCodeSequence?: number;
   accounts: AccountProfile[];
   agents: WorkspaceAgent[];

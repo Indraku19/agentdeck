@@ -18,6 +18,7 @@ Run a focused test file directly when investigating a behavior:
 ```sh
 node --test test/runtime/autonomous-division.test.ts
 node --test test/runtime/parallel-runtime.test.ts
+node --test test/runtime/configurable-concurrency.test.ts test/workspace/concurrency-settings.test.ts
 node --test test/runtime/pm-delegation-room.test.ts
 node --test test/workspace/workspace-service.test.ts
 ```
@@ -60,4 +61,4 @@ In another terminal, use a Python virtual environment with `playwright` installe
 python test/ui/workspace.py
 ```
 
-It checks all seven pages at desktop, laptop, and narrow viewport sizes, four task tabs, thirteen modal flows, search recovery, mobile navigation, project-switcher keyboard behavior, dialog descriptions, Escape dismissal, focus restoration, failed-save draft preservation, account/provider blockers, long titles, offline feedback, and Activity task links. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.
+It checks all seven pages at desktop, laptop, and narrow viewport sizes, four task tabs, thirteen modal flows, search recovery, mobile navigation, project-switcher keyboard behavior, dialog descriptions, Escape dismissal, focus restoration, failed-save draft preservation, account/provider blockers, long titles, offline feedback, Activity task links, and concurrency-setting save/reload/failure behavior. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.

@@ -1,9 +1,11 @@
+import { DEFAULT_MAX_CONCURRENCY } from "./concurrency.ts";
 import type { Status, Task } from "../types/workspace.ts";
 
 export function transitionError(
   task: Task,
   to: Status,
   all: Task[],
+  maxConcurrency = DEFAULT_MAX_CONCURRENCY,
 ): string | null {
   if (task.status === to) return null;
   const allowed: Record<Status, Status[]> = {
@@ -33,8 +35,8 @@ export function transitionError(
   if (to === "In progress") {
     if (!task.account) return "Assign an account before starting this task.";
     if (task.blocked) return "Resolve the blocker or review a handoff first.";
-    if (all.filter((t) => t.status === "In progress").length >= 2)
-      return "Both agent slots are busy. Pause a task to free a slot.";
+    if (all.filter((t) => t.status === "In progress").length >= maxConcurrency)
+      return `All ${maxConcurrency} agent slots are busy. Pause a task to free a slot.`;
     if (
       all.some(
         (t) =>

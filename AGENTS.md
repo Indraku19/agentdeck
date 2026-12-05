@@ -16,7 +16,7 @@ Inspect the current diff before editing. Preserve unrelated user work and use a 
 
 ## Invariants
 
-Preserve authentication/identity gates, two global execution slots, one run per account, worktree separation, Done dependencies, role/ownership/generation checks, independent task review and fresh verification before local integration. Keep quota and permission failures visible. Do not replace blocked work with invented success.
+Preserve authentication/identity gates, the configured global execution limit (default two slots), one run per account, worktree separation, Done dependencies, role/ownership/generation checks, independent task review and fresh verification before local integration. Keep quota and permission failures visible. Do not replace blocked work with invented success.
 
 Keep the service's loopback/origin/session controls, filesystem validation, redaction and private-file permissions intact. Do not read or print real `.agentdeck` state, secrets, profiles, auth codes or private transcripts to investigate routine code changes. Use synthetic test fixtures and temporary repositories.
 

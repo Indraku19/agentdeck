@@ -1,3 +1,4 @@
+import { getMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -67,6 +68,7 @@ export class WorkspaceRuntime {
   private closed = false;
   private lastTickAt: string | null = null;
   private lastSummary: string | null = null;
+  private lastMaxConcurrency: number;
 
   constructor(options: {
     store: WorkspaceStore;
@@ -84,6 +86,7 @@ export class WorkspaceRuntime {
     onRuntimeChange?: () => void;
   }) {
     this.store = options.store;
+    this.lastMaxConcurrency = getMaxConcurrency(this.store.snapshot().state);
     this.adapter = options.adapter;
     this.agyPath = options.agyPath;
     this.claudePath = options.claudePath;
@@ -111,7 +114,7 @@ export class WorkspaceRuntime {
       check: taskId => { this.runTaskCheck(taskId); },
       interrupt: (taskId, text, authorAgentId, developerAgentId) => { this.interruptTask(taskId, text, authorAgentId, developerAgentId); },
       accountBusy: accountId => this.room.isAccountBusy(accountId) || [...this.activeRuns.values()].some(r => r.summary.accountId === accountId),
-      slotsFree: () => this.activeRuns.size + this.room.runningCount() < 2,
+      slotsFree: () => this.activeRuns.size + this.room.runningCount() < this.maxConcurrency(),
     });
     this.room = new GroupRoomCoordinator({
       store: this.store,
@@ -182,6 +185,10 @@ export class WorkspaceRuntime {
     };
   }
 
+  private maxConcurrency(): number {
+    return getMaxConcurrency(this.store.snapshot().state);
+  }
+
   status(): RuntimeStatus {
     const caps = this.adapter.capabilities();
     const providers = this.getProviderCapabilities();
@@ -201,7 +208,7 @@ export class WorkspaceRuntime {
     } else if (readyAccounts.length === 0) {
       reason = 'Confirmed accounts are waiting for their matching provider runtime to become available.';
     } else {
-      reason = `Runtime ready (${mode}) · ${readyAccounts.length} ready account${readyAccounts.length === 1 ? '' : 's'} · max 2 concurrent slots.`;
+      reason = `Runtime ready (${mode}) · ${readyAccounts.length} ready account${readyAccounts.length === 1 ? '' : 's'} · max ${this.maxConcurrency()} concurrent slots.`;
     }
 
     return {
@@ -215,7 +222,7 @@ export class WorkspaceRuntime {
       cmuxAvailable: caps.cmuxAvailable,
       cmuxSocketReachable: caps.cmuxSocketReachable,
       providers,
-      maxConcurrency: 2,
+      maxConcurrency: this.maxConcurrency(),
       activeRuns: Array.from(this.activeRuns.values()).map((r) => ({ ...r.summary })),
       activeChecks: this.checkRunner.activeSummaries(),
       activeRoomTurns: this.room.activeSummaries(),
@@ -815,8 +822,8 @@ export class WorkspaceRuntime {
 
   dispatch(input: { taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }): ActiveRunSummary {
     if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
-    if (this.activeRuns.size + this.room.runningCount() >= 2) {
-      throw new DeckError('CAPACITY', 'Both agent slots (2/2) are currently running. Wait for a run to finish or stop one first.');
+    if (this.activeRuns.size + this.room.runningCount() >= this.maxConcurrency()) {
+      throw new DeckError('CAPACITY', `All ${this.maxConcurrency()} agent slots are occupied. Wait for a run to finish or stop one first.`);
     }
     const prepared = this.prepareDispatch(input);
     if (this.room.isAccountBusy(prepared.account.id)) {
@@ -835,11 +842,11 @@ export class WorkspaceRuntime {
 
   dispatchParallel(items: Array<{ taskId?: string; dispatchId?: string; workflowMode?: 'plan' | 'accept-edits' | 'auto' }>): ActiveRunSummary[] {
     if (this.closed) throw new DeckError('SERVICE_ERROR', 'The runtime is shutting down.');
-    if (!Array.isArray(items) || items.length < 1 || items.length > 2) {
-      throw new DeckError('INVALID_COMMAND', 'Parallel dispatch accepts 1 or 2 instructions.');
+    if (!Array.isArray(items) || items.length < 1 || items.length > MAX_CONFIGURABLE_CONCURRENCY) {
+      throw new DeckError('INVALID_COMMAND', `Parallel dispatch accepts 1 to ${MAX_CONFIGURABLE_CONCURRENCY} instructions.`);
     }
-    if (this.activeRuns.size + this.room.runningCount() + items.length > 2) {
-      throw new DeckError('CAPACITY', 'Not enough free agent slots (max 2 concurrent runs).');
+    if (this.activeRuns.size + this.room.runningCount() + items.length > this.maxConcurrency()) {
+      throw new DeckError('CAPACITY', `Not enough free agent slots (max ${this.maxConcurrency()} concurrent runs).`);
     }
     const preparedList = items.map((item) => this.prepareDispatch(item));
     const seenAccounts = new Set<string>(Array.from(this.activeRuns.values()).map((r) => r.summary.accountId));
@@ -1005,7 +1012,7 @@ export class WorkspaceRuntime {
     const usedAccounts = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.accountId));
     const usedCwds = new Set(Array.from(this.activeRuns.values()).map((r) => r.summary.cwd));
     for (const turn of this.room.activeSummaries().filter(t => t.state === 'running')) usedAccounts.add(turn.accountId);
-    let freeSlots = Math.max(0, 2 - this.activeRuns.size - this.room.runningCount());
+    let freeSlots = Math.max(0, this.maxConcurrency() - this.activeRuns.size - this.room.runningCount());
 
     const runStoreCommand = (action: WorkspaceCommand) => {
       const baseVersion = this.store.snapshot().version;
@@ -1060,7 +1067,7 @@ export class WorkspaceRuntime {
         continue;
       }
       if (freeSlots <= 0) {
-        skipped.push({ taskId: task.id, reason: 'All 2 agent slots are busy' });
+        skipped.push({ taskId: task.id, reason: `All ${this.maxConcurrency()} agent slots are busy` });
         continue;
       }
 
@@ -1189,6 +1196,11 @@ export class WorkspaceRuntime {
 
   onWorkspaceChanged() {
     if (this.closed) return;
+    const limit = this.maxConcurrency();
+    if (limit !== this.lastMaxConcurrency) {
+      this.lastMaxConcurrency = limit;
+      this.room.pumpQueue();
+    }
     this.autonomy.pumpReviews();
     for (const taskId of this.interruptedTasks) {
       const task = this.store.snapshot().state.tasks.find(t => t.id === taskId);
@@ -1211,7 +1223,7 @@ export class WorkspaceRuntime {
         changed = true;
         continue;
       }
-      if (this.activeRuns.size >= 2 || this.ticking.has(projectId) || this.schedulerTimers.has(projectId)) {
+      if (this.activeRuns.size + this.room.runningCount() >= this.maxConcurrency() || this.ticking.has(projectId) || this.schedulerTimers.has(projectId)) {
         continue;
       }
       const timer = setTimeout(() => {

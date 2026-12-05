@@ -29,7 +29,7 @@ Register several logins from the same provider (`gemini1`, `gemini2`) alongside 
 
 #### 2. Multiple agents sharing one account
 
-An account supplies the provider session; it does not lock you into a single agent or role. Give each agent its own `@handle`, role (`PM / Orchestrator`, `Developer`, `Reviewer`, or custom), specialty, and optional model override. Several agents—such as `@pm` and `@reviewer` on `codex1` below—can run on the same account and automatically queue behind that account's active turn. Execution is bounded to **two active runs globally** and **one active run per account** so rate limits and permissions stay predictable.
+An account supplies the provider session; it does not lock you into a single agent or role. Give each agent its own `@handle`, role (`PM / Orchestrator`, `Developer`, `Reviewer`, or custom), specialty, and optional model override. Several agents—such as `@pm` and `@reviewer` on `codex1` below—can run on the same account and automatically queue behind that account's active turn. Execution is bounded to **a configurable global limit** (1–16 active runs, default 2, set in **Settings → Runtime → Concurrent agent limit**) and **one active run per account** so rate limits and permissions stay predictable.
 
 ![AgentDeck Agents page showing four active agents with @pm and @reviewer both hosted on Codex account codex1.](assets/readme/agents.png)
 

@@ -4,7 +4,7 @@ import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { prepareProfile, privateDirectory } from '../core/profiles.ts';
 import { DeckError } from '../core/errors.ts';
-import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, initialState, isState } from '../../shared/index.ts';
+import { buildDefaultAgentsForAccounts, defaultAccounts, defaultProjects, DEFAULT_MAX_CONCURRENCY, getMaxConcurrency, initialState, isState } from '../../shared/index.ts';
 import type { AccountProfile, Project, State, Task, WorkspaceAgent } from '../../shared/types/workspace.ts';
 import type { AccountUsageSummary, CheckRun, CheckRunStatus, ContextPacket, Dispatch, ProjectIndexReport, RoomMessage, TaskChanges, WorkspaceEnvelope } from '../../shared/types/commands.ts';
 import { applyCommand } from './domain.ts';
@@ -31,7 +31,7 @@ const STANDBY_RUNTIME = {
     'openai-compat': { provider: 'openai-compat' as const, available: true, version: null, cli: 'http' as const, loginSupported: false, execSupported: true },
     'anthropic-compat': { provider: 'anthropic-compat' as const, available: true, version: null, cli: 'http' as const, loginSupported: false, execSupported: true },
   },
-  maxConcurrency: 2 as const,
+  maxConcurrency: DEFAULT_MAX_CONCURRENCY,
   activeRuns: [],
   activeChecks: [],
   activeRoomTurns: [],
@@ -259,7 +259,7 @@ export class WorkspaceStore {
 
   private readSnapshot(): WorkspaceEnvelope {
     const row = this.db.prepare('SELECT version,preferences FROM workspace_meta WHERE id=1').get() as { version: number; preferences: string };
-    const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications' | 'projectCodeSequence'>;
+    const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications' | 'projectCodeSequence' | 'maxConcurrency'>;
     const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
     const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
     const agentRows = this.db.prepare('SELECT data FROM workspace_agents ORDER BY position').all() as { data: string }[];
@@ -280,11 +280,11 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    const state = { maxConcurrency: prefs.maxConcurrency === undefined ? DEFAULT_MAX_CONCURRENCY : prefs.maxConcurrency, projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
     if (!isState(state)) {
       throw new DeckError('DATA_INVALID', 'Workspace data could not be validated. No automatic reset was performed.');
     }
-    return { schemaVersion: 1, version: row.version, state, runtime: { ...STANDBY_RUNTIME, usageByAccount: this.readUsageSummaries(accounts) } };
+    return { schemaVersion: 1, version: row.version, state, runtime: { ...STANDBY_RUNTIME, maxConcurrency: getMaxConcurrency(state), usageByAccount: this.readUsageSummaries(accounts) } };
   }
 
   private readUsageSummaries(accounts: AccountProfile[]): Record<string, AccountUsageSummary> {
@@ -402,7 +402,7 @@ export class WorkspaceStore {
 
   private write(state: State, version: number) {
     this.db.prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,preferences=excluded.preferences')
-      .run(version, JSON.stringify({ compact: state.compact, notifications: state.notifications, projectCodeSequence: state.projectCodeSequence }));
+      .run(version, JSON.stringify({ maxConcurrency: getMaxConcurrency(state), compact: state.compact, notifications: state.notifications, projectCodeSequence: state.projectCodeSequence }));
     this.db.exec('DELETE FROM workspace_accounts;');
     for (const [position, acc] of state.accounts.entries()) {
       this.db.prepare('INSERT INTO workspace_accounts(id,position,data) VALUES(?,?,?)').run(acc.id, position, JSON.stringify(acc));
@@ -987,7 +987,7 @@ export class WorkspaceStore {
       const nextVersion = snap.version + 1;
       this.db
         .prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
-        .run(nextVersion, JSON.stringify({ compact: snap.state.compact, notifications: snap.state.notifications }));
+        .run(nextVersion, JSON.stringify({ maxConcurrency: getMaxConcurrency(snap.state), compact: snap.state.compact, notifications: snap.state.notifications }));
       this.db.exec('COMMIT');
       return nextVersion;
     } catch (error) {
@@ -1017,7 +1017,7 @@ export class WorkspaceStore {
       const nextVersion = snap.version + 1;
       this.db
         .prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
-        .run(nextVersion, JSON.stringify({ compact: snap.state.compact, notifications: snap.state.notifications }));
+        .run(nextVersion, JSON.stringify({ maxConcurrency: getMaxConcurrency(snap.state), compact: snap.state.compact, notifications: snap.state.notifications }));
       this.db.exec('COMMIT');
       return nextVersion;
     } catch (error) {
