@@ -23,7 +23,7 @@ import type { QuotaFetcher } from './providers/agy-quota.ts';
 import { fetchAccountModels, fetchHttpProviderModels } from './providers/provider-models.ts';
 import type { ModelFetcher } from './providers/provider-models.ts';
 import { GroupRoomCoordinator } from './room.ts';
-import { AutonomyCoordinator } from './autonomy.ts';
+import { WorkflowCoordinator } from './workflows.ts';
 import type { QueuedAgentInfo } from './room.ts';
 import type { WorkspaceStore } from '../server/store.ts';
 import { redactSecrets } from '../server/validation.ts';
@@ -60,7 +60,7 @@ export class WorkspaceRuntime {
   private readonly checkRunner: CheckRunner;
   private readonly room: GroupRoomCoordinator;
   private readonly execution: ExecutionService;
-  private readonly autonomy: AutonomyCoordinator;
+  private readonly autonomy: WorkflowCoordinator;
   private readonly interruptedTasks = new Set<string>();
   private readonly activeRuns = new Map<string, ActiveRunRecord>();
   private readonly liveQuota = new Map<string, LiveAccountQuota>();
@@ -111,7 +111,7 @@ export class WorkspaceRuntime {
       deadlineMs: options.loginDeadlineMs,
       onStateChange: options.onRuntimeChange,
     });
-    this.autonomy = new AutonomyCoordinator({
+    this.autonomy = new WorkflowCoordinator({
       store: this.store,
       changed: version => this.onStateChange?.(version),
       start: projectId => { this.startScheduler(projectId); },
@@ -125,6 +125,7 @@ export class WorkspaceRuntime {
       store: this.store,
       adapter: this.adapter,
       execution: this.execution,
+      approvePlan: (projectId, roomId, messageId) => this.autonomy.approvePlan(projectId, roomId, messageId),
       getProviderCapabilities: () => this.getProviderCapabilities(),
       getActiveTaskRunsCount: () => this.activeRuns.size,
       isAccountBusyInTaskRun: (accountId) =>
@@ -780,7 +781,7 @@ export class WorkspaceRuntime {
               this.onStateChange?.(nextVersion);
               this.onRuntimeChange?.();
               if (!this.closed && outcome === 'completed' && prepared.task.automation) {
-                this.autonomy.onCompleted(prepared.task.id, generation, prepared.cwd, assistantText ?? '');
+                this.autonomy.onCompleted(prepared.task.id, generation, prepared.cwd, assistantText ?? '', prepared.dispatch.id);
               } else if (!this.closed && outcome === 'completed' && this.activeSchedulerProjects.has(prepared.task.project)) {
                 const freshSnap = this.store.snapshot();
                 const freshProj = freshSnap.state.projects.find((p) => p.id === prepared.task.project);
@@ -914,7 +915,7 @@ export class WorkspaceRuntime {
         onComplete: result => {
           const version = this.store.finishCheckRun(result);
           this.onStateChange?.(version);
-          if (!this.closed) this.autonomy.onChecked(taskId, generation, result.status === 'passed');
+          if (!this.closed) this.autonomy.onChecked(taskId, generation, result.status === 'passed', result.checkId);
           this.onRuntimeChange?.(); this.onWorkspaceChanged();
         },
       });
@@ -948,7 +949,7 @@ export class WorkspaceRuntime {
         try {
           const nextVersion = this.store.finishCheckRun(result);
           this.onStateChange?.(nextVersion);
-          if (!this.closed) this.autonomy.onChecked(task.id, generation, result.status === 'passed');
+          if (!this.closed) this.autonomy.onChecked(task.id, generation, result.status === 'passed', result.checkId);
         } catch {
           // Ignore DB errors during shutdown.
         }
@@ -1286,7 +1287,7 @@ export class WorkspaceRuntime {
     }
   }
 
-  postRoomMessage(projectId: string, text: string, autoDelegate?: boolean, roomId?: string): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
+  postRoomMessage(projectId: string, text: string, autoDelegate?: boolean, roomId?: string) {
     return this.room.postUserMessage({ projectId, text, autoDelegate, roomId });
   }
 
@@ -1324,7 +1325,8 @@ export class WorkspaceRuntime {
     this.closed = true;
     this.loginManager.close();
     this.checkRunner.close();
-    this.room.close();
+    await this.autonomy.close();
+    await this.room.close();
     this.execution.close();
     for (const timer of this.schedulerTimers.values()) {
       clearTimeout(timer);

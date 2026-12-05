@@ -187,6 +187,9 @@ export type Project = {
 };
 
 export type TaskAutomation = {
+  engine?: "langgraph";
+  manualReview?: boolean;
+  definitionVersion?: number;
   developerAgentId: string;
   reviewerAgentId: string;
   generation: number;

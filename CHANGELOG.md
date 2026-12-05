@@ -6,6 +6,7 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Durable LangGraph task and room workflow orchestration (`DurableWorkflowEngine`, `WorkflowCoordinator`) with SQLite schema 8 `workflow_events` and `workspace_room_turns`, explicit `Plan & approve` coordinator plan approval, incompatible definition attention states and LangChain/LangGraph tool loops for API-compatible providers.
 - Shared task/room execution admission with durable provider operation receipts. Previously recorded operations cannot be silently dispatched again; unfinished receipts require inspection after restart.
 - Artifact tasks for repository-free business work, with isolated local directories, immutable file versions, independent review, fresh file verification and authenticated exports. Accepted artifacts are local results, not Git merges or published content.
 - Project Rooms with separate membership, coordinator/reviewer assignments, history, queues, provider working directories, scoped mentions and stop/clear actions; rooms can be created, edited, archived and restored.

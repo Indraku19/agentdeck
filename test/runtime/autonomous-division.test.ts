@@ -44,7 +44,7 @@ function setup() {
   const adapter = new DivisionAdapter();
   const runtime = new WorkspaceRuntime({ store, adapter });
   const spec = { key: 'a', title: 'Implement greeting', agent: 'backend', repo: 'app', description: 'Write greet.js and real tests.', acceptance: ['greeting is tested'], dependsOn: [] };
-  function plan() { runtime.delegateViaPmInRoom('division', 'Build the greeting', true); const pm = adapter.turns.at(-1)!; pm.finish(envelope({ tasks: [spec] })); return store.snapshot().state.tasks.find(t => t.project === 'division')!; }
+  async function plan() { await runtime.delegateViaPmInRoom('division', 'Build the greeting', true); const pm = adapter.turns.at(-1)!; pm.finish(envelope({ tasks: [spec] })); await until(() => store.snapshot().state.tasks.some(t => t.project === 'division'), 'plan applied'); return store.snapshot().state.tasks.find(t => t.project === 'division')!; }
   function decision(turn: DivisionAdapter['turns'][number], action: string, summary = 'Verified actual changes') {
     const generation = Number(/"generation":(\d+)/.exec(turn.input.prompt)?.[1]);
     writeFileSync(join(turn.input.cwd, ACTION_FILE), JSON.stringify({ action, generation, summary }));
@@ -89,7 +89,7 @@ test('Antigravity dispatch defaults follow project mode and preserve explicit ex
 test('PM owns complete task instructions; developer submission hands to reviewer; only reviewed, checked and integrated work becomes Done', async () => {
   const t = setup();
   try {
-    const task = t.plan();
+    const task = await t.plan();
     const coordMsg = t.store.roomMessages('division').find(m => m.senderName === 'Team coordination');
     assert.ok(coordMsg, 'expected Team coordination announcement');
     assert.equal(coordMsg.senderType, 'system');
@@ -126,7 +126,7 @@ test('PM owns complete task instructions; developer submission hands to reviewer
 test('reviewer requests revisions and the developer receives feedback before a second independent review', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
     await until(() => t.adapter.turns.length === 3, 'reviewer');
     t.decision(t.adapter.turns[2], 'revise', 'Add an explanatory comment.');
@@ -144,9 +144,10 @@ test('a developer cannot self-approve and empty/no-output runs never complete au
   for (const action of ['approve', 'none', 'review']) {
     const t = setup();
     try {
-      const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+      const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
       if (action === 'approve') t.implement(t.adapter.turns[1]);
       if (action === 'none') t.adapter.turns[1].finish(); else t.decision(t.adapter.turns[1], action);
+      await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase === 'blocked', 'invalid submission rejected');
       const fresh = t.store.snapshot().state.tasks.find(x => x.id === task.id)!;
       assert.equal(fresh.automation?.phase, 'blocked'); assert.notEqual(fresh.status, 'Done');
       assert.equal(t.adapter.turns.length, 2);
@@ -157,7 +158,7 @@ test('a developer cannot self-approve and empty/no-output runs never complete au
 test('human interruption supersedes an active developer and the new instruction is dispatched without approving stale work', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     const old = t.adapter.turns[1]; t.implement(old);
     old.input.onEvent({ type: 'conversation', conversationId: 'superseded-native-conversation' });
     t.runtime.interruptTask(task.id, 'Use a clear explanatory comment before review.');
@@ -178,11 +179,12 @@ test('human interruption supersedes an active developer and the new instruction 
 test('invalid PM plan is atomic and a second conversion of the same PM message does not duplicate tasks', async () => {
   const t = setup();
   try {
-    t.runtime.delegateViaPmInRoom('division', 'Build', true);
+    await t.runtime.delegateViaPmInRoom('division', 'Build', true);
     t.adapter.turns[0].finish(envelope({ tasks: [t.spec, { ...t.spec, key: 'b', agent: 'reviewer' }] }));
     assert.equal(t.store.snapshot().state.tasks.filter(x => x.project === 'division').length, 0);
+    await until(() => /PM plan needs attention/.test(t.store.roomMessages('division').at(-1)!.text), 'invalid PM plan rejected');
     assert.match(t.store.roomMessages('division').at(-1)!.text, /PM plan needs attention/);
-    t.plan(); await until(() => t.adapter.turns.length >= 3, 'valid plan');
+    await t.plan(); await until(() => t.adapter.turns.length >= 3, 'valid plan');
     const message = t.store.roomMessages('division').find(m => m.senderRole === 'orchestrator' && m.delegatedTaskIds?.length)!;
     const first = t.store.createAgentPlan('division', message.id, [t.spec], 'reviewer');
     const second = t.store.createAgentPlan('division', message.id, [t.spec], 'reviewer');
@@ -194,7 +196,7 @@ test('invalid PM plan is atomic and a second conversion of the same PM message d
 test('PM can interrupt existing work from Kanban and issue scoped replacement prompts without duplicating tasks', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.runtime.interruptTask(task.id, '@pm Make this task the top priority and request a useful comment.');
     await until(() => t.adapter.turns.length === 3, 'PM direction');
     assert.match(t.adapter.turns[2].input.taskId, /^room:/);
@@ -212,8 +214,9 @@ test('PM can interrupt existing work from Kanban and issue scoped replacement pr
 test('multiple PM tasks retain their full prompts and dependency keys are resolved against actual task IDs', async () => {
   const t = setup();
   try {
-    t.runtime.delegateViaPmInRoom('division', 'Build independent modules then integrate', true);
+    await t.runtime.delegateViaPmInRoom('division', 'Build independent modules then integrate', true);
     t.adapter.turns[0].finish(envelope({ tasks: [{ ...t.spec, dependsOn: ['b'] }, { ...t.spec, key: 'b', title: 'Dependency first' }] }));
+    await until(() => t.store.snapshot().state.tasks.filter(x => x.project === 'division').length === 2, 'tasks planned');
     const tasks = t.store.snapshot().state.tasks.filter(x => x.project === 'division');
     assert.equal(tasks.length, 2);
     assert.deepEqual(tasks[0].dependencies, [tasks[1].id]);
@@ -227,7 +230,7 @@ test('multiple PM tasks retain their full prompts and dependency keys are resolv
 test('integration refuses a dirty linked repository and preserves its local changes', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
     await until(() => t.adapter.turns.length === 3, 'reviewer');
     writeFileSync(join(t.repo, 'personal.txt'), 'Keep this local work.');
@@ -242,11 +245,12 @@ test('integration refuses a dirty linked repository and preserves its local chan
 test('a reviewer cannot edit implementation and approve those edits as an independent review', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
     await until(() => t.adapter.turns.length === 3, 'reviewer');
     writeFileSync(join(t.adapter.turns[2].input.cwd, 'greet.js'), 'export const greet = () => "changed by reviewer";');
     t.decision(t.adapter.turns[2], 'approve');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase === 'blocked', 'invalid reviewer or role blocked');
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase, 'blocked');
     assert.notEqual(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.status, 'Done');
   } finally { await t.close(); }
@@ -255,7 +259,7 @@ test('a reviewer cannot edit implementation and approve those edits as an indepe
 test('an Automatic-mode goal addressed to PM does not trigger mentioned specialists directly in Team room', async () => {
   const t = setup();
   try {
-    t.runtime.postRoomMessage('division', '@pm Divide this between @backend and @frontend.', true);
+    await t.runtime.postRoomMessage('division', '@pm Divide this between @backend and @frontend.', true);
     assert.equal(t.adapter.turns.length, 1);
     assert.match(t.adapter.turns[0].input.prompt, /PM Orchestrator/);
   } finally { await t.close(); }
@@ -265,7 +269,7 @@ test('direct instructions to a dependent autonomous task stay queued until depen
   const t = setup();
   try {
     t.command({ type: 'agent.update', agentId: 'frontend', accountId: 'personal' });
-    t.runtime.delegateViaPmInRoom('division', 'Build dependency then integration', true);
+    await t.runtime.delegateViaPmInRoom('division', 'Build dependency then integration', true);
     t.adapter.turns[0].finish(envelope({ tasks: [t.spec, { ...t.spec, key: 'b', title: 'Integrate after greeting', agent: 'frontend', dependsOn: ['a'] }] }));
     await until(() => t.adapter.turns.length === 2, 'first developer');
     const tasks = t.store.snapshot().state.tasks.filter(x => x.project === 'division');
@@ -289,7 +293,7 @@ test('direct instructions to a dependent autonomous task stay queued until depen
 test('independent reviewer receives the latest PM scope directions, not only the original acceptance wording', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.runtime.interruptTask(task.id, '@pm Clarify that visual inspection is deferred to integration.');
     await until(() => t.adapter.turns.length === 3, 'PM');
     t.adapter.turns[2].finish(envelope({ updates: [{ taskId: task.id, instruction: 'Visual inspection is deferred to final integration. Complete this module and real unit tests now.' }] }));
@@ -305,7 +309,7 @@ test('PM explicitly reassigns active implementation using registered handles, wi
   const t = setup();
   try {
     t.command({ type: 'agent.update', agentId: 'frontend', handle: 'ui-specialist' });
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'original developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'original developer');
     const original = t.adapter.turns[1];
     original.input.onEvent({ type: 'assistant', text: 'Original developer partial output.' });
     t.runtime.interruptTask(task.id, '@pm Assign the UI scope to @ui-specialist.');
@@ -332,7 +336,7 @@ test('PM explicitly reassigns active implementation using registered handles, wi
 test('PM reassignment during review returns to implementation instead of asking a developer to approve', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
     await until(() => t.adapter.turns.length === 3, 'reviewer');
     t.runtime.interruptTask(task.id, 'Implement the revised UI scope.', 'pm', 'frontend');
@@ -354,7 +358,7 @@ test('PM reassignment during review returns to implementation instead of asking 
 test('invalid PM reassignment is rejected before applying any update in the batch', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.runtime.interruptTask(task.id, '@pm Correct assignment.');
     await until(() => t.adapter.turns.length === 3, 'PM');
     t.adapter.turns[2].finish(envelope({ updates: [
@@ -366,6 +370,7 @@ test('invalid PM reassignment is rejected before applying any update in the batc
     assert.equal(fresh.automation?.generation, 1);
     assert.equal(fresh.priority, task.priority);
     assert.ok(!fresh.messages.some(m => m.text === 'Must not apply'));
+    await until(() => /PM plan needs attention/.test(t.store.roomMessages('division').at(-1)!.text), 'invalid PM plan rejected');
     assert.match(t.store.roomMessages('division').at(-1)!.text, /PM plan needs attention/);
   } finally { await t.close(); }
 });
@@ -374,7 +379,7 @@ test('changing an agent on the same account cannot bypass handoff or change the 
   const t = setup();
   try {
     t.command({ type: 'agent.update', agentId: 'frontend', accountId: 'work' });
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     assert.throws(() => t.command({ type: 'task.update', taskId: task.id, patch: { agentId: 'frontend' } }), /explicit handoff/);
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.agentId, 'backend');
   } finally { await t.close(); }
@@ -384,9 +389,10 @@ test('changing an agent on the same account cannot bypass handoff or change the 
 test('an incompatible role change cannot submit work or leak an execution slot on redispatch', async () => {
   const t = setup();
   try {
-    const task = t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
+    const task = await t.plan(); await until(() => t.adapter.turns.length === 2, 'developer');
     t.command({ type: 'agent.update', agentId: 'backend', role: 'reviewer' });
     t.implement(t.adapter.turns[1]); t.decision(t.adapter.turns[1], 'review');
+    await until(() => t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase === 'blocked', 'invalid reviewer or role blocked');
     assert.equal(t.store.snapshot().state.tasks.find(x => x.id === task.id)?.automation?.phase, 'blocked');
     t.runtime.interruptTask(task.id, 'Try to continue with the invalid role.');
     assert.throws(() => t.runtime.dispatch({ taskId: task.id }), /does not match its division role/);
@@ -401,7 +407,7 @@ test('parseAgentPlan normalizes capitalized @handles and failed check keeps chec
 
   const t = setup();
   try {
-    const task = t.plan();
+    const task = await t.plan();
     await until(() => t.adapter.turns.length === 2, 'developer');
     t.implement(t.adapter.turns[1]);
     t.decision(t.adapter.turns[1], 'review');

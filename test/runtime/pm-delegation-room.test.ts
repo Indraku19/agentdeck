@@ -14,6 +14,14 @@ function makeTempRoot(prefix = 'agentdeck-bab3-') {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
+async function waitFor(condition: () => boolean, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error('Timed out waiting for async workflow condition.');
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}
+
 class MockRoomAdapter implements RuntimeAdapter {
   readonly mode = 'agy-print' as const;
   readonly started: Array<{ input: StartTurnInput; finish: (events: TurnEvent[], code?: number) => void }> = [];
@@ -161,6 +169,7 @@ test('PM delegation in group chat triggers depth-1 @mentioned developers without
       },
     ]);
 
+    await waitFor(() => adapter.started.length >= 2);
     assert.equal(adapter.started.length, 2);
     assert.equal(adapter.started[1].input.profileId, 'account-b');
     assert.ok(adapter.started[1].input.prompt.includes('@backend'));

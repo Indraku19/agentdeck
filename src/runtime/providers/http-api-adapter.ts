@@ -1,4 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import {
+  AIMessage,
+  HumanMessage,
+  SystemMessage,
+  isAIMessage,
+  isHumanMessage,
+  isSystemMessage,
+  isToolMessage,
+} from '@langchain/core/messages';
+import type { BaseMessage } from '@langchain/core/messages';
+import type { ChatResult } from '@langchain/core/outputs';
+import { tool } from '@langchain/core/tools';
+import { Annotation, END, MessagesAnnotation, START, StateGraph } from '@langchain/langgraph';
+import { ToolNode } from '@langchain/langgraph/prebuilt';
 import { readAccountApiKey } from '../../core/secrets.ts';
 import { redactSecrets } from '../../server/validation.ts';
 import type { AgyCapabilities, RunningTurnHandle, RuntimeAdapter, StartTurnInput } from './agy-adapter.ts';
@@ -12,6 +27,16 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TOOL_ROUNDS = 16;
 
 type FetchLike = typeof fetch;
+type HttpCompatProvider = 'openai-compat' | 'anthropic-compat';
+
+class HttpProviderError extends Error {
+  readonly kind: 'rate-limit' | 'error';
+
+  constructor(kind: 'rate-limit' | 'error', message: string) {
+    super(message);
+    this.kind = kind;
+  }
+}
 
 function isLoopbackBaseUrl(baseUrl: string): boolean {
   try {
@@ -51,6 +76,318 @@ function safeJsonParse(raw: string): unknown {
   } catch {
     return {};
   }
+}
+
+function asArgsRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function messageText(msg: BaseMessage): string {
+  if (typeof msg.content === 'string') return msg.content;
+  if (Array.isArray(msg.content)) {
+    return msg.content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') return part.text;
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  return '';
+}
+
+function toOpenAiMessages(messages: BaseMessage[]): Array<Record<string, unknown>> {
+  return messages.map((msg) => {
+    if (isSystemMessage(msg)) return { role: 'system', content: messageText(msg) };
+    if (isHumanMessage(msg)) return { role: 'user', content: messageText(msg) };
+    if (isToolMessage(msg)) {
+      return {
+        role: 'tool',
+        tool_call_id: msg.tool_call_id,
+        content: messageText(msg),
+      };
+    }
+    if (isAIMessage(msg)) {
+      const entry: Record<string, unknown> = { role: 'assistant', content: messageText(msg) };
+      if (msg.tool_calls && msg.tool_calls.length > 0) {
+        entry.tool_calls = msg.tool_calls.map((tc) => ({
+          id: tc.id ?? randomUUID(),
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: JSON.stringify(tc.args ?? {}),
+          },
+        }));
+      }
+      return entry;
+    }
+    return { role: 'user', content: messageText(msg) };
+  });
+}
+
+function toAnthropicPayload(messages: BaseMessage[]): {
+  system: string;
+  messages: Array<Record<string, unknown>>;
+} {
+  const systemParts: string[] = [];
+  const wireMessages: Array<Record<string, unknown>> = [];
+
+  for (const msg of messages) {
+    if (isSystemMessage(msg)) {
+      const text = messageText(msg).trim();
+      if (text) systemParts.push(text);
+      continue;
+    }
+    if (isHumanMessage(msg)) {
+      wireMessages.push({ role: 'user', content: messageText(msg) });
+      continue;
+    }
+    if (isAIMessage(msg)) {
+      const blocks: Array<Record<string, unknown>> = [];
+      const text = messageText(msg).trim();
+      if (text) blocks.push({ type: 'text', text });
+      for (const tc of msg.tool_calls ?? []) {
+        blocks.push({
+          type: 'tool_use',
+          id: tc.id ?? randomUUID(),
+          name: tc.name,
+          input: tc.args ?? {},
+        });
+      }
+      wireMessages.push({
+        role: 'assistant',
+        content: blocks.length > 0 ? blocks : [{ type: 'text', text: '' }],
+      });
+      continue;
+    }
+    if (isToolMessage(msg)) {
+      const item = {
+        type: 'tool_result',
+        tool_use_id: msg.tool_call_id,
+        content: messageText(msg),
+      };
+      const prev = wireMessages.at(-1);
+      if (prev && prev.role === 'user' && Array.isArray(prev.content)) {
+        (prev.content as Array<Record<string, unknown>>).push(item);
+      } else {
+        wireMessages.push({ role: 'user', content: [item] });
+      }
+    }
+  }
+
+  return { system: systemParts.join('\n\n'), messages: wireMessages };
+}
+
+class CompatHttpChatModel extends BaseChatModel {
+  private readonly provider: HttpCompatProvider;
+  private readonly baseUrl: string;
+  private readonly apiKey: string | null;
+  private readonly model: string;
+  private readonly enableCodingTools: boolean;
+  private readonly fetchFn: FetchLike;
+  private readonly signal: AbortSignal;
+
+  constructor(options: {
+    provider: HttpCompatProvider;
+    baseUrl: string;
+    apiKey: string | null;
+    model: string;
+    enableCodingTools: boolean;
+    fetchFn: FetchLike;
+    signal: AbortSignal;
+  }) {
+    super({ disableStreaming: true });
+    this.provider = options.provider;
+    this.baseUrl = options.baseUrl;
+    this.apiKey = options.apiKey;
+    this.model = options.model;
+    this.enableCodingTools = options.enableCodingTools;
+    this.fetchFn = options.fetchFn;
+    this.signal = options.signal;
+  }
+
+  _llmType(): string {
+    return this.provider;
+  }
+
+  async _generate(messages: BaseMessage[]): Promise<ChatResult> {
+    if (this.provider === 'anthropic-compat') {
+      return this.generateAnthropic(messages);
+    }
+    return this.generateOpenAi(messages);
+  }
+
+  private async postJson(endpoint: string, headers: Record<string, string>, body: Record<string, unknown>) {
+    const response = await this.fetchFn(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: this.signal,
+    });
+    const rawBody = await response.text();
+    if (response.status === 429) {
+      throw new HttpProviderError(
+        'rate-limit',
+        redactWithKey(rawBody.slice(0, 300) || 'HTTP 429 rate limit exceeded.', this.apiKey),
+      );
+    }
+    if (!response.ok) {
+      throw new HttpProviderError(
+        'error',
+        redactWithKey(`HTTP ${response.status}: ${rawBody.slice(0, 400) || response.statusText}`, this.apiKey),
+      );
+    }
+    return safeJsonParse(rawBody) as Record<string, unknown>;
+  }
+
+  private async generateOpenAi(messages: BaseMessage[]): Promise<ChatResult> {
+    const endpoint = resolveOpenAiChatUrl(this.baseUrl);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    const body: Record<string, unknown> = {
+      model: this.model,
+      messages: toOpenAiMessages(messages),
+    };
+    if (this.enableCodingTools) {
+      body.tools = OPENAI_CODING_TOOLS;
+      body.tool_choice = 'auto';
+    }
+
+    const payload = await this.postJson(endpoint, headers, body);
+    const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
+    const u = payload.usage && typeof payload.usage === 'object' ? (payload.usage as Record<string, unknown>) : undefined;
+    const promptDetails = u?.prompt_tokens_details && typeof u.prompt_tokens_details === 'object'
+      ? (u.prompt_tokens_details as Record<string, unknown>)
+      : undefined;
+    const inputTokens = asNonNegInt(u?.prompt_tokens ?? u?.input_tokens);
+    const outputTokens = asNonNegInt(u?.completion_tokens ?? u?.output_tokens);
+    const cacheRead = asNonNegInt(promptDetails?.cached_tokens ?? u?.cache_read_input_tokens);
+
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : undefined;
+    const msg = first?.message && typeof first.message === 'object' ? (first.message as Record<string, unknown>) : undefined;
+    if (!msg) {
+      throw new HttpProviderError('error', 'Provider returned an empty response.');
+    }
+
+    const textContent = typeof msg.content === 'string' ? msg.content.trim() : '';
+    const rawToolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    const toolCalls = this.enableCodingTools
+      ? rawToolCalls
+          .filter((tc): tc is Record<string, unknown> => Boolean(tc && typeof tc === 'object'))
+          .map((call) => {
+            const fn = call.function && typeof call.function === 'object'
+              ? (call.function as Record<string, unknown>)
+              : {};
+            const parsedArgs = typeof fn.arguments === 'string' ? safeJsonParse(fn.arguments) : fn.arguments;
+            return {
+              id: typeof call.id === 'string' && call.id ? call.id : randomUUID(),
+              name: typeof fn.name === 'string' ? fn.name : 'unknown',
+              args: asArgsRecord(parsedArgs),
+              type: 'tool_call' as const,
+            };
+          })
+      : [];
+
+    const aiMessage = new AIMessage({
+      content: textContent,
+      tool_calls: toolCalls,
+      response_metadata: { model: resolvedModel },
+      usage_metadata: {
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        total_tokens: inputTokens + outputTokens,
+        ...(cacheRead > 0 ? { input_token_details: { cache_read: cacheRead } } : {}),
+      },
+    });
+    return { generations: [{ text: textContent, message: aiMessage }] };
+  }
+
+  private async generateAnthropic(messages: BaseMessage[]): Promise<ChatResult> {
+    const endpoint = resolveAnthropicMessagesUrl(this.baseUrl);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    };
+    if (this.apiKey) headers['x-api-key'] = this.apiKey;
+    const { system, messages: wireMessages } = toAnthropicPayload(messages);
+    const body: Record<string, unknown> = {
+      model: this.model,
+      max_tokens: 4096,
+      system,
+      messages: wireMessages,
+    };
+    if (this.enableCodingTools) {
+      body.tools = ANTHROPIC_CODING_TOOLS;
+    }
+
+    const payload = await this.postJson(endpoint, headers, body);
+    const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
+    const u = payload.usage && typeof payload.usage === 'object' ? (payload.usage as Record<string, unknown>) : undefined;
+    const inputTokens = asNonNegInt(u?.input_tokens);
+    const outputTokens = asNonNegInt(u?.output_tokens);
+    const cacheRead = asNonNegInt(u?.cache_read_input_tokens);
+
+    const blocks = Array.isArray(payload.content) ? payload.content : [];
+    const textBlocks: string[] = [];
+    const toolCalls: Array<{ id: string; name: string; args: Record<string, unknown>; type: 'tool_call' }> = [];
+
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as Record<string, unknown>;
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        textBlocks.push(b.text.trim());
+      } else if (this.enableCodingTools && b.type === 'tool_use' && typeof b.name === 'string') {
+        toolCalls.push({
+          id: typeof b.id === 'string' && b.id ? b.id : randomUUID(),
+          name: b.name,
+          args: asArgsRecord(b.input),
+          type: 'tool_call',
+        });
+      }
+    }
+
+    const textContent = textBlocks.join('\n\n');
+    const aiMessage = new AIMessage({
+      content: textContent,
+      tool_calls: toolCalls,
+      response_metadata: { model: resolvedModel },
+      usage_metadata: {
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        total_tokens: inputTokens + outputTokens,
+        ...(cacheRead > 0 ? { input_token_details: { cache_read: cacheRead } } : {}),
+      },
+    });
+    return { generations: [{ text: textContent, message: aiMessage }] };
+  }
+}
+
+const AgentLoopState = Annotation.Root({
+  ...MessagesAnnotation.spec,
+  rounds: Annotation<number>({
+    reducer: (_, next) => next,
+    default: () => 0,
+  }),
+});
+
+function buildLangChainWorktreeTools(cwd: string, onProgress: (summary: string) => void) {
+  return OPENAI_CODING_TOOLS.map((spec) =>
+    tool(
+      async (args: Record<string, unknown>) => {
+        onProgress(`Tool: ${spec.function.name}`);
+        return executeWorktreeTool(cwd, spec.function.name, args);
+      },
+      {
+        name: spec.function.name,
+        description: spec.function.description,
+        schema: spec.function.parameters as Record<string, unknown>,
+      },
+    ),
+  );
 }
 
 export class HttpApiAdapter implements RuntimeAdapter {
@@ -116,7 +453,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
   }
 
   private async executeTurn(input: StartTurnInput, signal: AbortSignal): Promise<boolean> {
-    const provider = input.provider === 'anthropic-compat' ? 'anthropic-compat' : 'openai-compat';
+    const provider: HttpCompatProvider = input.provider === 'anthropic-compat' ? 'anthropic-compat' : 'openai-compat';
     const defaultBaseUrl =
       provider === 'anthropic-compat' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
     const baseUrl = (input.baseUrl ?? '').trim() || defaultBaseUrl;
@@ -144,290 +481,94 @@ export class HttpApiAdapter implements RuntimeAdapter {
     input.onEvent({ type: 'conversation', conversationId: input.conversationId ?? `http-${randomUUID()}` });
     input.onEvent({ type: 'progress', summary: `Calling ${provider} (${model})` });
 
-    if (provider === 'anthropic-compat') {
-      return this.runAnthropicLoop({
-        baseUrl,
-        apiKey,
-        model,
-        systemPrompt,
-        enableCodingTools,
-        input,
-        signal,
-        startedAt,
-      });
-    }
-
-    return this.runOpenAiLoop({
+    const chatModel = new CompatHttpChatModel({
+      provider,
       baseUrl,
       apiKey,
       model,
-      systemPrompt,
       enableCodingTools,
-      input,
+      fetchFn: this.fetchFn,
       signal,
-      startedAt,
     });
-  }
 
-  private async runOpenAiLoop(params: {
-    baseUrl: string;
-    apiKey: string | null;
-    model: string;
-    systemPrompt: string;
-    enableCodingTools: boolean;
-    input: StartTurnInput;
-    signal: AbortSignal;
-    startedAt: number;
-  }): Promise<boolean> {
-    const endpoint = resolveOpenAiChatUrl(params.baseUrl);
-    const messages: Array<Record<string, unknown>> = [
-      { role: 'system', content: params.systemPrompt },
-      { role: 'user', content: params.input.prompt },
-    ];
-    let totalIn = 0;
-    let totalOut = 0;
-    let totalCache = 0;
-    let resolvedModel = params.model;
-    const finalTextParts: string[] = [];
+    const lcTools = enableCodingTools
+      ? buildLangChainWorktreeTools(input.cwd, (summary) => input.onEvent({ type: 'progress', summary }))
+      : [];
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (params.apiKey) {
-        headers.Authorization = `Bearer ${params.apiKey}`;
-      }
-      const body: Record<string, unknown> = {
-        model: params.model,
-        messages,
-      };
-      if (params.enableCodingTools) {
-        body.tools = OPENAI_CODING_TOOLS;
-        body.tool_choice = 'auto';
-      }
-
-      const response = await this.fetchFn(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: params.signal,
-      });
-
-      const rawBody = await response.text();
-      if (response.status === 429) {
-        params.input.onEvent({
-          type: 'rate-limit',
-          message: redactWithKey(rawBody.slice(0, 300) || 'HTTP 429 rate limit exceeded.', params.apiKey),
-          resetAt: null,
-        });
-        return false;
-      }
-      if (!response.ok) {
-        params.input.onEvent({
-          type: 'error',
-          message: redactWithKey(`HTTP ${response.status}: ${rawBody.slice(0, 400) || response.statusText}`, params.apiKey),
-        });
-        return false;
-      }
-
-      const payload = safeJsonParse(rawBody) as Record<string, unknown>;
-      if (typeof payload.model === 'string' && payload.model.trim()) {
-        resolvedModel = payload.model.trim();
-      }
-      if (payload.usage && typeof payload.usage === 'object') {
-        const u = payload.usage as Record<string, unknown>;
-        totalIn += asNonNegInt(u.prompt_tokens ?? u.input_tokens);
-        totalOut += asNonNegInt(u.completion_tokens ?? u.output_tokens);
-        const promptDetails =
-          u.prompt_tokens_details && typeof u.prompt_tokens_details === 'object'
-            ? (u.prompt_tokens_details as Record<string, unknown>)
-            : undefined;
-        totalCache += asNonNegInt(promptDetails?.cached_tokens ?? u.cache_read_input_tokens);
-      }
-
-      const choices = Array.isArray(payload.choices) ? payload.choices : [];
-      const first = choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : undefined;
-      const msg = first?.message && typeof first.message === 'object' ? (first.message as Record<string, unknown>) : undefined;
-      if (!msg) {
-        params.input.onEvent({ type: 'error', message: 'Provider returned an empty response.' });
-        return false;
-      }
-
-      const textContent = typeof msg.content === 'string' ? msg.content.trim() : '';
-      const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-
-      if (textContent && toolCalls.length === 0) {
-        finalTextParts.push(textContent);
-      }
-
-      if (!params.enableCodingTools || toolCalls.length === 0) {
-        break;
-      }
-
-      messages.push({
-        role: 'assistant',
-        content: typeof msg.content === 'string' ? msg.content : '',
-        tool_calls: toolCalls,
-      });
-
-      for (const tc of toolCalls) {
-        if (!tc || typeof tc !== 'object') continue;
-        const call = tc as Record<string, unknown>;
-        const callId = typeof call.id === 'string' && call.id ? call.id : randomUUID();
-        const fn = call.function && typeof call.function === 'object' ? (call.function as Record<string, unknown>) : {};
-        const toolName = typeof fn.name === 'string' ? fn.name : 'unknown';
-        const rawArgs = typeof fn.arguments === 'string' ? safeJsonParse(fn.arguments) : fn.arguments;
-
-        params.input.onEvent({ type: 'progress', summary: `Tool: ${toolName}` });
-        const result = await executeWorktreeTool(params.input.cwd, toolName, rawArgs);
-        messages.push({
-          role: 'tool',
-          tool_call_id: callId,
-          content: result,
-        });
-      }
-    }
-
-    const assistantText = finalTextParts.join('\n\n').trim() || 'Completed worktree changes.';
-    params.input.onEvent({ type: 'assistant', text: redactWithKey(assistantText, params.apiKey) });
-    if (totalIn > 0 || totalOut > 0) {
-      params.input.onEvent({
-        type: 'usage',
-        inputTokens: totalIn,
-        outputTokens: totalOut,
-        ...(totalCache > 0 ? { cacheReadTokens: totalCache } : {}),
-        totalTokens: totalIn + totalOut,
-        model: resolvedModel,
-        durationMs: Date.now() - params.startedAt,
-      });
-    }
-    return true;
-  }
-
-  private async runAnthropicLoop(params: {
-    baseUrl: string;
-    apiKey: string | null;
-    model: string;
-    systemPrompt: string;
-    enableCodingTools: boolean;
-    input: StartTurnInput;
-    signal: AbortSignal;
-    startedAt: number;
-  }): Promise<boolean> {
-    const endpoint = resolveAnthropicMessagesUrl(params.baseUrl);
-    const messages: Array<Record<string, unknown>> = [
-      { role: 'user', content: params.input.prompt },
-    ];
-    let totalIn = 0;
-    let totalOut = 0;
-    let totalCache = 0;
-    let resolvedModel = params.model;
-    const finalTextParts: string[] = [];
-
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-      };
-      if (params.apiKey) {
-        headers['x-api-key'] = params.apiKey;
-      }
-      const body: Record<string, unknown> = {
-        model: params.model,
-        max_tokens: 4096,
-        system: params.systemPrompt,
-        messages,
-      };
-      if (params.enableCodingTools) {
-        body.tools = ANTHROPIC_CODING_TOOLS;
-      }
-
-      const response = await this.fetchFn(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: params.signal,
-      });
-
-      const rawBody = await response.text();
-      if (response.status === 429) {
-        params.input.onEvent({
-          type: 'rate-limit',
-          message: redactWithKey(rawBody.slice(0, 300) || 'HTTP 429 rate limit exceeded.', params.apiKey),
-          resetAt: null,
-        });
-        return false;
-      }
-      if (!response.ok) {
-        params.input.onEvent({
-          type: 'error',
-          message: redactWithKey(`HTTP ${response.status}: ${rawBody.slice(0, 400) || response.statusText}`, params.apiKey),
-        });
-        return false;
-      }
-
-      const payload = safeJsonParse(rawBody) as Record<string, unknown>;
-      if (typeof payload.model === 'string' && payload.model.trim()) {
-        resolvedModel = payload.model.trim();
-      }
-      if (payload.usage && typeof payload.usage === 'object') {
-        const u = payload.usage as Record<string, unknown>;
-        totalIn += asNonNegInt(u.input_tokens);
-        totalOut += asNonNegInt(u.output_tokens);
-        totalCache += asNonNegInt(u.cache_read_input_tokens);
-      }
-
-      const blocks = Array.isArray(payload.content) ? payload.content : [];
-      const textBlocks: string[] = [];
-      const toolUses: Array<{ id: string; name: string; input: unknown }> = [];
-
-      for (const block of blocks) {
-        if (!block || typeof block !== 'object') continue;
-        const b = block as Record<string, unknown>;
-        if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-          textBlocks.push(b.text.trim());
-        } else if (b.type === 'tool_use' && typeof b.name === 'string') {
-          toolUses.push({
-            id: typeof b.id === 'string' && b.id ? b.id : randomUUID(),
-            name: b.name,
-            input: b.input,
-          });
+    const workflow = new StateGraph(AgentLoopState)
+      .addNode('model', async (state) => {
+        const reply = await chatModel.invoke(state.messages, { signal, callbacks: [] });
+        return { messages: [reply], rounds: state.rounds + 1 };
+      })
+      .addNode('tools', new ToolNode(lcTools))
+      .addEdge(START, 'model')
+      .addConditionalEdges('model', (state) => {
+        const last = state.messages.at(-1);
+        if (
+          enableCodingTools &&
+          last &&
+          isAIMessage(last) &&
+          (last.tool_calls?.length ?? 0) > 0 &&
+          state.rounds < MAX_TOOL_ROUNDS
+        ) {
+          return 'tools';
         }
-      }
+        return END;
+      })
+      .addEdge('tools', 'model')
+      .compile();
 
-      if (textBlocks.length > 0 && toolUses.length === 0) {
-        finalTextParts.push(textBlocks.join('\n\n'));
+    let result: typeof AgentLoopState.State;
+    try {
+      result = await workflow.invoke(
+        { messages: [new SystemMessage(systemPrompt), new HumanMessage(input.prompt)], rounds: 0 },
+        { callbacks: [], recursionLimit: MAX_TOOL_ROUNDS * 2 + 4, signal },
+      );
+    } catch (error) {
+      if (error instanceof HttpProviderError) {
+        if (error.kind === 'rate-limit') {
+          input.onEvent({ type: 'rate-limit', message: error.message, resetAt: null });
+        } else {
+          input.onEvent({ type: 'error', message: error.message });
+        }
+        return false;
       }
+      throw error;
+    }
 
-      if (!params.enableCodingTools || toolUses.length === 0) {
-        break;
-      }
+    let totalIn = 0;
+    let totalOut = 0;
+    let totalCache = 0;
+    let resolvedModel = model;
+    const finalTextParts: string[] = [];
 
-      messages.push({ role: 'assistant', content: blocks });
-      const toolResults: Array<Record<string, unknown>> = [];
-      for (const tu of toolUses) {
-        params.input.onEvent({ type: 'progress', summary: `Tool: ${tu.name}` });
-        const result = await executeWorktreeTool(params.input.cwd, tu.name, tu.input);
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tu.id,
-          content: result,
-        });
+    for (const msg of result.messages) {
+      if (!isAIMessage(msg)) continue;
+      if (typeof msg.response_metadata?.model === 'string' && msg.response_metadata.model.trim()) {
+        resolvedModel = msg.response_metadata.model.trim();
       }
-      messages.push({ role: 'user', content: toolResults });
+      if (msg.usage_metadata) {
+        totalIn += asNonNegInt(msg.usage_metadata.input_tokens);
+        totalOut += asNonNegInt(msg.usage_metadata.output_tokens);
+        totalCache += asNonNegInt(msg.usage_metadata.input_token_details?.cache_read);
+      }
+      const text = messageText(msg).trim();
+      if (text && (msg.tool_calls?.length ?? 0) === 0) {
+        finalTextParts.push(text);
+      }
     }
 
     const assistantText = finalTextParts.join('\n\n').trim() || 'Completed worktree changes.';
-    params.input.onEvent({ type: 'assistant', text: redactWithKey(assistantText, params.apiKey) });
+    input.onEvent({ type: 'assistant', text: redactWithKey(assistantText, apiKey) });
     if (totalIn > 0 || totalOut > 0) {
-      params.input.onEvent({
+      input.onEvent({
         type: 'usage',
         inputTokens: totalIn,
         outputTokens: totalOut,
         ...(totalCache > 0 ? { cacheReadTokens: totalCache } : {}),
         totalTokens: totalIn + totalOut,
         model: resolvedModel,
-        durationMs: Date.now() - params.startedAt,
+        durationMs: Date.now() - startedAt,
       });
     }
     return true;

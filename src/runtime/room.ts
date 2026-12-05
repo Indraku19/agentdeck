@@ -1,3 +1,6 @@
+import { readAgentEnvelope } from './agent-protocol.ts';
+import { DurableWorkflowEngine } from './workflow-engine.ts';
+import type { WorkflowEvent } from '../../shared/types/commands.ts';
 import { ExecutionService } from './execution-service.ts';
 import { generalRoomId, roomAgents } from '../../shared/domain/rooms.ts';
 import { getMaxConcurrency } from "../../shared/domain/concurrency.ts";
@@ -90,14 +93,15 @@ export function formatRoomTurnPrompt(params: {
     '- Handles identify agents; roles authorize actions; account names identify provider sessions. A mention is not a Board assignment or approval. Team room replies do not perform task review. Only the assigned independent reviewer may approve in the task worktree; developers submit with action review.',
   ];
 
-  if (agent.role === 'orchestrator' && project.workflowMode === 'Automatic') {
+  if (agent.role === 'orchestrator') {
     lines.push(
-      '## Autonomous division planning',
+      '## Division planning',
+      project.workflowMode === 'Automatic' ? 'Validated plans may be applied and dispatched automatically.' : project.workflowMode === 'Plan & approve' ? 'Return the structured proposal for human approval. Work dispatch remains explicit after approval.' : 'Return proposals. The human chooses tasks and explicitly starts execution.',
       'When the human requests a build, you own the complete implementation prompts and acceptance criteria. Return a concise human-readable plan with @handles, followed by exactly one ```agentdeck JSON block.',
       'Schema: {"tasks":[{"key":"catalog","title":"Build catalog","agent":"<developer-handle>","repo":"<repository-name>","description":"Complete executable implementation instructions, APIs and file ownership","acceptance":["Concrete verification"],"dependsOn":[]}]}',
       'For non-coding work, use kind: "artifact" with repo: "artifacts" and require real local Markdown, HTML, text, CSV, JSON or SVG outputs. Artifact tasks do not require a Git repository. For coding work use kind: "coding" and an actual repository.',
       'Replace schema placeholders with actual repository names and active developer handles from the roster. Select the developer whose specialty matches the task and its file ownership; do not default every task to the same handle. Each task key is unique. dependsOn contains task keys. Include all necessary module contracts in descriptions. Parallel tasks must own separate files. Dependencies are integrated before downstream worktrees are created.',
-      'Assign implementation tasks only to developer/custom roles. Reviewers independently review each implementation; do not assign them their own implementation. Do not create a separate reviewer task. The system automatically creates and dispatches your structured plan and hands developer submissions to reviewers.',
+      'Assign implementation tasks only to developer/custom roles. Reviewers independently review each implementation; do not assign them their own implementation. Do not create a separate reviewer task. The project workflow mode determines plan approval and dispatch. Developer submissions require independent review before acceptance.',
       'For changing existing work, use one ```agentdeck JSON block with {"updates":[{"taskId":"<existing-task-id>","instruction":"Complete replacement direction for this task","agent":"<developer-handle>","priority":"High"}]}. The optional agent field must be an active developer/custom handle and explicitly changes implementation ownership, returning the task to implementation even during review. Omit agent to keep the current recipient. Mentioning a handle in prose does not change Board ownership. Keep prose and structured assignments consistent. Do not create duplicate tasks. For progress summaries/questions omit control blocks.',
     );
   }
@@ -233,11 +237,16 @@ export class GroupRoomCoordinator {
   private readonly pendingQueue: QueuedRoomTurn[] = [];
   private readonly activeTurns = new Map<string, ActiveRoomTurnRecord>();
   private closed = false;
+  private readonly workflow: DurableWorkflowEngine;
+  private readonly approvePlan?: (projectId: string, roomId: string, messageId: string) => Promise<{ createdTasks: Task[]; message: RoomMessage }>;
+  private readonly awaitingResult = new Set<string>();
+  private readonly queuedResults = new Map<string, QueuedAgentInfo[]>();
 
   constructor(options: {
     store: WorkspaceStore;
     adapter: RuntimeAdapter;
     execution?: ExecutionService;
+    approvePlan?: (projectId: string, roomId: string, messageId: string) => Promise<{ createdTasks: Task[]; message: RoomMessage }>;
     getProviderCapabilities?: () => Record<AccountProvider, ProviderCapability>;
     getActiveTaskRunsCount: () => number;
     isAccountBusyInTaskRun: (accountId: string) => boolean;
@@ -261,6 +270,18 @@ export class GroupRoomCoordinator {
     this.onStateChange = options.onStateChange;
     this.onRuntimeChange = options.onRuntimeChange;
     this.onAfterAgentReply = options.onAfterAgentReply;
+    this.approvePlan = options.approvePlan;
+    this.workflow = new DurableWorkflowEngine({ store: this.store, route: event => event.kind === 'room-message' ? 'enqueue_room' : 'ignore', handlers: { enqueue_room: event => { this.routeMessage(event); } }, changed: this.onRuntimeChange });
+    for (const raw of this.store.queuedRoomTurns()) {
+      const saved = raw as Omit<QueuedRoomTurn, 'triggerMessage'> & { triggerMessageId: string; definitionVersion: number };
+      try {
+        if (saved.definitionVersion !== 1 || !saved.roomId) throw new Error('Incompatible room turn.');
+        this.store.requireRoom(saved.projectId, saved.roomId, true);
+        this.pendingQueue.push({ ...saved, triggerMessage: this.store.findRoomMessage(saved.projectId, saved.roomId, saved.triggerMessageId) });
+      } catch { this.store.setRoomTurn(saved.turnId, 'attention'); }
+    }
+    for (const event of [...this.store.workflowEvents()].reverse().filter(e => e.kind === 'room-message' && e.state === 'queued')) void this.workflow.run(event);
+    queueMicrotask(() => this.pumpQueue());
   }
 
   runningCount(): number {
@@ -369,7 +390,7 @@ export class GroupRoomCoordinator {
         continue;
       }
 
-      this.pendingQueue.push({
+      const queued: QueuedRoomTurn = {
         turnId: randomUUID(),
         projectId: params.projectId,
         roomId: params.triggerMessage.roomId,
@@ -380,14 +401,17 @@ export class GroupRoomCoordinator {
         autoDelegate: params.autoDelegate,
         extraDirective: params.extraDirective,
         enqueuedAt: new Date().toISOString(),
-      });
+      };
+      const { triggerMessage, ...saved } = queued;
+      this.store.saveRoomTurn(queued.turnId, queued.roomId!, { ...saved, triggerMessageId: triggerMessage.id, definitionVersion: 1 });
+      this.pendingQueue.push(queued);
       queuedAgents.push({ agentId: agent.id, handle: agent.handle, accountId: agent.accountId });
     }
 
     return queuedAgents;
   }
 
-  postUserMessage(input: {
+  async postUserMessage(input: {
     roomId?: string;
     projectId: string;
     text: string;
@@ -395,7 +419,7 @@ export class GroupRoomCoordinator {
     explicitHandles?: string[];
     kind?: RoomMessage['kind'];
     extraDirective?: string;
-  }): { message: RoomMessage; queuedAgents: QueuedAgentInfo[] } {
+  }): Promise<{ message: RoomMessage; queuedAgents: QueuedAgentInfo[] }> {
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === input.projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
@@ -420,12 +444,30 @@ export class GroupRoomCoordinator {
     const version = this.store.appendRoomMessage(userMessage);
     this.onStateChange?.(version);
 
+    const eventId = `room-message:${userMessage.id}`;
+    this.awaitingResult.add(eventId);
+    await this.workflow.run({ id: eventId, kind: 'room-message', projectId: proj.id, roomId: room.id, scopeId: `room:${room.id}`, generation: 0, definitionVersion: 1, payload: { messageId: userMessage.id, handles: input.explicitHandles, directive: input.extraDirective, autoDelegate: input.autoDelegate ?? true, depth: 0 } });
+    this.awaitingResult.delete(eventId);
+    const record = this.store.workflowEvent(eventId);
+    if (record?.state === 'attention') throw new DeckError('INVALID_COMMAND', record.detail ?? 'Room workflow needs attention.');
+    const queuedAgents = this.queuedResults.get(eventId) ?? [];
+    this.queuedResults.delete(eventId);
+    return { message: userMessage, queuedAgents };
+  }
+
+  private routeMessage(event: WorkflowEvent) {
+    const snap = this.store.snapshot();
+    const proj = snap.state.projects.find(p => p.id === event.projectId);
+    if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const room = this.store.requireRoom(proj.id, event.roomId, true);
+    const userMessage = this.store.findRoomMessage(proj.id, room.id, event.payload.messageId!);
+    const members = roomAgents(snap.state, room), mentions = userMessage.mentions;
     const implicitPm = proj.workflowMode === 'Automatic' && mentions.length === 0 ? members.filter(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator').slice(0, 1).map(a => a.handle) : undefined;
     const lead = members.find(a => a.active && a.id === room.coordinatorId && a.role === 'orchestrator');
     const directedPm = proj.workflowMode === 'Automatic' && mentions[0] === lead?.handle ? [lead.handle] : undefined;
     const missingCoordinator = proj.workflowMode === "Automatic" && mentions.length === 0 && !lead;
-    const targets = missingCoordinator ? [] : resolveTargetAgents(members, input.text, input.explicitHandles ?? directedPm ?? implicitPm);
-    if (missingCoordinator || (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !input.explicitHandles?.length)) {
+    const targets = missingCoordinator ? [] : resolveTargetAgents(members, userMessage.text, event.payload.handles ?? directedPm ?? implicitPm);
+    if (missingCoordinator || (targets.length === 0 && mentions.length > 0 && !mentions.includes('all') && !event.payload.handles?.length)) {
       const notice: RoomMessage = {
         id: randomUUID(),
         projectId: proj.id,
@@ -449,14 +491,14 @@ export class GroupRoomCoordinator {
       roomId: room.id,
       targets,
       triggerMessage: userMessage,
-      depth: 0,
-      autoDelegate: input.autoDelegate ?? true,
-      extraDirective: input.extraDirective,
+      depth: event.payload.depth ?? 0,
+      autoDelegate: event.payload.autoDelegate ?? true,
+      extraDirective: event.payload.directive,
     });
 
     this.pumpQueue();
     this.onRuntimeChange?.();
-    return { message: userMessage, queuedAgents };
+    if (this.awaitingResult.has(event.id)) this.queuedResults.set(event.id, queuedAgents);
   }
 
   pumpQueue() {
@@ -470,11 +512,13 @@ export class GroupRoomCoordinator {
       const agent = preSnap.state.agents.find((a) => a.id === q.agentId);
       const room = preSnap.state.rooms?.find(r => r.id === q.roomId);
       if (!agent || !agent.active || !room || room.archived || !room.members.some(m => m.agentId === agent.id)) {
+        this.store.setRoomTurn(q.turnId, 'cancelled');
         this.pendingQueue.splice(i, 1);
         continue;
       }
       const acc = preSnap.state.accounts.find((a) => a.id === agent.accountId);
       if (!acc || acc.authState !== 'user-confirmed' || acc.quotaStatus === 'limited') {
+        this.store.setRoomTurn(q.turnId, 'cancelled');
         this.pendingQueue.splice(i, 1);
         try {
           const sysMsg: RoomMessage = {
@@ -570,6 +614,7 @@ export class GroupRoomCoordinator {
       let errorMessage: string | undefined;
 
       try {
+        this.store.setRoomTurn(item.turnId, 'running');
         record.handle = this.execution.start({
           runId: item.turnId,
           dispatchId: item.turnId,
@@ -624,6 +669,7 @@ export class GroupRoomCoordinator {
                   : event.code === 0 && !errorMessage
                     ? 'completed'
                     : 'failed';
+              this.store.setRoomTurn(item.turnId, outcome);
               const assistantText = assistantChunks.join('\n\n').trim() || undefined;
 
               try {
@@ -715,13 +761,7 @@ export class GroupRoomCoordinator {
                       (target) => target.id !== agent.id && ['developer', 'custom'].includes(target.role),
                     );
                     if (devTargets.length > 0) {
-                      this.enqueueTargets({
-                        projectId: freshProj.id,
-                        targets: devTargets,
-                        triggerMessage: appendedMessage,
-                        depth: 1,
-                        autoDelegate: false,
-                      });
+                      void this.workflow.run({ id: `room-followup:${appendedMessage.id}`, kind: 'room-message', projectId: freshProj.id, roomId: room.id, scopeId: `room:${room.id}`, generation: 0, definitionVersion: 1, payload: { messageId: appendedMessage.id, depth: 1, autoDelegate: false, handles: devTargets.map(a => a.handle) } });
                     }
                   }
                   this.onAfterAgentReply?.({
@@ -742,6 +782,7 @@ export class GroupRoomCoordinator {
         });
       } catch (err) {
         this.activeTurns.delete(item.turnId);
+        this.store.setRoomTurn(item.turnId, 'failed');
         try {
           const msg: RoomMessage = {
             id: randomUUID(),
@@ -772,12 +813,12 @@ export class GroupRoomCoordinator {
     }
   }
 
-  delegateViaPm(input: {
+  async delegateViaPm(input: {
     roomId?: string;
     projectId: string;
     goal: string;
     autoDelegate?: boolean;
-  }): { message: RoomMessage; queuedAgents: QueuedAgentInfo[]; pmAgent: WorkspaceAgent } {
+  }): Promise<{ message: RoomMessage; queuedAgents: QueuedAgentInfo[]; pmAgent: WorkspaceAgent }> {
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === input.projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
@@ -787,7 +828,7 @@ export class GroupRoomCoordinator {
       throw new DeckError('AGENT_NOT_FOUND', 'No active agent is available to orchestrate this goal.');
     }
 
-    const res = this.postUserMessage({
+    const res = await this.postUserMessage({
       projectId: proj.id,
       roomId: room.id,
       text: `@${pmAgent.handle} ${input.goal}`,
@@ -799,10 +840,10 @@ export class GroupRoomCoordinator {
     return { ...res, pmAgent };
   }
 
-  createTasksFromMessage(projectId: string, messageId: string, roomId = generalRoomId(projectId)): {
+  async createTasksFromMessage(projectId: string, messageId: string, roomId = generalRoomId(projectId)): Promise<{
     createdTasks: Task[];
     message: RoomMessage;
-  } {
+  }> {
     const snap = this.store.snapshot();
     const proj = snap.state.projects.find((p) => p.id === projectId);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
@@ -813,6 +854,7 @@ export class GroupRoomCoordinator {
     if (targetMsg.delegatedTaskIds?.length) return { createdTasks: snap.state.tasks.filter(t => targetMsg.delegatedTaskIds!.includes(t.id)), message: targetMsg };
 
     if (targetMsg.senderRole !== 'orchestrator' || targetMsg.delivery !== 'completed' || targetMsg.agentId !== room.coordinatorId) throw new DeckError('INVALID_COMMAND', 'Only a completed plan from the room coordinator can create tasks.');
+    if (readAgentEnvelope(targetMsg.text) && this.approvePlan) return this.approvePlan(projectId, room.id, targetMsg.id);
     const items = extractDelegationItems(targetMsg.text, roomAgents(snap.state, room), proj.repos);
     if (items.length === 0) {
       throw new DeckError(
@@ -914,13 +956,14 @@ export class GroupRoomCoordinator {
   }
 
   stopAgentTurns(projectId: string, agentId: string, roomId?: string) {
-    for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId && (!roomId || this.pendingQueue[i].roomId === roomId)) this.pendingQueue.splice(i, 1);
+    for (let i = this.pendingQueue.length - 1; i >= 0; i--) if (this.pendingQueue[i].projectId === projectId && this.pendingQueue[i].agentId === agentId && (!roomId || this.pendingQueue[i].roomId === roomId)) { this.store.setRoomTurn(this.pendingQueue[i].turnId, 'cancelled'); this.pendingQueue.splice(i, 1); }
     for (const record of this.activeTurns.values()) if (record.summary.projectId === projectId && record.summary.agentId === agentId && (!roomId || record.summary.roomId === roomId)) { record.stopping = true; record.handle.stop(); }
   }
 
   stopProjectTurns(projectId: string, roomId?: string) {
     for (let i = this.pendingQueue.length - 1; i >= 0; i -= 1) {
       if (this.pendingQueue[i].projectId === projectId && (!roomId || this.pendingQueue[i].roomId === roomId)) {
+        this.store.setRoomTurn(this.pendingQueue[i].turnId, 'cancelled');
         this.pendingQueue.splice(i, 1);
       }
     }
@@ -933,8 +976,9 @@ export class GroupRoomCoordinator {
     this.onRuntimeChange?.();
   }
 
-  close() {
+  async close() {
     this.closed = true;
+    await this.workflow.close();
     this.pendingQueue.length = 0;
     for (const active of this.activeTurns.values()) {
       active.stopping = true;

@@ -237,9 +237,9 @@ export function TeamRoomPage({
               m.senderRole === "orchestrator" &&
               m.delivery === "completed" &&
               (!m.delegatedTaskIds || m.delegatedTaskIds.length === 0) &&
-              m.mentions.some((h) =>
+              (m.text.includes("```agentdeck") || m.mentions.some((h) =>
                 activeAgents.some((a) => a.handle === h && ["developer", "custom"].includes(a.role)),
-              );
+              ));
             const deliveryBadge =
               m.delivery === "queued" ? (
                 <span className="message-status queued">Queued</span>
@@ -326,7 +326,7 @@ export function TeamRoomPage({
                         <Plus size={13} />
                         {roomCreatingTaskMsgId === m.id
                           ? "Creating…"
-                          : "Create tasks"}
+                          : currentProject?.workflowMode === "Plan & approve" ? "Approve plan" : "Create tasks"}
                       </button>
                     )}
                   </div>
