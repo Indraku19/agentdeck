@@ -11,6 +11,7 @@ import type {
   LoginMethod,
   LoginSessionState,
   ProjectIndexReport,
+  ProjectWorkflowOverview,
   ProviderModelOption,
   RoomMessage,
   TaskChanges,
@@ -485,6 +486,21 @@ export function useWorkspace() {
         });
         if (!response.ok) return null;
         return (await response.json()) as ProjectIndexReport;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const fetchProjectWorkflow = useCallback(
+    async (projectId: string): Promise<ProjectWorkflowOverview | null> => {
+      try {
+        const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow`, {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) return null;
+        return (await response.json()) as ProjectWorkflowOverview;
       } catch {
         return null;
       }
@@ -1114,6 +1130,7 @@ export function useWorkspace() {
     startWorkflowScheduler,
     pauseWorkflowScheduler,
     fetchProjectIndex,
+    fetchProjectWorkflow,
     launchAccountLogin,
     startAccountLogin,
     getAccountLoginStatus,

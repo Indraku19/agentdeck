@@ -1,4 +1,4 @@
-import type { WorkflowEvent, WorkflowOperation } from '../../shared/types/commands.ts';
+import type { PendingWorkflowPlan, ProjectWorkflowOverview, WorkflowCheckpointSummary, WorkflowEvent, WorkflowOperation } from '../../shared/types/commands.ts';
 import { captureArtifacts, inspectArtifacts, readArtifact } from '../runtime/artifacts.ts';
 import { generalRoom, generalRoomId, projectRooms } from '../../shared/domain/rooms.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -1099,6 +1099,91 @@ export class WorkspaceStore {
   operations(subjectId?: string): WorkflowOperation[] {
     const rows = (subjectId === undefined ? this.db.prepare('SELECT data FROM workflow_operations ORDER BY rowid DESC LIMIT 200').all() : this.db.prepare('SELECT data FROM workflow_operations WHERE subject_id=? ORDER BY rowid DESC LIMIT 200').all(subjectId)) as { data: string }[];
     return rows.map(row => JSON.parse(row.data));
+  }
+
+  projectWorkflow(projectId: string): Omit<ProjectWorkflowOverview, 'schedulerActive'> {
+    const state = this.snapshot().state;
+    const project = state.projects.find(p => p.id === projectId);
+    if (!project) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
+    const rooms = projectRooms(state, projectId);
+    const activeRooms = rooms.filter(r => !r.archived);
+    const pendingPlans: PendingWorkflowPlan[] = [];
+    for (const room of activeRooms) {
+      const members = state.agents.filter(a => a.active && room.members.some(m => m.agentId === a.id));
+      const messages = this.roomMessages(projectId, room.id);
+      for (const msg of [...messages].reverse()) {
+        if (msg.senderType !== 'agent' || msg.senderRole !== 'orchestrator' || msg.delivery !== 'completed') continue;
+        if (msg.delegatedTaskIds?.length) continue;
+        const hasStructuredPlan = msg.text.includes('```agentdeck');
+        const hasDelegatableMention = msg.mentions.some(h =>
+          members.some(a => a.handle === h && ['developer', 'custom'].includes(a.role)),
+        );
+        if (!hasStructuredPlan && !hasDelegatableMention) continue;
+        const cleanText = redactSecrets(msg.text).replace(/```agentdeck[\s\S]*?```/g, '').trim() || msg.text;
+        pendingPlans.push({
+          messageId: msg.id,
+          roomId: room.id,
+          roomName: room.name,
+          senderName: msg.senderName,
+          ...(msg.senderHandle ? { senderHandle: msg.senderHandle } : {}),
+          time: msg.time,
+          preview: cleanText.length > 280 ? `${cleanText.slice(0, 277)}…` : cleanText,
+          hasStructuredPlan,
+        });
+      }
+    }
+
+    const events = this.workflowEvents(projectId).slice(0, 100);
+    const allProjectEventIds = new Set(
+      (this.db.prepare('SELECT id FROM workflow_events WHERE project_id=?').all(projectId) as { id: string }[]).map(r => r.id),
+    );
+    const taskIds = new Set(state.tasks.filter(t => t.project === projectId).map(t => t.id));
+    const roomIds = new Set(rooms.map(r => r.id));
+    const operations = this.operations()
+      .filter(
+        op =>
+          taskIds.has(op.subjectId) ||
+          roomIds.has(op.subjectId) ||
+          op.subjectId === `room:${projectId}` ||
+          [...roomIds].some(rid => op.subjectId === `room:${rid}`),
+      )
+      .slice(0, 100);
+
+    const checkpointRows = this.db
+      .prepare('SELECT thread_id, checkpoint_id, metadata FROM workflow_checkpoints ORDER BY rowid DESC LIMIT 400')
+      .all() as Array<{ thread_id: string; checkpoint_id: string; metadata: string }>;
+    const checkpoints: WorkflowCheckpointSummary[] = [];
+    for (const row of checkpointRows) {
+      const match = /^workflow:v\d+:(.+)$/.exec(row.thread_id);
+      const eventId = match?.[1];
+      if (!eventId || !allProjectEventIds.has(eventId)) continue;
+      let step: number | undefined;
+      let source: string | undefined;
+      try {
+        const parsed = JSON.parse(row.metadata) as { value?: { step?: unknown; source?: unknown } };
+        if (typeof parsed.value?.step === 'number') step = parsed.value.step;
+        if (typeof parsed.value?.source === 'string') source = parsed.value.source;
+      } catch {
+        // Ignore unparseable metadata.
+      }
+      checkpoints.push({
+        threadId: row.thread_id,
+        checkpointId: row.checkpoint_id,
+        ...(step !== undefined ? { step } : {}),
+        ...(source ? { source } : {}),
+        eventId,
+      });
+      if (checkpoints.length >= 50) break;
+    }
+
+    return {
+      projectId,
+      workflowMode: project.workflowMode ?? 'Manual workflow',
+      pendingPlans,
+      events,
+      operations,
+      checkpoints,
+    };
   }
 
   taskChecks(taskId: string): CheckRun[] {

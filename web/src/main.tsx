@@ -8,6 +8,8 @@ import "./styles/drawer.css";
 import "./styles/context.css";
 import "./styles/accounts.css";
 import "./styles/room.css";
+import "./styles/workflow.css";
+import "./styles/docs.css";
 import "./styles/modals.css";
 import "./styles/layout.css";
 

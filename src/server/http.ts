@@ -375,6 +375,17 @@ export function createWorkspaceService(options: {
           json(res, 200, { ...stopped, runtime: runtime.status() });
           return;
         }
+        const workflowGetMatch = /^\/api\/projects\/([^/]+)\/workflow$/.exec(url.pathname);
+        if (workflowGetMatch && req.method === 'GET') {
+          const projectId = decodePathSegment(workflowGetMatch[1]);
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(projectId)) throw new DeckError('INVALID_COMMAND', 'Invalid project reference.');
+          const overview = store.projectWorkflow(projectId);
+          json(res, 200, {
+            ...overview,
+            schedulerActive: runtime.status().scheduler.activeProjectIds.includes(projectId),
+          });
+          return;
+        }
         const workflowMatch = /^\/api\/projects\/([^/]+)\/workflow\/(step|start|pause)$/.exec(url.pathname);
         if (workflowMatch && req.method === 'POST') {
           const projectId = decodePathSegment(workflowMatch[1]);

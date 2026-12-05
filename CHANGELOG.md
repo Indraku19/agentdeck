@@ -6,6 +6,7 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Project Workflow page (`/api/projects/:projectId/workflow`) with room/work-kind/task filtering, stage overview, pending coordinator plan approval, task controls and collapsible checkpoints/operations/event logs, plus a bundled local Docs reference page.
 - Durable LangGraph task and room workflow orchestration (`DurableWorkflowEngine`, `WorkflowCoordinator`) with SQLite schema 8 `workflow_events` and `workspace_room_turns`, explicit `Plan & approve` coordinator plan approval, incompatible definition attention states and LangChain/LangGraph tool loops for API-compatible providers.
 - Shared task/room execution admission with durable provider operation receipts. Previously recorded operations cannot be silently dispatched again; unfinished receipts require inspection after restart.
 - Artifact tasks for repository-free business work, with isolated local directories, immutable file versions, independent review, fresh file verification and authenticated exports. Accepted artifacts are local results, not Git merges or published content.

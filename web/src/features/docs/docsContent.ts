@@ -1,0 +1,314 @@
+import type { Page } from "../../../../shared/types/workspace.ts";
+
+export type DocCategory =
+  | "All"
+  | "Workspace"
+  | "Rooms & roles"
+  | "Execution & review"
+  | "Automation & recovery";
+
+export type DocEntry = {
+  id: string;
+  term: string;
+  category: Exclude<DocCategory, "All">;
+  summary: string;
+  definition: string;
+  example: string;
+  rules: string[];
+  keywords: string[];
+  relatedPages: Array<{ label: string; page: Page }>;
+};
+
+export const DOC_CATEGORIES: DocCategory[] = [
+  "All",
+  "Workspace",
+  "Rooms & roles",
+  "Execution & review",
+  "Automation & recovery",
+];
+
+export const DOC_ENTRIES: DocEntry[] = [
+  {
+    id: "project",
+    term: "Project",
+    category: "Workspace",
+    summary: "A top-level container representing one product, business, or initiative.",
+    definition:
+      "A project groups its own Kanban Board, Rooms, shared Context, Workflow automation mode, and optional Git repositories. Coding projects link one or more local repositories, while non-coding business projects can run with zero repositories.",
+    example:
+      "Create a \"Q3 Launch\" project with a Building room (linked to your app repository) and a Marketing room (producing local Markdown and HTML artifacts without a Git repository).",
+    rules: [
+      "Task numbering (such as AA-1, AA-2) is scoped independently per project.",
+      "Workflow automation mode is configured at the project level and applies across all rooms inside it.",
+    ],
+    keywords: ["board", "initiative", "product", "numbering", "context"],
+    relatedPages: [
+      { label: "Open Board", page: "Board" },
+      { label: "Open Context", page: "Context" },
+    ],
+  },
+  {
+    id: "room",
+    term: "Room",
+    category: "Rooms & roles",
+    summary: "An isolated collaboration space inside a project with its own team roster and history.",
+    definition:
+      "Rooms let functional sub-teams (such as Building, Marketing, Sales, or Design) hold focused discussions and plans inside one project. Every project starts with a General room and lets you add, edit, or archive additional rooms.",
+    example:
+      "In the Marketing room, @all pings only Marketing room members and never triggers engineers who only belong to the Building room.",
+    rules: [
+      "Each room keeps separate message history, turn queues, and provider working directories.",
+      "Membership changes and archiving are blocked while a room has active or queued turns or in-flight tasks.",
+    ],
+    keywords: ["rooms", "general", "team room", "mentions", "roster", "archive"],
+    relatedPages: [
+      { label: "Open Rooms", page: "Team room" },
+      { label: "Open Workflow", page: "Workflow" },
+    ],
+  },
+  {
+    id: "role",
+    term: "Role",
+    category: "Rooms & roles",
+    summary: "System authorization roles (orchestrator, developer, reviewer, custom) paired with descriptive job roles.",
+    definition:
+      "AgentDeck separates system authorization (role) from display specialization (jobRole). The system role controls who may coordinate plans, implement work, or perform independent reviews, whereas jobRole describes domain expertise such as Frontend, Copywriter, or Sales Strategist.",
+    example:
+      "An agent with system role developer and jobRole Copywriter can draft local marketing artifacts, while only a separate reviewer agent can approve the submission.",
+    rules: [
+      "Editing jobRole or tags never grants orchestration or review authority.",
+      "A room coordinator (orchestrator) and an independent reviewer must be explicitly assigned.",
+    ],
+    keywords: ["jobRole", "orchestrator", "developer", "reviewer", "custom", "permissions"],
+    relatedPages: [
+      { label: "Manage Agents", page: "Agent presets" },
+      { label: "Open Rooms", page: "Team room" },
+    ],
+  },
+  {
+    id: "tag",
+    term: "Tag",
+    category: "Rooms & roles",
+    summary: "Flexible metadata labels used to organize agents and filter tasks.",
+    definition:
+      "Tags are descriptive labels attached to agents (for example engineering, marketing, content, or sales) and tasks. They help coordinators and humans match specialists to work without altering permission gates.",
+    example:
+      "Tag your SEO specialist with marketing and growth so it is easy to identify when assembling a new Marketing room.",
+    rules: [
+      "Tags are purely descriptive and never bypass system role checks or review separation.",
+    ],
+    keywords: ["tags", "labels", "specialty", "metadata"],
+    relatedPages: [{ label: "Manage Agents", page: "Agent presets" }],
+  },
+  {
+    id: "account",
+    term: "Account",
+    category: "Workspace",
+    summary: "An authenticated provider identity with its own concurrency lock and quota state.",
+    definition:
+      "Accounts represent individual logins or API keys for AI providers. AgentDeck enforces one active run per account across all projects and rooms, tracks token usage windows, and requires explicit user identity confirmation before execution.",
+    example:
+      "Assign your coordinator and reviewer to a `personal` account and your developers to a `work` account so reviews and implementations can progress independently.",
+    rules: [
+      "Unverified or collision-detected accounts cannot run tasks or room turns.",
+      "Rate-limited (429) accounts stay visibly blocked rather than rotating silently to another account.",
+    ],
+    keywords: ["identity", "auth", "quota", "rate limit", "lock", "api key"],
+    relatedPages: [
+      { label: "Open Accounts", page: "Accounts" },
+      { label: "Open Settings", page: "Settings" },
+    ],
+  },
+  {
+    id: "provider",
+    term: "Provider",
+    category: "Workspace",
+    summary: "The CLI runtime or API-compatible service backing an account.",
+    definition:
+      "AgentDeck supports official CLI providers (Antigravity agy, Claude claude, Codex codex) as well as OpenAI-compatible and Anthropic-compatible HTTP endpoints. API-compatible accounts store secrets in local restricted files and execute tool loops through LangChain and LangGraph.",
+    example:
+      "Connect an openai-compat account with a local or hosted base URL and select its model per agent in the Agents page.",
+    rules: [
+      "Provider secrets are stored outside workspace.db and redacted from logs, diffs, and errors.",
+      "Read-only room planning turns omit file-editing tools on API-compatible providers.",
+    ],
+    keywords: ["antigravity", "claude", "codex", "openai-compat", "anthropic-compat", "langchain"],
+    relatedPages: [
+      { label: "Configure Accounts", page: "Accounts" },
+      { label: "Manage Agents", page: "Agent presets" },
+    ],
+  },
+  {
+    id: "workflow",
+    term: "Workflow",
+    category: "Automation & recovery",
+    summary: "The durable LangGraph lifecycle coordinating plans, implementation, checks, review, and acceptance.",
+    definition:
+      "AgentDeck's workflow engine orchestrates room message routing, plan approvals, task submissions, recorded checks, revision loops, and final local acceptance. Each transition is recorded as a versioned workflow event tied to the task generation.",
+    example:
+      "Open the Workflow page to filter tasks by room or work kind, approve pending coordinator plans, or inspect why a task needs human attention.",
+    rules: [
+      "Every execution is bound to a task generation; human interruptions increment the generation and supersede stale results.",
+      "Every workflow definition carries a definitionVersion; incompatible stored versions enter an explicit attention state instead of resetting.",
+    ],
+    keywords: ["langgraph", "generation", "lifecycle", "stages", "plan", "recovery"],
+    relatedPages: [
+      { label: "Open Workflow", page: "Workflow" },
+      { label: "Open Board", page: "Board" },
+    ],
+  },
+  {
+    id: "checkpoint",
+    term: "Checkpoint",
+    category: "Automation & recovery",
+    summary: "Persisted SQLite LangGraph state that resumes pure workflow steps without replaying side effects.",
+    definition:
+      "Checkpoints store graph step decisions and identity references in local SQLite (workflow_checkpoints). Combined with durable workflow_operations receipts, checkpoints allow safe recovery after restarts while refusing to blindly re-run uncertain provider launches or Git integrations.",
+    example:
+      "If the local service stops mid-integration or mid-turn, restarting marks the unfinished operation as attention so you can inspect it rather than duplicating commits or charges.",
+    rules: [
+      "A checkpoint never certifies that a provider run, check, or Git merge succeeded.",
+      "Recorded provider and integration operation IDs cannot be silently launched a second time.",
+    ],
+    keywords: ["sqlite", "persistence", "recovery", "restart", "operation", "receipt"],
+    relatedPages: [
+      { label: "Inspect Workflow", page: "Workflow" },
+      { label: "Open Activity", page: "Activity" },
+    ],
+  },
+  {
+    id: "repository",
+    term: "Repository",
+    category: "Execution & review",
+    summary: "A linked local Git repository required for coding tasks.",
+    definition:
+      "Coding projects attach one or more local Git repositories (with optional check commands such as npm test). AgentDeck validates repository paths, prevents sensitive-file indexing, and enforces clean repository state before integrating approved changes.",
+    example:
+      "Link app pointing to /path/to/my-repo with check command npm test so coding tasks create worktrees from that repository and verify before Done.",
+    rules: [
+      "Coding tasks require a valid linked repository and worktree before execution.",
+      "Artifact projects can be created with zero repositories.",
+    ],
+    keywords: ["git", "repo", "coding", "branch", "integration"],
+    relatedPages: [
+      { label: "Open Board", page: "Board" },
+      { label: "Open Context", page: "Context" },
+    ],
+  },
+  {
+    id: "worktree",
+    term: "Worktree",
+    category: "Execution & review",
+    summary: "An isolated Git working tree created per coding task.",
+    definition:
+      "Each coding task gets its own dedicated Git worktree so parallel agents never overwrite each other's files or your main working copy. File tools and CLI adapters execute strictly inside that task's worktree.",
+    example:
+      "Two developers running concurrently on the same repository work in separate task worktrees and integrate sequentially only after independent review.",
+    rules: [
+      "Editing files outside the task worktree or following symlinks out of the workspace is blocked.",
+      "Changing files in a worktree after submission invalidates the pending review fingerprint.",
+    ],
+    keywords: ["git worktree", "isolation", "parallel", "fingerprint"],
+    relatedPages: [{ label: "Open Board", page: "Board" }],
+  },
+  {
+    id: "artifact",
+    term: "Artifact",
+    category: "Execution & review",
+    summary: "Versioned, immutable local output files produced by non-coding business tasks.",
+    definition:
+      "Artifact tasks run in an isolated local directory without requiring a Git repository and produce real files (Markdown, text, HTML, CSV, JSON, or SVG). Submissions capture immutable file snapshots with SHA-256 digests that reviewers inspect and users can download.",
+    example:
+      "A Copywriter creates launch-brief.md and calendar.csv; after independent review and file verification, version 1 is accepted locally for export.",
+    rules: [
+      "Symlinks, hard links, hidden credential paths, empty submissions, and oversized files are rejected.",
+      "Accepted artifacts are marked locally completed—never labeled merged or externally published.",
+    ],
+    keywords: ["deliverable", "export", "markdown", "csv", "html", "sha-256", "non-coding"],
+    relatedPages: [
+      { label: "Open Board", page: "Board" },
+      { label: "Open Rooms", page: "Team room" },
+    ],
+  },
+  {
+    id: "review",
+    term: "Review",
+    category: "Execution & review",
+    summary: "Independent inspection of a developer's exact submitted worktree diff or artifact version.",
+    definition:
+      "Every autonomous or artifact task requires review by a separate reviewer agent before reaching Done. Reviewers inspect the actual Git diff or immutable artifact digest and either approve or request actionable revisions.",
+    example:
+      "When a developer submits review, checks run first; once checks pass, the task moves to Review and is handed to the room's assigned reviewer.",
+    rules: [
+      "An executor can never self-approve their own task.",
+      "Modifying files during review invalidates the submission and requires resubmission.",
+    ],
+    keywords: ["independent review", "approve", "revise", "reviewer", "diff"],
+    relatedPages: [
+      { label: "Open Workflow", page: "Workflow" },
+      { label: "Open Board", page: "Board" },
+    ],
+  },
+  {
+    id: "checks",
+    term: "Checks",
+    category: "Execution & review",
+    summary: "Recorded verification runs executed before review and again before final acceptance.",
+    definition:
+      "Coding tasks run configured repository test/build commands in the task worktree, while artifact tasks run file-integrity and digest verification. Checks use a dedicated concurrency limit separate from agent execution slots.",
+    example:
+      "After a reviewer approves a coding task, AgentDeck runs a fresh check pass and verifies the worktree fingerprint before integrating into the local repository.",
+    rules: [
+      "Failed checks return the task for revision instead of advancing to Review or Done.",
+      "Check logs redact secrets and isolate subprocess environments.",
+    ],
+    keywords: ["tests", "verification", "check runner", "ci", "pass", "fail"],
+    relatedPages: [
+      { label: "Open Workflow", page: "Workflow" },
+      { label: "Open Board", page: "Board" },
+    ],
+  },
+  {
+    id: "automation-modes",
+    term: "Automation modes",
+    category: "Automation & recovery",
+    summary: "Three project-wide orchestration modes: Manual workflow, Plan & approve, and Automatic.",
+    definition:
+      "Automation modes govern how coordinator plans turn into tasks and when runs dispatch. In Manual workflow, humans create and dispatch tasks directly. In Plan & approve, coordinator plans require explicit human approval before creating tasks and dispatch remains manual. In Automatic, validated plans create tasks and schedule ready dependencies automatically.",
+    example:
+      "Switch a sensitive release project to Plan & approve so the coordinator drafts structured tasks in a room, but nothing runs until you click Approve plan and Dispatch.",
+    rules: [
+      "No automation mode ever bypasses account confirmation, global slot limits (1–16), dependencies, checks, or independent review.",
+      "All rooms inside a project share that project's automation mode.",
+    ],
+    keywords: ["manual", "plan & approve", "automatic", "scheduler", "workflow mode", "concurrency"],
+    relatedPages: [
+      { label: "Open Workflow", page: "Workflow" },
+      { label: "Open Settings", page: "Settings" },
+    ],
+  },
+];
+
+export function filterDocs(
+  entries: DocEntry[],
+  query: string,
+  category: DocCategory = "All",
+): DocEntry[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (category !== "All" && entry.category !== category) return false;
+    if (!q) return true;
+    const haystack = [
+      entry.term,
+      entry.category,
+      entry.summary,
+      entry.definition,
+      entry.example,
+      ...entry.rules,
+      ...entry.keywords,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}

@@ -5,12 +5,14 @@ import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { Modal, StatusIcon } from "../../components/common/ui";
 
 const PALETTE_PAGES: Array<{ page: Page; label: string; scope: string }> = [
-  { page: "Team room", label: "Team room", scope: "Project" },
+  { page: "Team room", label: "Rooms", scope: "Project" },
   { page: "Board", label: "Board", scope: "Project" },
+  { page: "Workflow", label: "Workflow", scope: "Project" },
   { page: "Context", label: "Context", scope: "Project" },
   { page: "Accounts", label: "Accounts", scope: "Workspace" },
   { page: "Agent presets", label: "Agents", scope: "Workspace" },
   { page: "Activity", label: "Activity", scope: "Workspace" },
+  { page: "Docs", label: "Docs", scope: "Workspace" },
   { page: "Settings", label: "Settings", scope: "Workspace" },
 ];
 
