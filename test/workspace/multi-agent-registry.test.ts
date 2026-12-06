@@ -65,7 +65,7 @@ test('parseMentions extracts deduplicated lowercase @handles and ignores emails'
   assert.deepEqual(parseMentions('@all please report status'), ['all']);
 });
 
-test('SQLite v4 migrates non-destructively to v8 and seeds default multi-agent team on existing accounts', async () => {
+test('SQLite v4 migrates non-destructively to v9 and seeds default multi-agent team on existing accounts', async () => {
   const root = makeTempRoot();
   try {
     const dbPath = join(root, 'workspace.db');
@@ -99,7 +99,7 @@ test('SQLite v4 migrates non-destructively to v8 and seeds default multi-agent t
     const { service, origin } = await startService(root);
     try {
       const userVersion = Number((service.store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-      assert.equal(userVersion, 8);
+      assert.equal(userVersion, 9);
 
       const client = new Client(origin);
       await client.login();
