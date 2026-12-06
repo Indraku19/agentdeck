@@ -23,6 +23,8 @@ import {
   executeWorktreeTool,
 } from './worktree-tools.ts';
 
+const BUSINESS_TOOL = { type: 'function' as const, function: { name: 'propose_business_changes', description: 'Submit scoped local business record changes. Default policy requires owner approval; this never publishes or pays anything.', parameters: { type: 'object', properties: { summary: { type: 'string' }, changes: { type: 'array', maxItems: 20, items: { type: 'object', properties: { operation: { type: 'string', enum: ['create','update','archive','restore'] }, kind: { type: 'string' }, recordId: { type: 'string' }, expectedVersion: { type: 'integer' }, title: { type: 'string' }, status: { type: 'string' }, fields: { type: 'object' } }, required: ['operation','kind'], additionalProperties: false } } }, required: ['summary','changes'], additionalProperties: false } } };
+
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TOOL_ROUNDS = 16;
 
@@ -187,6 +189,7 @@ class CompatHttpChatModel extends BaseChatModel {
   private readonly apiKey: string | null;
   private readonly model: string;
   private readonly enableCodingTools: boolean;
+  private readonly businessTools: boolean;
   private readonly fetchFn: FetchLike;
   private readonly signal: AbortSignal;
 
@@ -196,6 +199,7 @@ class CompatHttpChatModel extends BaseChatModel {
     apiKey: string | null;
     model: string;
     enableCodingTools: boolean;
+    businessTools?: boolean;
     fetchFn: FetchLike;
     signal: AbortSignal;
   }) {
@@ -205,6 +209,7 @@ class CompatHttpChatModel extends BaseChatModel {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.enableCodingTools = options.enableCodingTools;
+    this.businessTools = options.businessTools ?? false;
     this.fetchFn = options.fetchFn;
     this.signal = options.signal;
   }
@@ -252,9 +257,11 @@ class CompatHttpChatModel extends BaseChatModel {
       messages: toOpenAiMessages(messages),
     };
     if (this.enableCodingTools) {
-      body.tools = OPENAI_CODING_TOOLS;
+      body.tools = [...OPENAI_CODING_TOOLS, ...(this.businessTools ? [BUSINESS_TOOL] : [])];
       body.tool_choice = 'auto';
     }
+
+    if (this.businessTools && !this.enableCodingTools) body.tools = [BUSINESS_TOOL];
 
     const payload = await this.postJson(endpoint, headers, body);
     const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
@@ -321,9 +328,10 @@ class CompatHttpChatModel extends BaseChatModel {
       messages: wireMessages,
     };
     if (this.enableCodingTools) {
-      body.tools = ANTHROPIC_CODING_TOOLS;
+      body.tools = [...ANTHROPIC_CODING_TOOLS, ...(this.businessTools ? [{ name: BUSINESS_TOOL.function.name, description: BUSINESS_TOOL.function.description, input_schema: BUSINESS_TOOL.function.parameters }] : [])];
     }
 
+    if (this.businessTools && !this.enableCodingTools) body.tools = [{ name: BUSINESS_TOOL.function.name, description: BUSINESS_TOOL.function.description, input_schema: BUSINESS_TOOL.function.parameters }];
     const payload = await this.postJson(endpoint, headers, body);
     const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
     const u = payload.usage && typeof payload.usage === 'object' ? (payload.usage as Record<string, unknown>) : undefined;
@@ -487,6 +495,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
       apiKey,
       model,
       enableCodingTools,
+      businessTools: Boolean(input.proposeBusinessChanges),
       fetchFn: this.fetchFn,
       signal,
     });
@@ -494,6 +503,11 @@ export class HttpApiAdapter implements RuntimeAdapter {
     const lcTools = enableCodingTools
       ? buildLangChainWorktreeTools(input.cwd, (summary) => input.onEvent({ type: 'progress', summary }))
       : [];
+
+    if(input.proposeBusinessChanges) lcTools.push(tool(async (args: Record<string, unknown>) => {
+      if(signal.aborted) throw new Error('Turn stopped.');
+      return JSON.stringify(input.proposeBusinessChanges!(args));
+    }, {name: BUSINESS_TOOL.function.name, description: BUSINESS_TOOL.function.description, schema: BUSINESS_TOOL.function.parameters as Record<string, unknown>}));
 
     const workflow = new StateGraph(AgentLoopState)
       .addNode('model', async (state) => {
@@ -505,7 +519,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
       .addConditionalEdges('model', (state) => {
         const last = state.messages.at(-1);
         if (
-          enableCodingTools &&
+          (enableCodingTools || Boolean(input.proposeBusinessChanges)) &&
           last &&
           isAIMessage(last) &&
           (last.tool_calls?.length ?? 0) > 0 &&

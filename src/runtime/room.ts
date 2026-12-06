@@ -605,7 +605,7 @@ export class GroupRoomCoordinator {
         triggerMessage: item.triggerMessage,
         extraDirective: item.extraDirective,
         tasks: snap.state.tasks.filter(t => t.project === proj.id && (t.roomId ?? generalRoomId(proj.id)) === room.id),
-      });
+      }) + this.store.studioPrompt(proj.id, room.id);
 
       const assistantChunks: string[] = [];
       let lastUsage:
@@ -628,6 +628,12 @@ export class GroupRoomCoordinator {
           cwd,
           prompt,
           workflowMode: 'plan',
+          ...(this.store.studioBusinessEnabled(proj.id, room.id, agent.id) ? { proposeBusinessChanges: (input: unknown) => {
+            if (record.stopping) throw new DeckError('INVALID_COMMAND', 'This room turn was stopped.');
+            const result=this.store.receiveStudioProposal(proj.id, room.id, agent.id, input, item.turnId);
+            this.onStateChange?.(this.store.snapshot().version);
+            return result;
+          }} : {}),
           onEvent: (event) => {
             if (event.type === 'progress') {
               record.summary.lastEvent = event.summary;
@@ -718,6 +724,14 @@ export class GroupRoomCoordinator {
                     time: new Date().toISOString(),
                   };
                   nextVersion = this.store.appendRoomMessage(appendedMessage);
+                  if(outcome === 'completed' && !record.stopping) {
+                    try {
+                      const proposal=this.store.receiveStudioEnvelope(proj.id, room.id, agent.id, assistantText, appendedMessage.id);
+                      if(proposal)nextVersion=this.store.snapshot().version;
+                    } catch(error) {
+                      nextVersion=this.store.appendRoomMessage({id:randomUUID(),projectId:proj.id,roomId:room.id,senderType:'system',agentId:null,accountId:null,senderName:'AgentDeck',kind:'system',text:'Business proposal was not applied: '+(error instanceof Error?error.message:'Invalid proposal.'),mentions:[],delivery:'failed',time:new Date().toISOString()});
+                    }
+                  }
                 } else if (outcome === 'rate-limited' || outcome === 'failed') {
                   appendedMessage = {
                     id: randomUUID(),

@@ -25,6 +25,7 @@ export type TurnEvent =
   | { type: 'exit'; code: number | null; signal: string | null };
 
 export type StartTurnInput = {
+  proposeBusinessChanges?: (input: unknown) => unknown;
   runId: string;
   dispatchId: string;
   taskId: string;

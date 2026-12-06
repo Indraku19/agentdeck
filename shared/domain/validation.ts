@@ -1,4 +1,5 @@
 import { isMaxConcurrency } from "./concurrency.ts";
+import { isStudioState } from './studio-validation.ts';
 import {
   accountProviders,
   agentRoles,
@@ -22,6 +23,7 @@ const VALID_DELIVERIES = new Set([
 export function isState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
+  if(s.studio!==undefined && !isStudioState(s.studio,s))return false;
   if (
     (s.projectCodeSequence !== undefined && (!Number.isSafeInteger(s.projectCodeSequence) || s.projectCodeSequence < 0)) ||
     !Array.isArray(s.accounts) ||

@@ -1,3 +1,4 @@
+import { parseStudioCommand } from './studio.ts';
 import { isMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { DeckError } from '../core/errors.ts';
 import { accountProviders, agentRoles, columns, workflowModes } from '../../shared/types/workspace.ts';
@@ -410,6 +411,7 @@ function memberIds(value: unknown): string[] {
 export function parseCommand(input: unknown): WorkspaceCommand {
   const data = object(input);
   const type = data.type;
+  if (typeof type === 'string' && type.startsWith('studio.')) return parseStudioCommand(data);
   switch (type) {
     case 'room.create': {
       keys(data, ['type', 'projectId', 'name', 'purpose', 'memberIds', 'coordinatorId', 'reviewerId']);
@@ -597,13 +599,14 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       return { type, taskId: text(data.taskId, 80) };
     case 'task.create': {
       if (data.kind !== undefined && data.kind !== 'coding' && data.kind !== 'artifact') invalid('Unknown task kind.');
-      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId', 'kind', 'reviewerAgentId']);
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId', 'kind', 'reviewerAgentId', 'initiativeId']);
       return {
         type,
         project: projectId(data.project),
         ...(data.kind !== undefined ? { kind: data.kind as 'coding' | 'artifact' } : {}),
         ...(data.reviewerAgentId !== undefined ? { reviewerAgentId: parseAgentId(data.reviewerAgentId)! } : {}),
         ...(data.roomId !== undefined ? { roomId: roomId(data.roomId) } : {}),
+        ...(data.initiativeId !== undefined ? { initiativeId: roomId(data.initiativeId) } : {}),
         title: text(data.title, 160),
         repo: repoName(data.repo),
         account: account(data.account, true),
