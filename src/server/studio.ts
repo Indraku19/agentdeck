@@ -6,7 +6,7 @@ import { generalRoomId } from '../../shared/domain/rooms.ts';
 import { DeckError } from '../core/errors.ts';
 import { object, keys, redactSecrets } from './validation.ts';
 
-const fail = (message: string): never => { throw new DeckError('INVALID_COMMAND', message); };
+function fail(message: string): never { throw new DeckError('INVALID_COMMAND', message); }
 const str = (value: unknown, max=8000, empty=false): string => {
   if(typeof value!=='string'||value.length>max||value.includes('\0')||(!empty&&!value.trim())) fail('Invalid studio text.');
   return redactSecrets((value as string).trim());
