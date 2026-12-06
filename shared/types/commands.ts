@@ -1,4 +1,5 @@
 import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
+import type { StudioAction } from './studio.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
 export type TaskPatch = Partial<Pick<Task, 'description' | 'acceptance' | 'priority' | 'account' | 'agentId' | 'dependencies'>>;
 export type ProjectRepoInput = {
@@ -10,6 +11,7 @@ export type ProjectRepoInput = {
 };
 
 export type WorkspaceCommand =
+  | StudioAction
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.delete'; accountId: string }
@@ -26,7 +28,7 @@ export type WorkspaceCommand =
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
-  | { type: 'task.create'; kind?: 'coding' | 'artifact'; reviewerAgentId?: string; project: string; roomId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
+  | { type: 'task.create'; kind?: 'coding' | 'artifact'; reviewerAgentId?: string; project: string; roomId?: string; initiativeId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'artifact.submit'; taskId: string }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.delete'; taskId: string; removeWorktree?: boolean; forceWorktree?: boolean }
@@ -94,6 +96,7 @@ export type TaskChanges = {
 };
 
 export type ContextPacket = {
+  layers?: Array<{ scope: string; revision: number; content: string }>;
   id: string; project: string; taskId: string; revision: number;
   sourceStatus: 'indexed-repository' | 'sample-fixture' | 'project-context';
   brief: string; rules: string[]; architectureDecisions?: string; repositories: string[];

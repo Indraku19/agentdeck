@@ -705,7 +705,8 @@ export class WorkspaceRuntime {
       !(prepared.task.automation && assignedAgent?.id !== prepared.task.automation.reviewerAgentId && message.targetAgentId === prepared.task.automation.reviewerAgentId) &&
       (message.role === 'user' || (message.authorAgentId && agents.some(a => a.id === message.authorAgentId && a.role === 'orchestrator')))).slice(-4);
     const directionHistory = directions.length ? `\n\n## Authoritative task directions (chronological)\nLatest human or PM direction supersedes earlier scope and acceptance wording.\n${directions.map(m => `${m.authorAgentId ? `@${agents.find(a => a.id === m.authorAgentId)?.handle ?? m.authorAgentId}` : 'Human'}: ${m.text}`).join('\n\n')}` : '';
-    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + coordinationPrompt;
+    const businessRoomId=prepared.task.roomId??generalRoomId(prepared.task.project);
+    const prompt = formatTurnPrompt(prepared.packet, prepared.instruction) + agentInstructions + directionHistory + coordinationPrompt + (assignedAgent ? this.store.studioPrompt(prepared.task.project,businessRoomId) : '');
     try {
       record.handle = this.execution.start({
         runId,
@@ -720,6 +721,11 @@ export class WorkspaceRuntime {
         prompt,
         workflowMode: prepared.workflowMode,
         conversationId,
+        ...(assignedAgent && this.store.studioBusinessEnabled(prepared.task.project,businessRoomId,assignedAgent.id) ? { proposeBusinessChanges: (input: unknown) => {
+          if(record.stopping || this.closed) throw new DeckError("INVALID_COMMAND", "This task run was stopped.");
+          const result=this.store.receiveStudioProposal(prepared.task.project,businessRoomId,assignedAgent.id,input,runId);
+          this.onStateChange?.(this.store.snapshot().version);return result;
+        }} : {}),
         onEvent: (event) => {
           if (event.type === 'conversation') {
             conversationId = event.conversationId;
@@ -781,6 +787,10 @@ export class WorkspaceRuntime {
               });
               this.onStateChange?.(nextVersion);
               this.onRuntimeChange?.();
+              if(!this.closed && outcome==='completed' && assistantText && assignedAgent && assistantText.includes('businessChanges')) {
+                try {this.store.receiveStudioEnvelope(prepared.task.project,businessRoomId,assignedAgent.id,assistantText,prepared.dispatch.id,false);this.onStateChange?.(this.store.snapshot().version);}
+                catch(error){this.autonomy.announce(prepared.task.project,'Business proposal was not applied: '+(error instanceof Error?error.message:'Invalid proposal.'),[prepared.task.id],businessRoomId);}
+              }
               if (!this.closed && outcome === 'completed' && prepared.task.automation) {
                 this.autonomy.onCompleted(prepared.task.id, generation, prepared.cwd, assistantText ?? '', prepared.dispatch.id);
               } else if (!this.closed && outcome === 'completed' && this.activeSchedulerProjects.has(prepared.task.project)) {

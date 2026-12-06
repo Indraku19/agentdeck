@@ -1,3 +1,6 @@
+import { applyStudioCommand } from './studio.ts';
+import { contextLayers } from '../../shared/domain/studio.ts';
+import type { StudioAction } from '../../shared/types/studio.ts';
 import { generalRoom, generalRoomId } from '../../shared/domain/rooms.ts';
 import { randomUUID } from 'node:crypto';
 import { buildDefaultAgentsForAccounts, getMaxConcurrency, hasDependencyCycle, initialState, isApiKeyProvider, providerDisplayName, resolveProjectContext, transitionError } from '../../shared/index.ts';
@@ -31,7 +34,8 @@ export function buildContext(state: State, task: Task, indexedSources?: IndexedR
     taskId: task.id,
     revision: state.contextRevisions[p.id],
     sourceStatus: task.kind === 'artifact' ? 'project-context' : hasIndexed ? 'indexed-repository' : 'sample-fixture',
-    brief: ctx.brief,
+    brief: ctx.brief + contextLayers(state, p.id, task.roomId, task.initiativeId).map(l => `\n\n${l.scope} (revision ${l.revision})\n${l.content}`).join(''),
+    ...(contextLayers(state, p.id, task.roomId, task.initiativeId).length ? {layers:contextLayers(state, p.id, task.roomId, task.initiativeId)} : {}),
     repositories: [...p.repos],
     ...(hasIndexed ? { indexedSources } : {}),
     rules: [...ctx.workingRules],
@@ -111,6 +115,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
   let state = structuredClone(source);
   state.rooms ??= state.projects.map(p => generalRoom(p.id, state.agents));
   const effects: Effects = { contexts: [], dispatches: [] };
+  if (command.type.startsWith('studio.')) { applyStudioCommand(state, command as StudioAction); return { state, effects }; }
   const now = new Date().toISOString();
   const requireTask = (taskId: string) => {
     const task = state.tasks.find(t => t.id === taskId);
@@ -561,6 +566,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
         if (resolvedAgentId && !room.members.some(m => m.agentId === resolvedAgentId)) throw new DeckError('INVALID_COMMAND', 'Task agent must belong to its room.');
         task.roomId = room.id;
       }
+      if(command.initiativeId){const binding=state.studio?.bindings.find(b=>b.projectId===proj.id&&b.roomId===(task.roomId??generalRoomId(proj.id)));const initiative=state.studio?.initiatives.find(i=>i.id===command.initiativeId&&i.projectId===proj.id&&i.divisionIds.includes(binding?.divisionId??'')&&i.status!=='Archived');if(!initiative)throw new DeckError('INVALID_COMMAND','Initiative is not available in this division.');task.initiativeId=initiative.id;}
       if (resolvedAgentId !== undefined) task.agentId = resolvedAgentId;
       if (command.dependencies?.length) {
         for (const depId of command.dependencies) {

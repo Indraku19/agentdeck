@@ -217,6 +217,33 @@ export function createWorkspaceService(options: {
           json(res, 401, { code: 'SESSION_REQUIRED', message: 'Reconnect to the local service.' });
           return;
         }
+        const studioSource = /^\/api\/projects\/([^/]+)\/studio\/divisions\/([^/]+)\/messages\/([^/]+)$/.exec(url.pathname);
+        if(studioSource && req.method==='GET') {
+          const projectId=decodePathSegment(studioSource[1]),divisionId=decodePathSegment(studioSource[2]),messageId=decodePathSegment(studioSource[3]);
+          const binding=store.snapshot().state.studio?.bindings.find(b=>b.projectId===projectId&&b.divisionId===divisionId);
+          if(!binding)throw new DeckError('NOT_FOUND','Division not found.');
+          json(res,200,{message:store.findRoomMessage(projectId,binding.roomId,messageId)});return;
+        }
+        const studioExport = /^\/api\/projects\/([^/]+)\/studio\/results\/([^/]+)\/versions\/(\d+)$/.exec(url.pathname);
+        if(studioExport && req.method === 'GET') {
+          const projectId=decodePathSegment(studioExport[1]), resultId=decodePathSegment(studioExport[2]), version=Number(studioExport[3]);
+          const result=store.snapshot().state.studio?.results.find(r=>r.id===resultId&&r.projectId===projectId);
+          const document=result?.versions.find(v=>v.version===version);
+          if(!document)throw new DeckError('NOT_FOUND','Result version not found.');
+          res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="document-v${version}.md"`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+          res.end(document.content);return;
+        }
+        const studioRead = /^\/api\/projects\/([^/]+)\/studio$/.exec(url.pathname);
+        if(studioRead && req.method === 'GET') {
+          const projectId=decodePathSegment(studioRead[1]), state=store.snapshot().state;
+          if(!state.projects.some(p=>p.id===projectId))throw new DeckError('NOT_FOUND','Project not found.');
+          const studio=state.studio!, divisionId=url.searchParams.get('divisionId'), kind=url.searchParams.get('kind'), query=(url.searchParams.get('q')??'').toLowerCase();
+          const offset=Number(url.searchParams.get('offset')??0),limit=Number(url.searchParams.get('limit')??50);
+          if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>200)throw new DeckError('INVALID_COMMAND','Invalid pagination.');
+          if(divisionId&&!studio.bindings.some(b=>b.projectId===projectId&&b.divisionId===divisionId))throw new DeckError('NOT_FOUND','Division not found.');
+          const records=studio.records.filter(r=>r.projectId===projectId&&(!divisionId||r.divisionId===divisionId)&&(!kind||r.kind===kind)&&(url.searchParams.get('archived')==='true'?r.archived:!r.archived)&&(!url.searchParams.get('status')||r.status===url.searchParams.get('status'))&&(!url.searchParams.get('initiativeId')||r.initiativeId===url.searchParams.get('initiativeId'))&&r.title.toLowerCase().includes(query));
+          json(res,200,{records:records.slice(offset,offset+limit),total:records.length,offset,limit});return;
+        }
         if (url.pathname === '/api/workspace' && req.method === 'GET') {
           const snap = store.snapshot();
           json(res, 200, { ...snap, runtime: runtime.status() });

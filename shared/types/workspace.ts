@@ -1,3 +1,4 @@
+import type { StudioState } from './studio.ts';
 export const columns = [
   "Backlog",
   "Ready",
@@ -207,6 +208,7 @@ export type TaskAutomation = {
 };
 
 export type Task = {
+  initiativeId?: string;
   kind?: 'coding' | 'artifact';
   artifacts?: Artifact[];
   id: string;
@@ -252,6 +254,7 @@ export type Activity = {
 };
 
 export type State = {
+  studio?: StudioState;
   rooms?: Room[];
   maxConcurrency?: number;
   projectCodeSequence?: number;
