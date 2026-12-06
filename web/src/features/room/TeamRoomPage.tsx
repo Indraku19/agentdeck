@@ -60,6 +60,9 @@ export function TeamRoomPage({
   onOpenDelegatedTask,
   onManageAgents,
   onToast,
+  onSaveResult,
+  focusedMessageId,
+  timezone,
 }: {
   roomName: string;
   controls: ReactNode;
@@ -92,7 +95,11 @@ export function TeamRoomPage({
   onOpenDelegatedTask: (taskId: string) => void;
   onManageAgents: () => void;
   onToast: (message: string) => void;
+  onSaveResult?: (message: RoomMessage) => void;
+  focusedMessageId?: string;
+  timezone?: string;
 }) {
+  useEffect(()=>{if(focusedMessageId)document.getElementById("room-message-"+focusedMessageId)?.scrollIntoView({block:"center",behavior:"auto"});},[focusedMessageId,roomMessages.length]);
   const [confirmClear, setConfirmClear] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [mentionIdx, setMentionIdx] = useState(0);
@@ -237,7 +244,7 @@ export function TeamRoomPage({
               m.senderRole === "orchestrator" &&
               m.delivery === "completed" &&
               (!m.delegatedTaskIds || m.delegatedTaskIds.length === 0) &&
-              (m.text.includes("```agentdeck") || m.mentions.some((h) =>
+              ((m.text.includes("```agentdeck") && /"tasks"\s*:/.test(m.text)) || m.mentions.some((h) =>
                 activeAgents.some((a) => a.handle === h && ["developer", "custom"].includes(a.role)),
               ));
             const deliveryBadge =
@@ -256,7 +263,8 @@ export function TeamRoomPage({
             return (
               <article
                 key={m.id}
-                className={`room-msg ${
+                id={"room-message-"+m.id}
+                className={`room-msg ${focusedMessageId===m.id?"studio-source-highlight":""} ${
                   m.senderType === "user"
                     ? "is-user"
                     : m.senderType === "system"
@@ -304,6 +312,7 @@ export function TeamRoomPage({
                 <div className="room-msg-body">
                   <ChatMarkdown text={m.text} />
                 </div>
+                {onSaveResult && m.text.trim() && <button type="button" className="button subtle sm room-save-result" disabled={saving || ['running','queued'].includes(m.delivery ?? '')} onClick={() => onSaveResult(m)}><Plus size={12}/>Save as Result</button>}
                 {(m.delegatedTaskIds?.length || canCreateTasks) && (
                   <div className="room-msg-footer">
                     {m.delegatedTaskIds?.map((tid) => (
@@ -339,7 +348,7 @@ export function TeamRoomPage({
                     </span>
                   )}
                   <time className="room-msg-time" title={m.time}>
-                    {formatTime(m.time)}
+                    {formatTime(m.time,timezone)}
                   </time>
                 </div>
               </article>

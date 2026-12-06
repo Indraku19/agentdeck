@@ -336,20 +336,22 @@ export class WorkspaceStore {
   }
 
   receiveStudioProposal(projectId:string,roomId:string,agentId:string,input:unknown,requestKey:string,sourceMessageId?:string) {
-    const commandId=createHash('sha256').update('studio-proposal:'+requestKey+':'+canonicalJson(input)).digest('hex');
-    if(this.db.prepare('SELECT id FROM workspace_commands WHERE id=?').get(commandId))return {state:'Previously recorded'};
     const snap=this.snapshot(),binding=snap.state.studio?.bindings.find(b=>b.projectId===projectId&&b.roomId===roomId);
     if(!binding)throw new DeckError('NOT_FOUND','Division not found.');
     const payload=object(input);keys(payload,['summary','changes']);
     const action=parseStudioCommand({type:'studio.proposal',projectId,divisionId:binding.divisionId,agentId,...payload,...(sourceMessageId?{sourceMessageId}:{})});
+    if(action.type!=='studio.proposal')throw new DeckError('INVALID_COMMAND','Invalid business proposal.');
+    if(canonicalJson(action).length>200000)throw new DeckError('INVALID_COMMAND','Business proposal is too large.');
+    const commandId=createHash('sha256').update('studio-proposal:'+projectId+':'+roomId+':'+agentId+':'+requestKey+':'+canonicalJson(action.changes)).digest('hex');
+    if(this.db.prepare('SELECT id FROM workspace_commands WHERE id=?').get(commandId))return {state:'Previously recorded'};
     const result=this.command({id:commandId,baseVersion:snap.version,action});
     const proposal=result.state.studio?.proposals.at(-1);
     return {id:proposal?.id,state:proposal?.state,version:result.version};
   }
 
-  receiveStudioEnvelope(projectId:string,roomId:string,agentId:string,text:string,messageId:string,roomMessageSource=true) {
+  receiveStudioEnvelope(projectId:string,roomId:string,agentId:string,text:string,messageId:string,roomMessageSource=true,requestKey=messageId) {
     const envelope=readAgentEnvelope(text);
-    if(envelope?.businessChanges!==undefined)return this.receiveStudioProposal(projectId,roomId,agentId,envelope.businessChanges,messageId,roomMessageSource?messageId:undefined);
+    if(envelope?.businessChanges!==undefined)return this.receiveStudioProposal(projectId,roomId,agentId,envelope.businessChanges,requestKey,roomMessageSource?messageId:undefined);
     return undefined;
   }
 

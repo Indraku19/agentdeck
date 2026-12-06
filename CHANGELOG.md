@@ -6,6 +6,10 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Division Studio with a founder desk, expandable division navigation, scoped Boards and initiatives, revisioned context, Team configuration, a unified Results library, and owner-reviewed business proposals.
+- Ten optional division templates with persistent local business modules, including Marketing content calendars, Sales pipelines, Support tickets, Finance invoices/budgets/expenses/reports, and Operations/People/Legal records. Project preferences control language, appearance, currency, module workflow, and agent write policy.
+- SQLite schema 9 stores division bindings, immutable document versions, local records, and proposals while retaining existing room identities/history and artifact review gates. See [Division Studio](docs/division-studio.md).
+
 - Native Git-free local folder workspaces (`kind: 'local'`) with isolated per-task snapshot directories, baseline diff previews, SHA-256 content fingerprints, conflict-safe local sync after review/checks, `package.json` `scripts.test` fallback detection, and optional empty-folder Git initialization (`initGit`).
 - Project Workflow page (`/api/projects/:projectId/workflow`) with room/work-kind/task filtering, stage overview, pending coordinator plan approval, task controls and collapsible checkpoints/operations/event logs, plus a bundled local Docs reference page.
 - Durable LangGraph task and room workflow orchestration (`DurableWorkflowEngine`, `WorkflowCoordinator`) with SQLite schema 8 `workflow_events` and `workspace_room_turns`, explicit `Plan & approve` coordinator plan approval, incompatible definition attention states and LangChain/LangGraph tool loops for API-compatible providers.

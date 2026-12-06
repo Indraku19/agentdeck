@@ -12,6 +12,7 @@ import "./styles/workflow.css";
 import "./styles/docs.css";
 import "./styles/modals.css";
 import "./styles/layout.css";
+import "./styles/studio.css";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

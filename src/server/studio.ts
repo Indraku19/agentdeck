@@ -112,7 +112,7 @@ export function applyStudioCommand(state: State, command: StudioAction): void {
       if(shared&&s.bindings.some(b=>b.projectId===command.projectId&&b.divisionId===shared.id))fail('Division already linked.');
       const memberIds=command.memberIds??[];if(memberIds.some(a=>!state.agents.some(v=>v.id===a)))fail('Unknown agent.');
       const scope=settingsFor(state,command.projectId).divisionScope;
-      const d:Division=shared??{id:randomUUID(),template:template.id,name,scope,...(scope==='project'?{projectId:command.projectId}:{}),modules:[...template.modules],context:'',contextRevision:1,archived:false};
+      const d:Division=shared??{id:randomUUID(),template:template.id,name,scope,...(scope==='project'?{projectId:command.projectId}:{}),modules:[...template.modules],context:template.id==='custom'?'':template.purpose+'\nUse verified project information. Produce the requested business deliverables and record unknown facts as unknown. Local statuses do not send, publish, pay, sign, or deploy anything.',contextRevision:1,archived:false};
       if(!shared)s.divisions.push(d);
       const room={id:randomUUID(),projectId:command.projectId,name,purpose:template.purpose,members:memberIds.map(agentId=>({agentId})),coordinatorId:memberIds.find(id=>state.agents.find(a=>a.id===id)?.role==='orchestrator')??null,reviewerId:memberIds.find(id=>state.agents.find(a=>a.id===id)?.role==='reviewer')??null,archived:false};
       state.rooms??=[];state.rooms.push(room);s.bindings.push({projectId:command.projectId,divisionId:d.id,roomId:room.id});break;

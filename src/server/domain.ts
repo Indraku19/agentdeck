@@ -560,6 +560,8 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       if (resolvedAccount !== null) requireAccount(resolvedAccount);
       const task = newTask(command.project, command.title, command.kind === 'artifact' ? 'artifacts' : command.repo, resolvedAccount);
       if (command.kind) task.kind = command.kind;
+      if(command.description!==undefined)task.description=command.description;
+      if(command.acceptance!==undefined)task.acceptance=command.acceptance;
       if (command.roomId) {
         const room = state.rooms.find(r => r.id === command.roomId && r.projectId === proj.id && !r.archived);
         if (!room) throw new DeckError('INVALID_COMMAND', 'Choose an active room in this project.');

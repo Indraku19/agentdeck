@@ -1,12 +1,13 @@
 import type { Status } from "../model";
 
-export const formatTime = (value: string) => {
+export const formatTime = (value: string, timezone?: string) => {
   if (/^\d{2}:\d{2}$/.test(value)) return value;
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
+    ...(timezone ? {timeZone:timezone} : {}),
   });
 };
 

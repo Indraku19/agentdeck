@@ -1,3 +1,9 @@
+import { StudioTaskScope } from './features/studio/StudioTaskScope';
+import { StudioPage } from './features/studio/StudioPage';
+import { StudioSidebar } from './features/studio/StudioSidebar';
+import { studioHash, parseStudioHash, studioText } from './features/studio/studioNavigation';
+import type { StudioLocation } from './features/studio/studioNavigation';
+import { studioFor, settingsFor } from '../../shared/domain/studio.ts';
 import { generalRoomId, projectRooms, roomAgents } from "../../shared/domain/rooms.ts";
 import { RoomControls } from "./features/room/RoomControls";
 import { useEffect, useRef, useState } from "react";
@@ -110,7 +116,10 @@ export function App() {
   } = useWorkspace();
 
   const [project, setProject] = useState("commerce");
-  const [page, setPage] = useState<Page>("Board");
+  const [page, setPage] = useState<Page>("Studio");
+  const [studioLocation,setStudioLocation] = useState<StudioLocation>({view:"today"});
+  const [studioSourceMessage,setStudioSourceMessage] = useState<RoomMessage>();
+  const [linkedRoomMessage,setLinkedRoomMessage] = useState<RoomMessage>();
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
@@ -345,6 +354,13 @@ export function App() {
 
   const p = state.projects.find((item) => item.id === project) ?? state.projects[0];
   const activeProjectId = p.id;
+  const studio = studioFor(state);
+  const studioSettings = settingsFor(state, activeProjectId);
+  const selectedDivision = studio.divisions.find(d => d.id === studioLocation.divisionId);
+  const divisionBinding = studio.bindings.find(b => b.projectId === activeProjectId && b.divisionId === selectedDivision?.id);
+  const divisionInitiatives = studio.initiatives.filter(i => i.projectId === activeProjectId && (!selectedDivision || i.divisionIds.includes(selectedDivision.id)));
+  const boardScopeTasks = state.tasks.filter(t => t.project === activeProjectId && (!selectedDivision || (t.roomId ?? generalRoomId(t.project)) === divisionBinding?.roomId) && (!studioLocation.initiativeId || t.initiativeId === studioLocation.initiativeId));
+  const studioT = studioText(studioSettings.language);
   useEffect(() => {
     document.getElementById("main-content")?.scrollTo({ top: 0, left: 0 });
   }, [page, activeProjectId]);
@@ -393,7 +409,7 @@ export function App() {
   const effectiveNewAccount =
     newAccount && state.accounts.some((a) => a.id === newAccount) ? newAccount : null;
   const activePmAgent = state.agents.find((a) => a.active && a.role === "orchestrator");
-  const filtered = tasks.filter(
+  const filtered = boardScopeTasks.filter(
     (t) =>
       (!search ||
         `${t.id} ${t.title} ${t.repo}`
@@ -559,6 +575,16 @@ export function App() {
   const rooms = projectRooms(state, activeProjectId);
   const currentRoom = rooms.find(r => r.id === selectedRoomId && !r.archived) ?? rooms.find(r => !r.archived)!;
   const activeRoomId = currentRoom?.id ?? generalRoomId(activeProjectId);
+  useEffect(()=>{
+    setLinkedRoomMessage(undefined);
+    if(page!=="Team room"||!studioLocation.sourceMessageId||!studioLocation.divisionId)return;
+    const controller=new AbortController();
+    fetch(`/api/projects/${encodeURIComponent(activeProjectId)}/studio/divisions/${encodeURIComponent(studioLocation.divisionId)}/messages/${encodeURIComponent(studioLocation.sourceMessageId)}`,{credentials:"same-origin",signal:controller.signal})
+      .then(async response=>{if(!response.ok)throw new Error("Source unavailable");return response.json() as Promise<{message:RoomMessage}>;})
+      .then(({message})=>{if(!controller.signal.aborted&&message.projectId===activeProjectId&&message.roomId===activeRoomId)setLinkedRoomMessage(message);})
+      .catch(()=>{if(!controller.signal.aborted)setToast("Source discussion message is unavailable. The saved document remains available.");});
+    return()=>controller.abort();
+  },[page,activeProjectId,activeRoomId,studioLocation.sourceMessageId,studioLocation.divisionId]);
   const activeRoomRef = useRef(activeRoomId);
   activeRoomRef.current = activeRoomId;
   const projectActiveRoomTurns = runtime.activeRoomTurns.filter(
@@ -608,7 +634,7 @@ export function App() {
   }, [page, activeProjectId, activeRoomId, version, runtime.activeRoomTurns.length, fetchRoomMessages]);
 
   useEffect(() => {
-    if (page !== "Team room" || !roomFeedRef.current) return;
+    if (page !== "Team room" || !roomFeedRef.current || studioLocation.sourceMessageId) return;
     roomFeedRef.current.scrollTop = roomFeedRef.current.scrollHeight;
   }, [page, roomMessages.length]);
 
@@ -674,25 +700,46 @@ export function App() {
     setDialog(null);
   }
 
+  function goStudio(next: StudioLocation) {
+    if(next.view!=="new-result")setStudioSourceMessage(undefined);
+    if(next.view==="discussion"&&!next.divisionId){const general=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===generalRoomId(activeProjectId));if(general)next={...next,divisionId:general.divisionId};}
+    const binding=studio.bindings.find(b=>b.projectId===activeProjectId&&b.divisionId===next.divisionId);
+    if(next.divisionId&&!binding){setStudioLocation({view:"today"});setPage("Studio");return;}
+    if(binding)setSelectedRoomId(binding.roomId);
+    const mapped=next.view==="issues"?{...next,view:"board"}:next;
+    setStudioLocation(mapped);setPage(mapped.view==="board"?"Board":mapped.view==="discussion"?"Team room":mapped.view==="workflow"?"Workflow":mapped.view==="project-context"?"Context":"Studio");
+    setSelected(null);setSearch("");clearDismissibleError();
+    window.location.hash=studioHash(activeProjectId,mapped);
+  }
+  useEffect(()=>{
+    const applyRoute=()=>{const utility=/^#\/workspace\/([^/]+)$/.exec(window.location.hash);if(utility){try{const next=decodeURIComponent(utility[1]);if(["Accounts","Agent presets","Activity","Docs","Settings"].includes(next))setPage(next as Page);}catch{}return;}const route=parseStudioHash(window.location.hash);if(!route||!state.projects.some(p=>p.id===route.projectId))return;
+      const current=studioFor(state),binding=current.bindings.find(b=>b.projectId===route.projectId&&b.divisionId===route.location.divisionId);
+      const next=route.location.divisionId&&!binding?{view:"today"}:route.location;
+      setProject(route.projectId);setStudioLocation(next);if(binding)setSelectedRoomId(binding.roomId);
+      setPage(next.view==="board"?"Board":next.view==="discussion"?"Team room":next.view==="workflow"?"Workflow":next.view==="project-context"?"Context":"Studio");
+    };
+    applyRoute();window.addEventListener("hashchange",applyRoute);return()=>window.removeEventListener("hashchange",applyRoute);
+  },[state.projects.map(p=>p.id).join(","),state.studio?.bindings.length]);
+  useEffect(()=>{
+    const media=window.matchMedia("(prefers-color-scheme: light)");
+    const applyTheme=()=>{document.documentElement.dataset.studioTheme=studioSettings.theme==="system"?(media.matches?"light":"dark"):studioSettings.theme;document.documentElement.lang=studioSettings.language;};
+    applyTheme();media.addEventListener("change",applyTheme);return()=>media.removeEventListener("change",applyTheme);
+  },[studioSettings.theme,studioSettings.language]);
+
   function navigate(next: Page) {
-    clearDismissibleError();
-    setPage(next);
-    setSelected(null);
-    setFullTask(false);
-    setSearch("");
+    if(next === "Studio"){goStudio({view:"today"});return;}
+    if(next === "Board"){goStudio({view:"board"});return;}
+    if(next === "Team room"){const b=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===activeRoomId);goStudio({view:"discussion",divisionId:b?.divisionId});return;}
+    if(next === "Workflow"){goStudio({view:"workflow"});return;}
+    if(next === "Context"){goStudio({view:"project-context"});return;}
+    clearDismissibleError();setPage(next);setSelected(null);setFullTask(false);setSearch("");
+    window.location.hash="#/workspace/"+encodeURIComponent(next);
   }
 
   function switchProject(next: string) {
+    setStudioLocation({view:"today"}); setPage("Studio"); window.location.hash=studioHash(next,{view:"today"});
     clearDismissibleError();
     setProject(next);
-    if (
-      page === "Accounts" ||
-      page === "Agent presets" ||
-      page === "Activity" ||
-      page === "Settings"
-    ) {
-      setPage("Team room");
-    }
     setSelected(null);
     setSearch("");
     setRepoFilter("all");
@@ -730,7 +777,7 @@ export function App() {
     setNewProjectDesc("");
     setNewProjectMode("Plan & approve");
     setNewProjectRepos([{ name: "app", path: "", checkCommand: "" }]);
-    if (created) switchProject(created.id);
+    if (created) { switchProject(created.id); setStudioLocation({view:"divisions"}); setPage("Studio"); window.location.hash=studioHash(created.id,{view:"divisions"}); }
     setToast("Project created.");
   }
 
@@ -745,12 +792,16 @@ export function App() {
       repo: options?.kind === "artifact" ? "artifacts" : effectiveNewRepo,
       account: effectiveNewAccount,
       ...options,
+      ...(!options && divisionBinding ? {roomId: divisionBinding.roomId} : {}),
+      ...(selectedDivision && studioLocation.initiativeId && (!options || options.roomId===divisionBinding?.roomId) ? {initiativeId:studioLocation.initiativeId} : {}),
     });
     if (!res.ok) return;
     const created = res.envelope.state.tasks.find((t) => !beforeIds.has(t.id));
     setDialog(null);
     setNewTitle("");
-    if (created) openTask(created.id);
+    if (created) {
+      openTask(created.id);
+    }
     setToast("Task added to backlog.");
   }
 
@@ -929,6 +980,7 @@ export function App() {
   }
 
   const navIcon: Record<Page, ReactNode> = {
+    Studio: <LayoutGrid size={16} />,
     Board: <LayoutGrid size={16} />,
     "Team room": <MessagesSquare size={16} />,
     Workflow: <GitBranch size={16} />,
@@ -942,6 +994,7 @@ export function App() {
 
   const sidebar = (mobile = false) => (
       <Sidebar
+        studioNavigation={<StudioSidebar state={state} projectId={activeProjectId} location={["Studio","Board","Team room","Workflow","Context"].includes(page)?studioLocation:{view:"utility"}} onNavigate={next => { goStudio(next); if(mobile)setNavigationOpen(false); }} />}
         projects={state.projects}
         activeProjectId={activeProjectId}
         page={page}
@@ -990,6 +1043,7 @@ export function App() {
 
       <div className="workspace">
         <Topbar
+          studioTitle={["Studio","Board","Team room"].includes(page) ? [selectedDivision?.name, studioT(({today:"Today",board:selectedDivision?"Board":"Project Board",discussion:"Discussion",results:selectedDivision?"Results":"All Results",approvals:"Approvals",projects:"Projects",context:"Context",overview:"Overview",team:"Team",divisions:"Manage divisions", "studio-settings":"Project settings"} as Record<string,string>)[studioLocation.view] ?? studioLocation.view)].filter(Boolean).join(" / ") : undefined}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed(!collapsed)}
           onOpenNavigation={() => setNavigationOpen(true)}
@@ -1056,13 +1110,17 @@ export function App() {
             }} />
           )}
 
+          {page === "Studio" && <StudioPage key={activeProjectId+":"+studioLocation.view+":"+(studioLocation.divisionId??"")+":"+(studioSourceMessage?.id??"")} state={state} project={p} location={studioLocation} runtime={runtime} saving={saving} execute={execute} sourceMessage={studioSourceMessage} onNavigate={goStudio} onOpenTask={openTask} onProjectContext={()=>navigate("Context")} onEditProject={openEditProject} onManageAccounts={()=>navigate("Accounts")} />}
+          {page === "Board" && <div className="studio-board-scope"><div><span className="studio-eyebrow">{selectedDivision?.name ?? "Project Board"}</span><p>{selectedDivision ? "Tasks scoped to this division; scheduler controls apply to the whole project" : "Work across all project divisions"}</p></div><label>Division<select value={selectedDivision?.id??""} onChange={e=>goStudio({view:"board",...(e.target.value?{divisionId:e.target.value}:{})})}><option value="">All divisions</option>{studio.bindings.filter(b=>b.projectId===activeProjectId).map(b=>studio.divisions.find(d=>d.id===b.divisionId)!).filter(d=>d&&!d.archived).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Initiative<select value={studioLocation.initiativeId??""} onChange={e=>goStudio({...studioLocation,view:"board",initiativeId:e.target.value||undefined})}><option value="">All initiatives</option>{divisionInitiatives.map(i=><option key={i.id} value={i.id}>{i.title}</option>)}</select></label></div>}
           {page === "Board" && (
             <BoardPage
+              divisionNames={Object.fromEntries(studio.bindings.filter(b=>b.projectId===activeProjectId).map(b=>[b.roomId,studio.divisions.find(d=>d.id===b.divisionId)?.name??"General"]))}
+              initiativeNames={Object.fromEntries(studio.initiatives.map(i=>[i.id,i.title]))}
               project={p}
               runtime={runtime}
               accounts={state.accounts}
               agents={state.agents}
-              tasks={tasks}
+              tasks={boardScopeTasks}
               allTasks={state.tasks}
               filtered={filtered}
               selected={selected}
@@ -1084,6 +1142,7 @@ export function App() {
               onSetWorkflowBusy={setWorkflowBusy}
               onEditProject={openEditProject}
               onOpenPlan={() => {
+                if(selectedDivision){const initiative=studio.initiatives.find(i=>i.id===studioLocation.initiativeId);goStudio({view:"discussion",divisionId:selectedDivision.id,initiativeId:initiative?.id});setRoomDelegateGoal(initiative?`Plan work for initiative ${initiative.title} (initiativeId: ${initiative.id}). ${initiative.description}`:"");openDialog("room-delegate");return;}
                 setGoal("");
                 setMode(currentWorkflowMode);
                 openDialog("plan");
@@ -1147,14 +1206,17 @@ export function App() {
           {page === "Team room" && (
             <TeamRoomPage
               key={activeRoomId}
+              onSaveResult={message=>{setStudioSourceMessage(message);const binding=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===activeRoomId);goStudio({view:"new-result",divisionId:binding?.divisionId});}}
               roomName={currentRoom?.name ?? "General"}
-              controls={<RoomControls rooms={rooms} room={currentRoom} agents={state.agents} projectId={activeProjectId} saving={saving} onSelect={setSelectedRoomId} onExecute={execute} />}
+              controls={<div className="studio-actions"><button className="button subtle sm" onClick={()=>{const b=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===activeRoomId);goStudio({view:"team",divisionId:b?.divisionId});}}>Team</button><button className="button subtle sm" onClick={()=>{const b=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===activeRoomId);goStudio({view:"division-settings",divisionId:b?.divisionId});}}>Division settings</button><button className="button subtle sm" onClick={()=>navigate("Workflow")}>Workflow</button></div>}
               projectId={activeProjectId}
               currentProject={p}
               accounts={state.accounts}
               agents={members}
               activeAgents={activeAgents}
-              roomMessages={roomMessages}
+              timezone={studioSettings.timezone}
+              focusedMessageId={studioLocation.sourceMessageId}
+              roomMessages={linkedRoomMessage && !roomMessages.some(m=>m.id===linkedRoomMessage.id) ? [...roomMessages,linkedRoomMessage].sort((a,b)=>a.time.localeCompare(b.time)) : roomMessages}
               roomLoading={roomLoading}
               roomInput={roomInput}
               roomAutoDelegate={roomAutoDelegate}
@@ -1250,8 +1312,7 @@ export function App() {
                 openTask(taskId);
               }}
               onOpenRoom={(roomId) => {
-                setSelectedRoomId(roomId);
-                setPage("Team room");
+                const b=studio.bindings.find(b=>b.projectId===activeProjectId&&b.roomId===roomId);goStudio({view:"discussion",divisionId:b?.divisionId});
               }}
               onToast={setToast}
             />
@@ -1285,6 +1346,7 @@ export function App() {
 
       {current && (
         <TaskDrawer
+          scopeControls={<StudioTaskScope key={current.id+":"+(current.roomId??"")+":"+(current.initiativeId??"")} state={state} task={current} saving={saving} execute={execute}/>}
           current={current}
           currentProject={currentProject}
           taskProjectRevision={taskProjectRevision}
@@ -1340,6 +1402,8 @@ export function App() {
       )}
 
       <BoardModals
+        defaultRoomId={divisionBinding?.roomId}
+        defaultWorkKind={selectedDivision && !["it","custom"].includes(selectedDivision.template) ? "artifact" : "coding"}
         rooms={projectRooms(state, activeProjectId)}
         dialog={dialog}
         current={current}

@@ -788,7 +788,7 @@ export class WorkspaceRuntime {
               this.onStateChange?.(nextVersion);
               this.onRuntimeChange?.();
               if(!this.closed && outcome==='completed' && assistantText && assignedAgent && assistantText.includes('businessChanges')) {
-                try {this.store.receiveStudioEnvelope(prepared.task.project,businessRoomId,assignedAgent.id,assistantText,prepared.dispatch.id,false);this.onStateChange?.(this.store.snapshot().version);}
+                try {this.store.receiveStudioEnvelope(prepared.task.project,businessRoomId,assignedAgent.id,assistantText,prepared.dispatch.id,false,runId);this.onStateChange?.(this.store.snapshot().version);}
                 catch(error){this.autonomy.announce(prepared.task.project,'Business proposal was not applied: '+(error instanceof Error?error.message:'Invalid proposal.'),[prepared.task.id],businessRoomId);}
               }
               if (!this.closed && outcome === 'completed' && prepared.task.automation) {

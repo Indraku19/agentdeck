@@ -30,6 +30,7 @@ export function Sidebar({
   onSwitchProject,
   onAddProject,
   onOpenSearch,
+  studioNavigation,
 }: {
   projects: Project[];
   activeProjectId: string;
@@ -43,6 +44,7 @@ export function Sidebar({
   onSwitchProject: (projectId: string) => void;
   onAddProject: () => void;
   onOpenSearch: () => void;
+  studioNavigation?: ReactNode;
 }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherPosition, setSwitcherPosition] = useState({ left: 0, top: 0, width: 224 });
@@ -207,7 +209,7 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="nav-label">Project</div>
+      {studioNavigation ?? <><div className="nav-label">Project</div>
       <nav className="project-scope-nav" aria-label="Project navigation">
         {projectPages.map((item) => (
           <button
@@ -230,7 +232,7 @@ export function Sidebar({
           </button>
         ))}
       </nav>
-
+      </>}
       <div className="sidebar-rule" />
 
       <div className="nav-label workspace-label">Workspace</div>

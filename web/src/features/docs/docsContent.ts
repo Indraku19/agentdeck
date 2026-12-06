@@ -29,6 +29,38 @@ export const DOC_CATEGORIES: DocCategory[] = [
 
 export const DOC_ENTRIES: DocEntry[] = [
   {
+    id: 'division-studio', term: 'Division Studio', category: 'Rooms & roles',
+    summary: 'A division workspace combines discussion, tasks, projects, context, results, and a team.',
+    definition: 'Choose division templates and enabled modules for each project. Existing rooms become Custom divisions without changing their IDs or conversation history. Shared definitions can be linked explicitly to other projects; room history and work stay scoped to a project.',
+    example: 'Marketing uses Campaigns and Content Calendar, while IT uses Repositories, Issues, and Releases. Both use the same Board and Results foundation.',
+    rules: ['Creating a division does not start an agent or create a provider account.', 'System roles still govern orchestration and independent review.', 'Disabling a module preserves its records.'],
+    keywords: ['division','department','marketing','sales','finance','studio','template'], relatedPages: [{label:'Division Studio',page:'Studio'}],
+  },
+  {
+    id: 'studio-initiative', term: 'Initiative', category: 'Workspace',
+    summary: 'An initiative groups work inside a project and may involve several divisions.',
+    definition: 'The Projects menu in a division lists initiatives with a goal, dates, context, task links, and results. Board filters display the same tasks without creating copies. Context is captured when a task run begins.',
+    example: 'A December launch initiative includes Marketing content, an IT landing page, and Sales outreach tasks.',
+    rules: ['An initiative belongs to one project.', 'Assigned authors and reviewers must remain members when changing task division.', 'Active work must finish or stop before its scope changes.'],
+    keywords: ['initiative','projects','roadmap','scope','context'], relatedPages: [{label:'Division Studio',page:'Studio'},{label:'Board',page:'Board'}],
+  },
+  {
+    id: 'studio-results', term: 'Results Library', category: 'Execution & review',
+    summary: 'Find saved documents and task artifact versions from one project in one place.',
+    definition: 'Save as Result copies a discussion message into an immutable draft document version. Editing appends a version. All Results and division Results refer to the same document. Artifact downloads retain their independent review and integrity checks.',
+    example: 'Save a Marketing brief, edit it to version 2, request review, and mark the latest version Owner approved for use.',
+    rules: ['Owner approved documents do not complete tasks or certify artifacts.', 'Historical versions cannot receive approval intended for the latest version.', 'Clearing source chat does not remove the saved document.'],
+    keywords: ['results','library','brief','strategy','document','version','export'], relatedPages: [{label:'Division Studio',page:'Studio'}],
+  },
+  {
+    id: 'studio-proposals', term: 'Business Proposals & Approvals', category: 'Automation & recovery',
+    summary: 'Agents prepare scoped local data changes for an owner decision.',
+    definition: 'Under the default Review required policy, agent proposals are saved without modifying business records. Approvals shows changes and versions. Approval applies the whole proposal atomically; stale or invalid changes prevent application.',
+    example: 'A Sales agent proposes a prospect record. The owner reviews the fields and approves it before it enters the local pipeline.',
+    rules: ['Agents cannot choose another project or division through model output.', 'Changing write policy does not automatically approve old proposals.', 'Direct local writes never send mail, publish, pay, sign, or deploy.', 'Task authentication, quota, review, and integration gates remain enforced.'],
+    keywords: ['approval','proposal','businessChanges','write policy','records','local data'], relatedPages: [{label:'Division Studio',page:'Studio'},{label:'Workflow',page:'Workflow'}],
+  },
+  {
     id: "project",
     term: "Project",
     category: "Workspace",

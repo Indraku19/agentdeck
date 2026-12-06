@@ -21,6 +21,8 @@ import { Avatar, StatusIcon } from "../../components/common/ui";
 
 export function TaskCard({
   task,
+  divisionLabel,
+  initiativeLabel,
   signal,
   accountsList,
   agentsList,
@@ -34,6 +36,8 @@ export function TaskCard({
   onDelete,
 }: {
   task: Task;
+  divisionLabel?: string;
+  initiativeLabel?: string;
   signal: TaskSignal;
   accountsList: AccountProfile[];
   agentsList: WorkspaceAgent[];
@@ -97,6 +101,8 @@ export function TaskCard({
         </div>
 
         <h3>{task.title}</h3>
+        {(divisionLabel || initiativeLabel) && <div className="card-tags studio-card-scope">{divisionLabel && <span className="tag"># {divisionLabel}</span>}{initiativeLabel && <span className="tag">{initiativeLabel}</span>}</div>}
+        <div className="studio-card-kind">{task.kind === 'artifact' ? 'Document / artifact' : 'Code'}{task.artifacts?.length ? ` · ${task.artifacts.length} output version(s)` : task.automation?.integratedCommit ? ' · Integrated locally' : ''}</div>
         <div className={`card-signal ${signal.tone}`} title={signal.detail}>{signal.title}</div>
 
         {task.tags.length > 0 && (
