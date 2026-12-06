@@ -726,7 +726,7 @@ export class GroupRoomCoordinator {
                   nextVersion = this.store.appendRoomMessage(appendedMessage);
                   if(outcome === 'completed' && !record.stopping) {
                     try {
-                      const proposal=this.store.receiveStudioEnvelope(proj.id, room.id, agent.id, assistantText, appendedMessage.id);
+                      const proposal=this.store.receiveStudioEnvelope(proj.id, room.id, agent.id, assistantText, appendedMessage.id, true, item.turnId);
                       if(proposal)nextVersion=this.store.snapshot().version;
                     } catch(error) {
                       nextVersion=this.store.appendRoomMessage({id:randomUUID(),projectId:proj.id,roomId:room.id,senderType:'system',agentId:null,accountId:null,senderName:'AgentDeck',kind:'system',text:'Business proposal was not applied: '+(error instanceof Error?error.message:'Invalid proposal.'),mentions:[],delivery:'failed',time:new Date().toISOString()});

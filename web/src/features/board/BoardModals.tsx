@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Room } from "../../../../shared/types/workspace.ts";
 import type { FormEvent } from "react";
 import {
@@ -29,6 +29,8 @@ import type { WorkspaceCommand } from "../../../../shared/types/commands.ts";
 import { Avatar, Modal } from "../../components/common/ui";
 
 export function BoardModals({
+  defaultRoomId,
+  defaultWorkKind,
   rooms,
   dialog,
   current,
@@ -82,6 +84,8 @@ export function BoardModals({
   onNavigateToAccounts,
   onToast,
 }: {
+  defaultRoomId?: string;
+  defaultWorkKind?: 'coding' | 'artifact';
   rooms: Room[];
   dialog: string | null;
   current: Task | undefined;
@@ -139,6 +143,7 @@ export function BoardModals({
   const [originRoomId, setOriginRoomId] = useState('');
   const [authorId, setAuthorId] = useState('');
   const [reviewerId, setReviewerId] = useState('');
+  useEffect(()=>{if(dialog==='new'){setOriginRoomId(defaultRoomId??'');setKind(defaultWorkKind??'coding');setAuthorId('');setReviewerId('');}},[dialog,defaultRoomId,defaultWorkKind]);
   const taskKind = project.repos.length ? kind : 'artifact';
   const originRoom = rooms.find(r => r.id === originRoomId && !r.archived) ?? rooms.find(r => !r.archived);
   const members = agents.filter(a => a.active && originRoom?.members.some(m => m.agentId === a.id));

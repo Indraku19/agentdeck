@@ -16,6 +16,7 @@ export const workflowModes = [
 export type WorkflowMode = (typeof workflowModes)[number];
 
 export type Page =
+  | "Studio"
   | "Board"
   | "Team room"
   | "Workflow"

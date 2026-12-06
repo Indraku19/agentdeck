@@ -599,7 +599,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       return { type, taskId: text(data.taskId, 80) };
     case 'task.create': {
       if (data.kind !== undefined && data.kind !== 'coding' && data.kind !== 'artifact') invalid('Unknown task kind.');
-      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId', 'kind', 'reviewerAgentId', 'initiativeId']);
+      keys(data, ['type', 'project', 'title', 'repo', 'account', 'agentId', 'dependencies', 'roomId', 'kind', 'reviewerAgentId', 'initiativeId', 'description', 'acceptance']);
       return {
         type,
         project: projectId(data.project),
@@ -608,6 +608,8 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         ...(data.roomId !== undefined ? { roomId: roomId(data.roomId) } : {}),
         ...(data.initiativeId !== undefined ? { initiativeId: roomId(data.initiativeId) } : {}),
         title: text(data.title, 160),
+        ...('description' in data ? {description:text(data.description,8000)} : {}),
+        ...('acceptance' in data ? {acceptance:(()=>{if(!Array.isArray(data.acceptance)||data.acceptance.length<1||data.acceptance.length>12)invalid('Provide 1–12 acceptance criteria.');return (data.acceptance as unknown[]).map(value=>text(value,1000));})()} : {}),
         repo: repoName(data.repo),
         account: account(data.account, true),
         ...('agentId' in data ? { agentId: parseAgentId(data.agentId, true) } : {}),

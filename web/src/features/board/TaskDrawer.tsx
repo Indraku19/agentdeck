@@ -45,6 +45,7 @@ import { taskSignal } from "../../lib/workspaceGuidance";
 import { formatTime, statusClass } from "../../lib/format";
 
 export function TaskDrawer({
+  scopeControls,
   current,
   currentProject,
   taskProjectRevision,
@@ -89,6 +90,7 @@ export function TaskDrawer({
   onOpenContextPacket,
   onToast,
 }: {
+  scopeControls?: import('react').ReactNode;
   current: Task;
   currentProject: Project;
   taskProjectRevision: number;
@@ -206,6 +208,7 @@ export function TaskDrawer({
           agentdeck/{current.id.toLowerCase()}</> }
         </div>
       </div>
+      {scopeControls}
       <div className="task-tabs" role="tablist" aria-label="Task details">
         {["Overview", "Conversation", "Changes", "Context"].map((t) => (
           <button

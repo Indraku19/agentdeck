@@ -19,6 +19,7 @@ export function Topbar({
   maxConcurrency,
   onReconnect,
   onOpenAgentsModal,
+  studioTitle,
 }: {
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -31,8 +32,9 @@ export function Topbar({
   maxConcurrency: number;
   onReconnect: () => void;
   onOpenAgentsModal: () => void;
+  studioTitle?: string;
 }) {
-  const pageTitle = page === "Agent presets" ? "Agents" : page === "Team room" ? "Rooms" : page;
+  const pageTitle = studioTitle ?? (page === "Agent presets" ? "Agents" : page === "Team room" ? "Discussion" : page);
   const isWorkspacePage =
     page === "Accounts" ||
     page === "Agent presets" ||

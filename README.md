@@ -11,6 +11,8 @@
 
 **Use Codex, Claude Code, Antigravity (`agy`), and API-compatible endpoints together, across multiple accounts and cross-functional teams, in one local workspace.**
 
+**Division Studio** gives each project configurable divisions with Discussion, Board, Projects, Context, Results, and Team. Choose templates such as IT, Marketing, Sales, Operations, and Finance; manage local business records, review agent proposals in Approvals, and find versioned documents and artifacts in All Results. [Division Studio guide](docs/division-studio.md).
+
 Instead of juggling separate terminal tabs, switching logins, and copy-pasting prompts between tools, AgentDeck maps accounts and API keys to named agents with distinct system roles (`orchestrator`, `developer`, `reviewer`, `custom`), descriptive `jobRole` titles, and `tags`. Agents collaborate in isolated project **Rooms** (such as Building, Marketing, Sales, or Design), execute card-by-card on a shared Kanban **Board** through durable **LangGraph** workflows, and surface real Git diffs or versioned local **Artifacts**, recorded checks, and independent reviews before anything is accepted locally.
 
 AgentDeck is in active, pre-release development (package version remains `0.1.0` while `0.2.0` cross-functional capabilities land on `main`). The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.

@@ -32,6 +32,8 @@ export type {
 };
 
 export function BoardPage({
+  divisionNames,
+  initiativeNames,
   project,
   runtime,
   accounts,
@@ -75,6 +77,8 @@ export function BoardPage({
   onClearFilters,
   onToast,
 }: {
+  divisionNames?: Record<string, string>;
+  initiativeNames?: Record<string, string>;
   project: Project;
   runtime: RuntimeStatus;
   accounts: AccountProfile[];
@@ -120,6 +124,7 @@ export function BoardPage({
 }) {
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropColumn, setDropColumn] = useState<Status | null>(null);
+  const [visibleStatus, setVisibleStatus] = useState<Status | 'all'>('all');
 
   const readyCount = tasks.filter(
     (t) =>
@@ -219,9 +224,10 @@ export function BoardPage({
           {tasks.length ? <button className="button" onClick={() => { onSearchChange(""); onClearFilters(); }}>Clear search and filters</button> : <button className="button primary" onClick={onOpenPlan}>Plan work</button>}
         </div>
       )}
+      <div className="studio-board-status-filter"><label>Show status<select value={visibleStatus} onChange={e=>setVisibleStatus(e.target.value as Status|'all')}><option value="all">All statuses</option>{columns.map(status=><option key={status}>{status}</option>)}</select></label></div>
       <div className="board-scroll">
         <div className="kanban" aria-label="Project task board">
-          {columns.map((column) => (
+          {columns.filter(column=>visibleStatus==='all'||column===visibleStatus).map((column) => (
             <section
               className={`kanban-column ${dropColumn === column ? "drop-target" : ""}`}
               key={column}
@@ -268,6 +274,8 @@ export function BoardPage({
                     <TaskCard
                       key={task.id}
                       task={task}
+                      divisionLabel={divisionNames?.[task.roomId ?? `general-${task.project}`]}
+                      initiativeLabel={task.initiativeId ? initiativeNames?.[task.initiativeId] : undefined}
                       signal={taskSignal(task, allTasks, runtime, accounts)}
                       accountsList={accounts}
                       agentsList={agents}

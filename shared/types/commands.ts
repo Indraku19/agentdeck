@@ -28,7 +28,7 @@ export type WorkspaceCommand =
   | { type: 'project.update'; projectId: string; name?: string; description?: string; workflowMode?: WorkflowMode; repositories?: ProjectRepoInput[] }
   | { type: 'project.delete'; projectId: string }
   | { type: 'workflow.mode.set'; projectId: string; mode: WorkflowMode }
-  | { type: 'task.create'; kind?: 'coding' | 'artifact'; reviewerAgentId?: string; project: string; roomId?: string; initiativeId?: string; title: string; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
+  | { type: 'task.create'; kind?: 'coding' | 'artifact'; reviewerAgentId?: string; project: string; roomId?: string; initiativeId?: string; title: string; description?: string; acceptance?: string[]; repo: string; account: AccountId | null; agentId?: string | null; dependencies?: string[] }
   | { type: 'artifact.submit'; taskId: string }
   | { type: 'task.update'; taskId: string; patch: TaskPatch }
   | { type: 'task.delete'; taskId: string; removeWorktree?: boolean; forceWorktree?: boolean }
