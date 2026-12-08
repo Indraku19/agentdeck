@@ -25,7 +25,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A Coffee Launch project can contain Marketing for content, Sales for outreach, and IT for a landing page. The December campaign is an initiative inside that project.',
     outcome:'Your project appears in the switcher, General remains available, and the divisions you selected appear in the sidebar.',
     pitfalls:['A project can exist without connected agents; creating it is not proof that a provider is authenticated.','Workflow mode and scheduler controls apply to the entire project, including when a Board is filtered.'],
-    relatedTerms:['project','division-studio','workflow-mode'],next:['connect-accounts','choose-divisions'],actions:[{label:'Open project setup',page:'Studio',studioView:'divisions'}],
+    relatedTerms:['project','division-studio','automation-modes'],next:['connect-accounts','choose-divisions'],actions:[{label:'Open project setup',page:'Studio',studioView:'divisions'}],
   },
   {
     id:'connect-accounts',title:'Connect a provider and create named agents',category:'Accounts & agents',level:'Beginner',
@@ -42,7 +42,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A Content strategist and a Quality reviewer may share one provider account. They still run sequentially on that account; creating two agent names does not create two account execution slots.',
     outcome:'The account has a known identity/setup state, the agent exists in Agents, and its division membership is visible in Team.',
     pitfalls:['Local service connectivity is different from provider authentication.','The configured global concurrency limit and one-run-per-account rule apply across task and discussion work.','Model probing or starting a real run may contact the configured provider.'],
-    relatedTerms:['account','role','quota','concurrency'],next:['general-and-team','plan-work'],actions:[{label:'Open Accounts',page:'Accounts'},{label:'Open Agents',page:'Agent presets'}],
+    relatedTerms:['account','role','provider'],next:['general-and-team','plan-work'],actions:[{label:'Open Accounts',page:'Accounts'},{label:'Open Agents',page:'Agent presets'}],
   },
   {
     id:'choose-divisions',title:'Choose divisions and enable useful modules',category:'Divisions & context',level:'Beginner',
@@ -93,7 +93,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'Project: sell coffee samples to independent cafes. Marketing context: warm, factual brand voice. December launch initiative: prepare a brief, calendar, and sample-request landing page.',
     outcome:'Agents receive scoped knowledge and tasks remain linked to the same initiative across the project.',
     pitfalls:['Division context cannot relax project exclusions or provider permissions.','Move linked tasks before removing their division from an initiative.','A context draft is not evidence that an agent has consumed it.'],
-    relatedTerms:['context','context-packet','studio-initiative'],next:['plan-work','execute-review'],actions:[{label:'Open project Context',page:'Context'},{label:'Open divisions',page:'Studio',studioView:'divisions'}],
+    relatedTerms:['project','checkpoint','studio-initiative'],next:['plan-work','execute-review'],actions:[{label:'Open project Context',page:'Context'},{label:'Open divisions',page:'Studio',studioView:'divisions'}],
   },
   {
     id:'plan-work',title:'Turn a goal into a reviewable work plan',category:'Tasks & results',level:'Beginner',
@@ -110,7 +110,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'Ask Marketing for a December content brief and calendar: cafe owners as the audience, Markdown brief plus CSV calendar, factual product claims, and a separate reviewer before acceptance.',
     outcome:'The goal becomes inspectable task records with explicit owners, dependencies, and acceptance criteria.',
     pitfalls:['Business-data Approvals is different from coordinator plan approval.','Automatic is project-wide, even when you are looking at one division.','Provider quotas and permission failures remain blockers; automation does not bypass them.'],
-    relatedTerms:['workflow-mode','coordinator','dependency','checkpoint'],next:['execute-review','save-results'],actions:[{label:'Open Workflow',page:'Workflow'},{label:'Open Project Board',page:'Board'}],
+    relatedTerms:['automation-modes','role','workflow','checkpoint'],next:['execute-review','save-results'],actions:[{label:'Open Workflow',page:'Workflow'},{label:'Open Project Board',page:'Board'}],
   },
   {
     id:'execute-review',title:'Move a task from Backlog to accepted work',category:'Tasks & results',level:'Intermediate',
@@ -127,7 +127,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A content author creates a Markdown brief in the artifact workspace. A different reviewer checks that exact version, fresh file verification succeeds, and the accepted version becomes downloadable.',
     outcome:'Done represents recorded acceptance under the task protocol, with the output available from the task and Results.',
     pitfalls:['Dragging a card cannot bypass lifecycle gates.','Owner approving an ordinary saved document does not complete a task.','Stopping a run is not the same as accepting, deleting, or moving its work.'],
-    relatedTerms:['artifact','worktree','independent-review','verification'],next:['save-results','restart-recovery'],actions:[{label:'Open Board',page:'Board'},{label:'Inspect Workflow',page:'Workflow'}],
+    relatedTerms:['artifact','worktree','review','checks'],next:['save-results','restart-recovery'],actions:[{label:'Open Board',page:'Board'},{label:'Inspect Workflow',page:'Workflow'}],
   },
   {
     id:'save-results',title:'Save, find, review, and export useful results',category:'Tasks & results',level:'Beginner',
@@ -144,7 +144,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'Save a Marketing strategy as version 1, revise its CTA into version 2, then approve version 2 for use. The original discussion remains a source link and version 1 remains readable.',
     outcome:'You can locate the result from its division or project, identify the current version, and export the intended content.',
     pitfalls:['Conversation history alone is not a saved business deliverable.','A deleted source message can become unavailable while its saved snapshot remains intact.','A local approval or export does not publish a campaign or send a proposal.'],
-    relatedTerms:['studio-results','artifact','independent-review'],next:['marketing-workflow','sales-workflow'],actions:[{label:'Open All Results',page:'Studio',studioView:'results'}],
+    relatedTerms:['studio-results','artifact','review'],next:['marketing-workflow','sales-workflow'],actions:[{label:'Open All Results',page:'Studio',studioView:'results'}],
   },
   {
     id:'marketing-workflow',title:'Run a Marketing brief and content campaign',category:'Business workflows',level:'Beginner',
@@ -229,7 +229,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A goal to improve sample requests leads to customer research, an initiative for a landing-page revision, a specification, and an IT task with measurable behavior.',
     outcome:'You can trace why work exists, who owns it, what should change, and which result was delivered.',
     pitfalls:['A release record does not deploy software.','A roadmap status is not task acceptance.','Unverified assumptions should not be presented as established customer or product facts.'],
-    relatedTerms:['studio-initiative','context','verification'],next:['execute-review','save-results'],actions:[{label:'Open Leadership',page:'Studio',studioView:'goals',template:'leadership'},{label:'Open Product',page:'Studio',studioView:'overview',template:'product'},{label:'Open IT',page:'Studio',studioView:'overview',template:'it'}],
+    relatedTerms:['studio-initiative','project','checks'],next:['execute-review','save-results'],actions:[{label:'Open Leadership',page:'Studio',studioView:'goals',template:'leadership'},{label:'Open Product',page:'Studio',studioView:'overview',template:'product'},{label:'Open IT',page:'Studio',studioView:'overview',template:'it'}],
   },
   {
     id:'people-and-legal',title:'Keep People and Legal records organized',category:'Business workflows',level:'Beginner',
@@ -263,7 +263,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'An agent proposes updating a prospect from New to Qualified. If you edit that record before approving the proposal, the stale version is rejected rather than overwriting your change.',
     outcome:'You know which data was proposed, which version was considered, and whether the owner applied or rejected it.',
     pitfalls:['Changing write policy does not automatically approve existing pending proposals.','Resolving an already approved proposal again does not apply its changes a second time.','An agent cannot use a proposal to change account authentication, its system role, or another division\'s settings.'],
-    relatedTerms:['studio-proposals','role','independent-review'],next:['save-results','troubleshoot-blockers'],actions:[{label:'Open Approvals',page:'Studio',studioView:'approvals'},{label:'Project settings',page:'Studio',studioView:'studio-settings'}],
+    relatedTerms:['studio-proposals','role','review'],next:['save-results','troubleshoot-blockers'],actions:[{label:'Open Approvals',page:'Studio',studioView:'approvals'},{label:'Project settings',page:'Studio',studioView:'studio-settings'}],
   },
   {
     id:'troubleshoot-blockers',title:'Understand blocked saves, queues, and provider errors',category:'Troubleshooting',level:'Beginner',
@@ -280,7 +280,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A General Team save reports a queued instruction on AA-4. Open AA-4, cancel that instruction, then return to Team and save the intended roster. Do not move AA-4 to Done simply to dismiss the alert.',
     outcome:'You can identify the blocked operation and take the correction appropriate to its real state.',
     pitfalls:['A Board status is not evidence of a live process.','Resetting the workspace is not a routine fix for authentication, quota, or an uncertain run.','A clean diff or confident provider reply is not proof that checks passed.'],
-    relatedTerms:['quota','concurrency','permission','checkpoint'],next:['restart-recovery','general-and-team'],actions:[{label:'Open Workflow',page:'Workflow'},{label:'Open Accounts',page:'Accounts'},{label:'Open Board',page:'Board'}],
+    relatedTerms:['provider','account','checkpoint'],next:['restart-recovery','general-and-team'],actions:[{label:'Open Workflow',page:'Workflow'},{label:'Open Accounts',page:'Accounts'},{label:'Open Board',page:'Board'}],
   },
   {
     id:'restart-recovery',title:'Resume safely after interruption or restart',category:'Troubleshooting',level:'Intermediate',
@@ -297,7 +297,7 @@ export const DOC_GUIDES:DocGuide[] = [
     example:'A provider exits during a coding task. Inspect the isolated workspace and recorded outcome, then send clear replacement direction and let the new generation follow review and verification again.',
     outcome:'Recovery follows recorded state and current evidence instead of inventing a successful result.',
     pitfalls:['Restarting does not guarantee unfinished work succeeded.','Do not discard operation receipts or reset account profiles to bypass an attention state.','Quota and permission errors remain visible through recovery.'],
-    relatedTerms:['checkpoint','operation','verification','generation'],next:['execute-review'],actions:[{label:'Open Workflow',page:'Workflow'}],
+    relatedTerms:['checkpoint','checks','review'],next:['execute-review'],actions:[{label:'Open Workflow',page:'Workflow'}],
   },
 ];
 
