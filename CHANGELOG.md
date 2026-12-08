@@ -6,6 +6,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Docs learning center with categorized practical guides, three learning paths, searchable workflows, linked division tools, and a separate concept glossary.
+
 - Division Studio with a founder desk, expandable division navigation, scoped Boards and initiatives, revisioned context, Team configuration, a unified Results library, and owner-reviewed business proposals.
 - Ten optional division templates with persistent local business modules, including Marketing content calendars, Sales pipelines, Support tickets, Finance invoices/budgets/expenses/reports, and Operations/People/Legal records. Project preferences control language, appearance, currency, module workflow, and agent write policy.
 - SQLite schema 9 stores division bindings, immutable document versions, local records, and proposals while retaining existing room identities/history and artifact review gates. See [Division Studio](docs/division-studio.md).
