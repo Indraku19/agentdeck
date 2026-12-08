@@ -28,6 +28,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Fixed
 
+- Removed the footer provider-connection label: installed CLI availability no longer appears as a claim that provider accounts are connected. Local saving/offline feedback and project context remain available.
+
 - Team edits no longer duplicate application error alerts. Idle task cards in In progress/Review do not lock room membership; queued instructions, provider turns, running checks, and active workflow actions still block changes with actionable details. Assigned legacy tasks also enforce General membership before dispatch.
 
 - Stop cancels room messages still routing through LangGraph, including per-agent cancellation; active routing also blocks room membership changes.

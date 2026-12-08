@@ -1335,8 +1335,6 @@ export function App() {
         <StatusBar
           connection={connection}
           saving={saving}
-          runtimeConnected={runtime.connected}
-          runtime={runtime}
           projectName={p.name}
           projectRevision={projectRevision}
           repoCount={p.repos.length}
