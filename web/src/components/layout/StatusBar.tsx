@@ -1,12 +1,9 @@
 import { BookOpen, Command, GitBranch } from "lucide-react";
 import type { ConnectionState } from "../../api/useWorkspace";
-import type { RuntimeStatus } from "../../../../shared/types/commands.ts";
 
 export function StatusBar({
   connection,
   saving,
-  runtimeConnected,
-  runtime,
   projectName,
   projectRevision,
   repoCount,
@@ -14,21 +11,14 @@ export function StatusBar({
 }: {
   connection: ConnectionState;
   saving: boolean;
-  runtimeConnected: boolean;
-  runtime: RuntimeStatus;
   projectName: string;
   projectRevision: number;
   repoCount: number;
   onOpenShortcuts: () => void;
 }) {
-  const readyClis = Object.values(runtime.providers)
-    .filter((p) => p.available && p.cli !== "http")
-    .map((p) => p.cli)
-    .join(" · ");
-
   return (
     <footer className="statusbar">
-      <span>
+      {(saving || connection !== "connected") && <span role="status">
         <span
           className={`status-dot ${
             saving
@@ -42,14 +32,10 @@ export function StatusBar({
         />
         {saving
           ? "Saving…"
-          : connection === "connected"
-            ? runtimeConnected
-              ? `Connected · ${readyClis || "runtime"}`
-              : "Connected · standby"
-            : connection === "connecting"
+          : connection === "connecting"
               ? "Connecting…"
               : "Offline"}
-      </span>
+      </span>}
       <span className="footer-context">
         <GitBranch size={11} />
         {repoCount} {repoCount === 1 ? "repo" : "repos"}
