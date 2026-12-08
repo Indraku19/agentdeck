@@ -62,6 +62,28 @@ export class WorkspaceStore {
   readonly root: string;
   private roomBusy: (roomId: string) => boolean = () => false;
   setRoomBusyGuard(guard: (roomId: string) => boolean) { this.roomBusy = guard; }
+
+  private roomWorkBlocker(state: State, roomId: string): string | undefined {
+    if (this.roomBusy(roomId) || this.db.prepare("SELECT id FROM workspace_room_turns WHERE room_id=? AND state IN ('queued','running') LIMIT 1").get(roomId)) {
+      return 'Stop or finish queued or running discussion turns in this room before changing its team.';
+    }
+    const tasks = state.tasks.filter(task => (task.roomId ?? generalRoomId(task.project)) === roomId);
+    const events = this.recoverableWorkflowEvents().filter(event => event.state === 'queued' || event.state === 'running');
+    for (const task of tasks) {
+      if (task.messages.some(message => ['queued', 'dispatching', 'running'].includes(message.delivery ?? '')) ||
+          this.db.prepare("SELECT id FROM workspace_dispatches WHERE task_id=? AND state IN ('queued','dispatching','running') LIMIT 1").get(task.id)) {
+        return `Task ${task.id} has queued or running instructions. Stop the run or cancel its queued instructions before changing this room.`;
+      }
+      if (this.db.prepare("SELECT id FROM workspace_check_runs WHERE task_id=? AND status='running' LIMIT 1").get(task.id)) {
+        return `Task ${task.id} has a running check. Stop or finish that check before changing this room.`;
+      }
+      if (events.some(event => event.taskId === task.id)) {
+        return `Task ${task.id} has a queued or running workflow action. Wait for it to settle or stop the task before changing this room.`;
+      }
+    }
+    if (events.some(event => event.roomId === roomId)) return 'Stop or finish queued or running room workflow actions before changing this room.';
+    return undefined;
+  }
   readonly allowedRepoRoots?: string[];
 
   constructor(root: string, options?: { allowedRepoRoots?: string[] }) {
@@ -588,13 +610,27 @@ export class WorkspaceStore {
       if (action.type === 'studio.task.link' && this.db.prepare("SELECT id FROM workspace_check_runs WHERE task_id=? AND status='running'").get(action.taskId)) throw new DeckError('TASK_BUSY','Stop the active check before changing task scope.');
       if (action.type === 'studio.division.update' && (action.archived !== undefined || action.name !== undefined)) {
         const bindings = current.state.studio?.bindings.filter(b => b.divisionId === action.divisionId) ?? [];
-        if (bindings.some(b => this.roomBusy(b.roomId) || current.state.tasks.some(t => (t.roomId ?? generalRoomId(t.project)) === b.roomId && (['In progress','Review'].includes(t.status) || t.messages.some(m => ['queued','running','dispatching'].includes(m.delivery ?? '')))))) throw new DeckError('ROOM_BUSY', 'Stop or finish division work before renaming or archiving it.');
+        const changed = current.state.studio?.divisions.find(d => d.id === action.divisionId);
+        if (changed && ((action.name !== undefined && action.name !== changed.name) || (action.archived !== undefined && action.archived !== changed.archived))) {
+          const blocker = bindings.map(b => this.roomWorkBlocker(current.state, b.roomId)).find(Boolean);
+          if (blocker) throw new DeckError('ROOM_BUSY', blocker);
+        }
       }
       if (action.type === 'room.update' || action.type === 'room.archive') {
         const binding=current.state.studio?.bindings.find(b=>b.roomId===action.roomId);
         const division=current.state.studio?.divisions.find(d=>d.id===binding?.divisionId);
         if(division?.scope==='workspace'&&(action.type==='room.archive'||('name' in action&&action.name!==undefined&&action.name!==division.name)))throw new DeckError('INVALID_COMMAND','Rename or archive shared divisions in Division settings.');
-        if (this.roomBusy(action.roomId) || current.state.tasks.some(t => (t.roomId ?? generalRoomId(t.project)) === action.roomId && (t.status === 'In progress' || t.status === 'Review' || t.messages.some(m => ['queued', 'dispatching', 'running'].includes(m.delivery ?? ''))))) throw new DeckError('ROOM_BUSY', 'Stop or finish room work before changing the room.');
+        const room = current.state.rooms?.find(r => r.id === action.roomId && r.projectId === action.projectId);
+        const changed = room && (action.type === 'room.archive' ? action.archived !== room.archived :
+          (action.name !== undefined && action.name !== room.name) ||
+          (action.purpose !== undefined && action.purpose !== room.purpose) ||
+          (action.coordinatorId !== undefined && action.coordinatorId !== room.coordinatorId) ||
+          (action.reviewerId !== undefined && action.reviewerId !== room.reviewerId) ||
+          (action.memberIds !== undefined && (action.memberIds.length !== room.members.length || action.memberIds.some(id => !room.members.some(m => m.agentId === id)))));
+        if (changed) {
+          const blocker = this.roomWorkBlocker(current.state, action.roomId);
+          if (blocker) throw new DeckError('ROOM_BUSY', blocker);
+        }
       }
       if (action.type === 'agent.update' || action.type === 'agent.delete' || action.type === 'project.delete') {
         const rooms = current.state.rooms ?? [];

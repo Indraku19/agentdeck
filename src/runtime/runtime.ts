@@ -594,7 +594,7 @@ export class WorkspaceRuntime {
     const proj = snap.state.projects.find((p) => p.id === task.project);
     if (!proj) throw new DeckError('PROJECT_NOT_FOUND', 'Project not found.');
 
-    if (task.roomId) {
+    if (task.roomId || task.agentId) {
       const room = this.store.requireRoom(proj.id, task.roomId, true);
       if (!task.agentId || !room.members.some(m => m.agentId === task.agentId)) throw new DeckError('AGENT_NOT_FOUND', 'Assign an active member of this room before dispatching.');
     }

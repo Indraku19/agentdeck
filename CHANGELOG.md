@@ -28,6 +28,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Fixed
 
+- Team edits no longer duplicate application error alerts. Idle task cards in In progress/Review do not lock room membership; queued instructions, provider turns, running checks, and active workflow actions still block changes with actionable details. Assigned legacy tasks also enforce General membership before dispatch.
+
 - Stop cancels room messages still routing through LangGraph, including per-agent cancellation; active routing also blocks room membership changes.
 - Workflow restart recovery includes pending events older than the bounded activity feed.
 - Local-folder integration rejects dangling destination links and supports reviewed file-to-directory changes.

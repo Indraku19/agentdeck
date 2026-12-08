@@ -10,6 +10,8 @@ Available templates are Leadership & Strategy, IT & Engineering, Product & Desig
 
 Assign existing agents in Team. The coordinator must have the orchestrator system role and the reviewer must have the reviewer system role. Job titles such as Marketing lead do not grant those permissions. Creating or configuring divisions does not start a provider run.
 
+General can contain only the leads you choose; it does not need to retain every project agent. Uncheck unwanted members and clear any coordinator/reviewer assignment that refers to them, then save. Removing a room membership preserves the agent, its memberships elsewhere, and historical tasks. A task card's In progress or Review label alone does not lock Team edits. Actual queued instructions, running turns/checks, and active workflow actions remain blockers; the alert identifies the work to stop or cancel. An agent removed from General cannot dispatch an assigned legacy task there until its membership or task scope is corrected.
+
 ## Preferences
 
 Project settings and Workspace defaults offer:
