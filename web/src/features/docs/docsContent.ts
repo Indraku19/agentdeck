@@ -90,7 +90,7 @@ export const DOC_ENTRIES: DocEntry[] = [
       "In the Marketing room, @all pings only Marketing room members and never triggers engineers who only belong to the Building room.",
     rules: [
       "Each room keeps separate message history, turn queues, and provider working directories.",
-      "Membership changes and archiving are blocked while a room has active or queued turns or in-flight tasks.",
+      "Membership changes and archiving are blocked by queued or running discussion turns, task instructions, dispatches, checks, or workflow events. Idle task status labels alone do not lock the room.",
     ],
     keywords: ["rooms", "general", "team room", "mentions", "roster", "archive"],
     relatedPages: [

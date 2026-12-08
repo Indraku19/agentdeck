@@ -712,7 +712,7 @@ export function App() {
     window.location.hash=studioHash(activeProjectId,mapped);
   }
   useEffect(()=>{
-    const applyRoute=()=>{const utility=/^#\/workspace\/([^/]+)$/.exec(window.location.hash);if(utility){try{const next=decodeURIComponent(utility[1]);if(["Accounts","Agent presets","Activity","Docs","Settings"].includes(next))setPage(next as Page);}catch{}return;}const route=parseStudioHash(window.location.hash);if(!route||!state.projects.some(p=>p.id===route.projectId))return;
+    const applyRoute=()=>{const utility=/^#\/workspace\/([^/?]+)(?:\?.*)?$/.exec(window.location.hash);if(utility){try{const next=decodeURIComponent(utility[1]);if(["Accounts","Agent presets","Activity","Docs","Settings"].includes(next))setPage(next as Page);}catch{}return;}const route=parseStudioHash(window.location.hash);if(!route||!state.projects.some(p=>p.id===route.projectId))return;
       const current=studioFor(state),binding=current.bindings.find(b=>b.projectId===route.projectId&&b.divisionId===route.location.divisionId);
       const next=route.location.divisionId&&!binding?{view:"today"}:route.location;
       setProject(route.projectId);setStudioLocation(next);if(binding)setSelectedRoomId(binding.roomId);
@@ -1318,7 +1318,14 @@ export function App() {
             />
           )}
 
-          {page === "Docs" && <DocsPage onNavigate={navigate} />}
+          {page === "Docs" && <DocsPage onNavigate={navigate} onOpenAction={action => {
+            if (action.page !== "Studio") { navigate(action.page); return; }
+            const binding = studio.bindings.find(b => b.projectId === activeProjectId && (
+              action.general ? b.roomId === generalRoomId(activeProjectId) : action.template ? studio.divisions.some(d => d.id === b.divisionId && d.template === action.template && !d.archived) : false
+            ));
+            if ((action.general || action.template) && !binding) { goStudio({view:"divisions"}); return; }
+            goStudio({view:action.studioView ?? "today", ...(binding ? {divisionId:binding.divisionId} : {})});
+          }} />}
 
           {page === "Settings" && (
             <SettingsPage
