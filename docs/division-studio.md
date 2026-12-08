@@ -103,3 +103,7 @@ Project deletion removes its Studio data from the workspace state. Shared defini
 ## Implementation validation status
 
 Local typecheck, build, automated tests, browser checks, and live-provider verification were intentionally not run for this implementation at the maintainer's request. Repository CI remains enabled. Provider quota was not used for implementation testing.
+
+## Learning the workspace
+
+Open **Docs → Guides & learning paths** for setup, division teams, task delivery, saved results, and business workflows. Choose a category or search by goal. Each guide includes prerequisites, steps, an example, expected results, common pitfalls, and links to the relevant tools. **Glossary** retains the quick concept reference. Individual guides can be bookmarked using their Docs URL.
