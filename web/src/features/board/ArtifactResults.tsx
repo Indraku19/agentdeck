@@ -5,7 +5,7 @@ import type { CommandResult } from '../../api/useWorkspace';
 export function ArtifactResults({ task, saving, onExecute }: { task: Task; saving: boolean; onExecute: (command: WorkspaceCommand) => Promise<CommandResult> }) {
   const canSubmit = ['implementing', 'revising'].includes(task.automation?.phase ?? '') && !task.messages.some(m => ['queued', 'running', 'dispatching'].includes(m.delivery ?? ''));
   return <section className="artifact-results">
-    <div className="page-heading"><div><h3>Artifact versions</h3><p className="muted-sm">Local files remain available after review. Export downloads a verified copy of that version.</p></div>
+    <div className="page-heading"><div><h3>Deliverable versions</h3><p className="muted-sm">Local files remain available after review. Export downloads a verified copy of that version.</p></div>
       <button className="button" type="button" disabled={saving || !canSubmit} onClick={() => void onExecute({ type: 'artifact.submit', taskId: task.id })}>Submit files for review</button>
     </div>
     {!task.artifacts?.length && <p className="notice">The author must create real output files in the task workspace before submitting. Each version requires an independent review.</p>}

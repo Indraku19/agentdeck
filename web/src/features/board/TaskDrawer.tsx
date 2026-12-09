@@ -243,7 +243,7 @@ export function TaskDrawer({
               }
             }}
           >
-            {t === "Changes" && current.kind === "artifact" ? "Artifacts" : t}
+            {t === "Changes" && current.kind === "artifact" ? "Deliverables" : t}
             {t === "Conversation" && current.messages.length > 0 && (
               <span>{current.messages.length}</span>
             )}
@@ -271,8 +271,8 @@ export function TaskDrawer({
               </button>
             </div>
             <p className="task-description">{current.description}</p>
-            <h3>Acceptance criteria</h3>
-            {current.acceptance.length === 0 && <p className="muted">No acceptance criteria yet. Edit the brief to define a verifiable result.</p>}
+            <h3>Completion requirements</h3>
+            {current.acceptance.length === 0 && <p className="muted">Define what the finished result must include. Add completion requirements in the brief.</p>}
             <ul className="acceptance-list">
               {current.acceptance.map((a, i) => (
                 <li key={i}>
@@ -390,7 +390,7 @@ export function TaskDrawer({
             {current.automation && <p className="hint-inline">Division workflow · {current.automation.phase} · review round {current.automation.round}</p>}
             {current.dependencies.length > 0 && (
               <>
-                <h3>Dependencies</h3>
+                <h3>Tasks that must finish first</h3>
                 {current.dependencies.map((dep) => (
                   <button
                     className="dependency"
@@ -913,7 +913,7 @@ export function TaskDrawer({
                   </div>
                 ))
               : [
-                  "Project brief & acceptance criteria",
+                  "Project brief & completion requirements",
                   "Repository map & checkout contract",
                   "Working rules & scoped permissions",
                   "Approved architecture decisions",

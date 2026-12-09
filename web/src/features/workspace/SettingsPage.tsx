@@ -23,7 +23,7 @@ export function SettingsPage({
 }) {
   return (
     <div className="content-page settings-page">
-      <PageHeading title="Settings" description="Workspace preferences, local service health, and maintenance." />
+      <PageHeading title="Settings" description="Set workspace preferences and check that your local service is available." />
       <section className="settings-section settings-brand-card" aria-label="About AgentDeck">
         <AgentDeckLogo size={44} variant="tile" className="settings-brand-logo" />
         <div className="settings-brand-copy">
@@ -33,7 +33,7 @@ export function SettingsPage({
             </strong>
             <span className="badge neutral">local</span>
           </div>
-          <p>Local-first multi-account AI coding workspace with isolated parallel worktrees.</p>
+          <p>Manage your AI team, follow its work, and review the results in one local workspace.</p>
         </div>
       </section>
       <section className="settings-section">
@@ -62,7 +62,7 @@ export function SettingsPage({
         <div className="settings-row">
           <div>
             <strong>In-app feedback</strong>
-            <p>Action toast notifications.</p>
+            <p>Show a brief confirmation after your actions.</p>
           </div>
           <button
             className={`switch ${notifications ? "on" : ""}`}
@@ -82,7 +82,7 @@ export function SettingsPage({
         </div>
       </section>
       <section className="settings-section">
-        <h2>Runtime</h2>
+        <h2>Work capacity</h2>
         <div className="settings-row">
           <div>
             <strong>Workspace service</strong>
@@ -100,11 +100,11 @@ export function SettingsPage({
         </div>
         <div className="settings-row">
           <div>
-            <strong>Concurrent agent limit</strong>
-            <p id="concurrency-help">Shared across Board tasks and Team room. One run per account. Lowering this limit lets active runs finish before new work starts.</p>
+            <strong>Simultaneous jobs</strong>
+            <p id="concurrency-help">The maximum jobs running across all tasks and discussions. Each account runs one job at a time. Existing jobs finish when you lower the limit.</p>
           </div>
           <select
-            aria-label="Concurrent agent limit"
+            aria-label="Simultaneous jobs"
             aria-describedby="concurrency-help"
             value={runtime.maxConcurrency}
             disabled={saving || connection !== "connected"}

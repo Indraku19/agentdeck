@@ -1,3 +1,4 @@
+import { workflowModeLabel, workflowModeDescription } from "../../lib/productLanguage";
 import {
   ListFilter,
   MessageSquare,
@@ -125,7 +126,7 @@ export function BoardHeader({
           >
             {workflowModes.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {workflowModeLabel(m)}
               </option>
             ))}
           </select>
@@ -161,7 +162,7 @@ export function BoardHeader({
         </div>
       </div>
 
-      {currentWorkflowMode === "Automatic" && <p className="hint-inline">PM delegates · Developers implement · Reviewers approve · Approved changes merge locally</p>}
+      <p className="hint-inline">{workflowModeDescription(currentWorkflowMode)}</p>
       <div className="board-toolbar">
         <div className="board-search">
           <Search size={13} />

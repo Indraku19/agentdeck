@@ -1,3 +1,5 @@
+import { SkillPicker } from "./SkillPicker";
+import type { AgentSkill } from "../../../../shared/types/skills.ts";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Plus } from "lucide-react";
 import { agentRoles, providerDisplayName } from "../../model";
@@ -104,6 +106,7 @@ function ModelField({
 
 export function AgentModals({
   agents,
+  skills,
   onManageAccounts,
   dialog,
   accounts,
@@ -115,8 +118,6 @@ export function AgentModals({
   newAgentAccountId,
   newAgentModel,
   newAgentColor,
-  newAgentSpecialty,
-  newAgentPrompt,
   editAgentId,
   editAgentHandle,
   editAgentName,
@@ -124,8 +125,6 @@ export function AgentModals({
   editAgentAccountId,
   editAgentModel,
   editAgentColor,
-  editAgentSpecialty,
-  editAgentPrompt,
   editAgentActive,
   onCloseDialog,
   onSetNewAgentHandle,
@@ -133,24 +132,19 @@ export function AgentModals({
   onSetNewAgentRole,
   onSetNewAgentAccountId,
   onSetNewAgentModel,
-  onSetNewAgentColor,
-  onSetNewAgentSpecialty,
-  onSetNewAgentPrompt,
   onSetEditAgentId,
   onSetEditAgentHandle,
   onSetEditAgentName,
   onSetEditAgentRole,
   onSetEditAgentAccountId,
   onSetEditAgentModel,
-  onSetEditAgentColor,
-  onSetEditAgentSpecialty,
-  onSetEditAgentPrompt,
   onSetEditAgentActive,
   onFetchAccountModels,
   onExecute,
   onToast,
 }: {
   agents: WorkspaceAgent[];
+  skills: AgentSkill[];
   onManageAccounts: () => void;
   dialog: string | null;
   accounts: AccountProfile[];
@@ -162,8 +156,6 @@ export function AgentModals({
   newAgentAccountId: AccountId;
   newAgentModel: string;
   newAgentColor: "mint" | "blue" | "purple";
-  newAgentSpecialty: string;
-  newAgentPrompt: string;
   editAgentId: string | null;
   editAgentHandle: string;
   editAgentName: string;
@@ -171,8 +163,6 @@ export function AgentModals({
   editAgentAccountId: AccountId;
   editAgentModel: string;
   editAgentColor: "mint" | "blue" | "purple";
-  editAgentSpecialty: string;
-  editAgentPrompt: string;
   editAgentActive: boolean;
   onCloseDialog: () => void;
   onSetNewAgentHandle: (value: string) => void;
@@ -180,25 +170,20 @@ export function AgentModals({
   onSetNewAgentRole: (value: AgentRole) => void;
   onSetNewAgentAccountId: (value: AccountId) => void;
   onSetNewAgentModel: (value: string) => void;
-  onSetNewAgentColor: (value: "mint" | "blue" | "purple") => void;
-  onSetNewAgentSpecialty: (value: string) => void;
-  onSetNewAgentPrompt: (value: string) => void;
   onSetEditAgentId: (value: string | null) => void;
   onSetEditAgentHandle: (value: string) => void;
   onSetEditAgentName: (value: string) => void;
   onSetEditAgentRole: (value: AgentRole) => void;
   onSetEditAgentAccountId: (value: AccountId) => void;
   onSetEditAgentModel: (value: string) => void;
-  onSetEditAgentColor: (value: "mint" | "blue" | "purple") => void;
-  onSetEditAgentSpecialty: (value: string) => void;
-  onSetEditAgentPrompt: (value: string) => void;
   onSetEditAgentActive: (value: boolean) => void;
   onFetchAccountModels: (accountId: string) => Promise<AccountModelsResponse | null>;
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
-  const [jobRole, setJobRole] = useState("");
-  const [tags, setTags] = useState("");
+  const [skillIds, setSkillIds] = useState<string[]>([]);
+  const [instructions, setInstructions] = useState("");
+  const [originalInstructions, setOriginalInstructions] = useState("");
   const [editingHandle, setEditingHandle] = useState(false);
   const [customHandle, setCustomHandle] = useState(false);
   const [moreSettings, setMoreSettings] = useState(false);
@@ -207,8 +192,10 @@ export function AgentModals({
 
   useEffect(() => {
     const agent = dialog === "edit-agent" ? agents.find(agent => agent.id === editAgentId) : undefined;
-    setJobRole(agent?.jobRole ?? "");
-    setTags((agent?.tags ?? []).join(", "));
+    const combined = agent ? [agent.specialty ? `Focus: ${agent.specialty}` : '', agent.systemPrompt].filter(Boolean).join('\n\n') : '';
+    setInstructions(combined);
+    setOriginalInstructions(combined);
+    setSkillIds(agent?.skillIds ?? []);
     setEditingHandle(false);
     setCustomHandle(false);
     setMoreSettings(false);
@@ -221,19 +208,17 @@ export function AgentModals({
   const account = accounts.find(account => account.id === accountId);
   const model = editing ? editAgentModel : newAgentModel;
   const color = editing ? editAgentColor : newAgentColor;
-  const focus = editing ? editAgentSpecialty : newAgentSpecialty;
-  const prompt = editing ? editAgentPrompt : newAgentPrompt;
   const handleError = handle ? agentHandleError(handle, agents.filter(agent => !editing || agent.id !== editAgentId).map(agent => agent.handle)) : "Enter a name to generate a handle.";
   const accountAllowed = account?.authState === "user-confirmed" || (editing && account && account.id === original?.accountId);
   const canSave = Boolean(name.trim() && handle && !handleError && accountAllowed && !saving);
   const roleDescriptions: Record<AgentRole, string> = {
     orchestrator: "Plans work and coordinates the team.",
-    developer: "Carries out assigned work, including coding and business tasks.",
+    developer: "Carries out assigned tasks and prepares work for review.",
     reviewer: "Reviews another agent’s work before it is accepted.",
     custom: "Carries out assigned work using custom instructions; cannot coordinate or review work.",
   };
   const roleNames: Record<AgentRole, string> = {
-    orchestrator: "Coordinator", developer: "Developer / Contributor", reviewer: "Reviewer", custom: "Custom",
+    orchestrator: "Coordinator", developer: "Contributor", reviewer: "Reviewer", custom: "Custom contributor",
   };
   const close = () => {
     onCloseDialog();
@@ -249,23 +234,17 @@ export function AgentModals({
       <form className="dialog-form agent-identity-form" onSubmit={async event => {
         event.preventDefault();
         if (!canSave || (editing && !editAgentId)) return;
-        const labels = {
-          ...(editing
-            ? (jobRole !== (original?.jobRole ?? "") ? { jobRole: jobRole.trim() } : {})
-            : (jobRole.trim() ? { jobRole: jobRole.trim() } : {})),
-          ...(!editing || tags !== (original?.tags ?? []).join(", ")
-            ? { tags: tags.split(",").map(tag => tag.trim()).filter(Boolean) } : {}),
-        };
+        const focusSummary = skills.filter(skill => skillIds.includes(skill.id)).map(skill => skill.name).join(', ').slice(0, 240) || instructions.trim().split('\n')[0]?.slice(0, 240) || name.trim();
+        const instructionChanges = !editing || instructions !== originalInstructions
+          ? { specialty: focusSummary, ...(instructions.trim() || editing ? { systemPrompt: instructions.trim() } : {}) }
+          : {};
         const result = await onExecute(editing ? {
           type: "agent.update", agentId: editAgentId!,
           handle: normalizeAgentHandle(handle), name: name.trim(), role, accountId,
-          model: model.trim() || null, color, ...labels,
-          specialty: focus, systemPrompt: prompt, active: editAgentActive,
+          model: model.trim() || null, color, skillIds, ...instructionChanges, active: editAgentActive,
         } : {
           type: "agent.create", handle: normalizeAgentHandle(handle), name: name.trim(), role, accountId,
-          model: model.trim() || null, color, ...labels,
-          ...(focus.trim() ? { specialty: focus.trim() } : {}),
-          ...(prompt.trim() ? { systemPrompt: prompt.trim() } : {}),
+          model: model.trim() || null, color, skillIds, jobRole: name.trim().slice(0, 80), ...instructionChanges,
         });
         if (!result.ok) return;
         close();
@@ -302,12 +281,12 @@ export function AgentModals({
         <label>
           Role
           <select value={role} aria-describedby="agent-role-hint" onChange={event => (editing ? onSetEditAgentRole : onSetNewAgentRole)(event.target.value as AgentRole)}>
-            {agentRoles.map(value => <option key={value} value={value}>{roleNames[value]}</option>)}
+            {agentRoles.filter(value => value !== "custom" || original?.role === "custom").map(value => <option key={value} value={value}>{roleNames[value]}</option>)}
           </select>
         </label>
         <p id="agent-role-hint" className="agent-identity-hint">{roleDescriptions[role]}</p>
         <label>
-          Account
+          Using account
           <select required value={accountId} aria-describedby="agent-account-hint" onChange={event => {
             (editing ? onSetEditAgentAccountId : onSetNewAgentAccountId)(event.target.value);
             (editing ? onSetEditAgentModel : onSetNewAgentModel)("");
@@ -326,18 +305,15 @@ export function AgentModals({
           {(!accounts.some(value => value.authState === "user-confirmed") || (account && account.authState !== "user-confirmed")) &&
             <button type="button" className="button subtle sm" onClick={() => { close(); onManageAccounts(); }}>Manage accounts</button>}
         </div>
+        <SkillPicker key={`${dialog}:${editAgentId ?? 'new'}`} library={skills} selected={skillIds} onChange={setSkillIds} onExecute={onExecute} saving={saving} />
+        <label>Additional instructions (optional)
+          <textarea value={instructions} onChange={event => setInstructions(event.target.value)} maxLength={4000} placeholder="Preferences for this agent, such as tone, language, or working style." />
+        </label>
         <details className="agent-more-settings" open={moreSettings} onToggle={event => setMoreSettings(event.currentTarget.open)}>
-          <summary>More settings</summary>
+          <summary>Advanced settings</summary>
           {moreSettings && <div className="agent-more-settings-fields">
             <ModelField accountId={accountId} account={account} value={model}
               onChange={editing ? onSetEditAgentModel : onSetNewAgentModel} onFetchAccountModels={onFetchAccountModels} />
-            <label>Job title (optional)<input value={jobRole} onChange={event => setJobRole(event.target.value)} maxLength={80} placeholder="e.g. Frontend Engineer" /></label>
-            <label>Tags (optional)<input value={tags} onChange={event => setTags(event.target.value)} maxLength={650} placeholder="e.g. engineering, testing" /></label>
-            <label>Focus (optional)<input value={focus} onChange={event => (editing ? onSetEditAgentSpecialty : onSetNewAgentSpecialty)(event.target.value)} maxLength={240} placeholder="e.g. UI, accessibility, frontend tests" /></label>
-            <label>Custom instructions (optional)<textarea value={prompt} onChange={event => (editing ? onSetEditAgentPrompt : onSetNewAgentPrompt)(event.target.value)} maxLength={2000} placeholder="Additional instructions for this agent…" /></label>
-            <label>Accent color<select value={color} onChange={event => (editing ? onSetEditAgentColor : onSetNewAgentColor)(event.target.value as "mint" | "blue" | "purple")}>
-              <option value="mint">Mint</option><option value="blue">Blue</option><option value="purple">Purple</option>
-            </select></label>
             {editing && <label className="checkbox-label"><input type="checkbox" checked={editAgentActive} onChange={event => onSetEditAgentActive(event.target.checked)} />Active in rooms &amp; delegation</label>}
           </div>}
         </details>

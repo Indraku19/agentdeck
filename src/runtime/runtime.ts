@@ -1,3 +1,4 @@
+import { assignedSkills } from "../../shared/domain/skills.ts";
 import { ExecutionService } from './execution-service.ts';
 import { artifactWorkspace, inspectArtifacts } from './artifacts.ts';
 import { generalRoomId } from '../../shared/domain/rooms.ts';
@@ -718,6 +719,7 @@ export class WorkspaceRuntime {
         ...(prepared.account.baseUrl ? { baseUrl: prepared.account.baseUrl } : {}),
         ...(prepared.model ? { model: prepared.model } : {}),
         cwd: prepared.cwd,
+        skills: assignedSkills(this.store.snapshot().state, assignedAgent),
         prompt,
         workflowMode: prepared.workflowMode,
         conversationId,

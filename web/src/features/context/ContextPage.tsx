@@ -129,7 +129,7 @@ export function ContextPage({
     },
     {
       icon: <GitBranch />,
-      title: "Architecture decisions",
+      title: "Decisions and constraints",
       tag: hasCustomContext ? "Custom" : isIndexedRepo ? "Editable" : "Sample",
       custom: hasCustomContext,
       editable: true,
@@ -170,8 +170,8 @@ export function ContextPage({
   return (
     <div className="content-page context-page">
       <PageHeading
-        title="Context"
-        description="The shared brief, rules, and decisions your agents use to work on this project."
+        title="Project knowledge"
+        description="Give your team the brief, decisions, and working rules it needs for this project."
         badge={<span className="badge mint">Rev. {projectRevision}</span>}
         actions={
           <>
@@ -202,13 +202,13 @@ export function ContextPage({
                 }
               }}
             >
-              Publish revision
+              Share updated knowledge
             </button>
           </>
         }
       />
 
-      <div className="context-revision-note"><strong>Save updates the shared content.</strong> Publish advances the project revision so changes can be tracked against task context.</div>
+      <div className="context-revision-note"><strong>Save updates the shared knowledge.</strong> Sharing also records a new version. Tasks already running keep their captured knowledge.</div>
       {editingContext ? (
         <form
           className="context-editor"
@@ -234,12 +234,12 @@ export function ContextPage({
               />
             </label>
             <label>
-              Architecture decisions
+              Decisions and constraints
               <textarea
                 rows={4}
                 value={ctxArch}
                 onChange={(e) => setCtxArch(e.target.value)}
-                placeholder="API contracts, shared modules, invariants…"
+                placeholder="Product decisions, technical choices, and constraints…"
                 maxLength={4000}
               />
             </label>
@@ -285,7 +285,7 @@ export function ContextPage({
                 disabled={saving || !ctxBrief.trim()}
                 onClick={() => void saveProjectContext(true)}
               >
-                Save &amp; publish revision
+                Save and share with the team
               </button>
             </div>
           </div>

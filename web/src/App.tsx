@@ -1,3 +1,4 @@
+import { skillLibrary } from "../../shared/domain/skills.ts";
 import { StudioTaskScope } from './features/studio/StudioTaskScope';
 import { StudioPage } from './features/studio/StudioPage';
 import { StudioSidebar } from './features/studio/StudioSidebar';
@@ -176,8 +177,6 @@ export function App() {
   const [newAgentAccountId, setNewAgentAccountId] = useState<AccountId>("");
   const [newAgentModel, setNewAgentModel] = useState("");
   const [newAgentColor, setNewAgentColor] = useState<"mint" | "blue" | "purple">("mint");
-  const [newAgentSpecialty, setNewAgentSpecialty] = useState("");
-  const [newAgentPrompt, setNewAgentPrompt] = useState("");
   const [editAgentId, setEditAgentId] = useState<string | null>(null);
   const [editAgentHandle, setEditAgentHandle] = useState("");
   const [editAgentName, setEditAgentName] = useState("");
@@ -185,8 +184,6 @@ export function App() {
   const [editAgentAccountId, setEditAgentAccountId] = useState<AccountId>("");
   const [editAgentModel, setEditAgentModel] = useState("");
   const [editAgentColor, setEditAgentColor] = useState<"mint" | "blue" | "purple">("mint");
-  const [editAgentSpecialty, setEditAgentSpecialty] = useState("");
-  const [editAgentPrompt, setEditAgentPrompt] = useState("");
   const [editAgentActive, setEditAgentActive] = useState(true);
 
   const [loginAccountId, setLoginAccountId] = useState<string | null>(null);
@@ -332,8 +329,6 @@ export function App() {
     );
     setNewAgentModel("");
     setNewAgentColor((["mint", "blue", "purple"] as const)[state.agents.length % 3]);
-    setNewAgentSpecialty("");
-    setNewAgentPrompt("");
     setDialog("new-agent");
   };
 
@@ -346,8 +341,6 @@ export function App() {
     setEditAgentAccountId(ag.accountId);
     setEditAgentModel(ag.model ?? "");
     setEditAgentColor(ag.color);
-    setEditAgentSpecialty(ag.specialty);
-    setEditAgentPrompt(ag.systemPrompt);
     setEditAgentActive(ag.active);
     setDialog("edit-agent");
   };
@@ -722,7 +715,7 @@ export function App() {
   },[state.projects.map(p=>p.id).join(","),state.studio?.bindings.length]);
   useEffect(()=>{
     const media=window.matchMedia("(prefers-color-scheme: light)");
-    const applyTheme=()=>{document.documentElement.dataset.studioTheme=studioSettings.theme==="system"?(media.matches?"light":"dark"):studioSettings.theme;document.documentElement.lang=studioSettings.language;};
+    const applyTheme=()=>{document.documentElement.dataset.studioTheme=studioSettings.theme==="system"?(media.matches?"light":"dark"):studioSettings.theme;document.documentElement.lang="en";};
     applyTheme();media.addEventListener("change",applyTheme);return()=>media.removeEventListener("change",applyTheme);
   },[studioSettings.theme,studioSettings.language]);
 
@@ -1269,6 +1262,7 @@ export function App() {
 
           {page === "Agent presets" && (
             <AgentsPage
+              skills={skillLibrary(state)}
               accounts={state.accounts}
               agents={state.agents}
               saving={saving}
@@ -1599,6 +1593,7 @@ export function App() {
 
       <AgentModals
         agents={state.agents}
+        skills={skillLibrary(state)}
         onManageAccounts={() => navigate("Accounts")}
         dialog={dialog}
         accounts={state.accounts}
@@ -1610,8 +1605,6 @@ export function App() {
         newAgentAccountId={newAgentAccountId}
         newAgentModel={newAgentModel}
         newAgentColor={newAgentColor}
-        newAgentSpecialty={newAgentSpecialty}
-        newAgentPrompt={newAgentPrompt}
         editAgentId={editAgentId}
         editAgentHandle={editAgentHandle}
         editAgentName={editAgentName}
@@ -1619,8 +1612,6 @@ export function App() {
         editAgentAccountId={editAgentAccountId}
         editAgentModel={editAgentModel}
         editAgentColor={editAgentColor}
-        editAgentSpecialty={editAgentSpecialty}
-        editAgentPrompt={editAgentPrompt}
         editAgentActive={editAgentActive}
         onCloseDialog={closeDialog}
         onSetNewAgentHandle={setNewAgentHandle}
@@ -1628,18 +1619,12 @@ export function App() {
         onSetNewAgentRole={setNewAgentRole}
         onSetNewAgentAccountId={setNewAgentAccountId}
         onSetNewAgentModel={setNewAgentModel}
-        onSetNewAgentColor={setNewAgentColor}
-        onSetNewAgentSpecialty={setNewAgentSpecialty}
-        onSetNewAgentPrompt={setNewAgentPrompt}
         onSetEditAgentId={setEditAgentId}
         onSetEditAgentHandle={setEditAgentHandle}
         onSetEditAgentName={setEditAgentName}
         onSetEditAgentRole={setEditAgentRole}
         onSetEditAgentAccountId={setEditAgentAccountId}
         onSetEditAgentModel={setEditAgentModel}
-        onSetEditAgentColor={setEditAgentColor}
-        onSetEditAgentSpecialty={setEditAgentSpecialty}
-        onSetEditAgentPrompt={setEditAgentPrompt}
         onSetEditAgentActive={setEditAgentActive}
         onFetchAccountModels={fetchAccountModels}
         onExecute={execute}

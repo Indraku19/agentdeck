@@ -32,11 +32,11 @@ export function RoomDelegateModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Ask PM to delegate"
+      title="Plan work with your team"
       description={
         isAutomatic
-          ? "@pm plans tasks, assigns developers, and starts autonomous execution."
-          : "@pm splits this goal and tags developers in Team room."
+          ? "Your coordinator plans tasks and assigns contributors. Ready tasks can start automatically after the plan is validated."
+          : "Your coordinator breaks the goal into tasks for the team. The project’s work mode controls approval and starting work."
       }
     >
       <form
@@ -53,11 +53,11 @@ export function RoomDelegateModal({
           </div>
         )}
         <label>
-          Goal for @pm
+          What would you like to achieve?
           <textarea
             autoFocus
             required
-            placeholder="e.g., Build checkout webhook validation and update the order status banner"
+            placeholder="e.g. Prepare a product launch brief, landing page copy, and a review checklist"
             value={roomDelegateGoal}
             onChange={(e) => onSetGoal(e.target.value)}
             maxLength={2000}

@@ -1,3 +1,4 @@
+import { workflowModeLabel, workflowModeDescription } from "../../lib/productLanguage";
 import type { FormEvent } from "react";
 import { AlertCircle, Check, FolderOpen, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { workflowModes } from "../../model";
@@ -140,7 +141,7 @@ export function ProjectModals({
           <label>
             Project brief
             <textarea
-              placeholder="Goal and scope for agents working across these repositories…"
+              placeholder="What are you building or running, who is it for, and what should your team achieve?"
               value={newProjectDesc}
               onChange={(e) => onSetNewProjectDesc(e.target.value)}
               required
@@ -155,12 +156,13 @@ export function ProjectModals({
             >
               {workflowModes.map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {workflowModeLabel(m)}
                 </option>
               ))}
             </select>
           </label>
-          <label className="checkbox-label"><input type="checkbox" checked={newProjectRepos.length === 0} onChange={e => onSetNewProjectRepos(() => e.target.checked ? [] : [{ name: 'app', path: '', checkCommand: '' }])} />No repositories — use artifact tasks for business work</label>
+          <p className="agent-identity-hint">{workflowModeDescription(newProjectMode)}</p>
+          <label className="checkbox-label"><input type="checkbox" checked={newProjectRepos.length === 0} onChange={e => onSetNewProjectRepos(() => e.target.checked ? [] : [{ name: 'app', path: '', checkCommand: '' }])} />Start with documents and business work; add project folders later</label>
           <div className="repo-inputs">
             <div className="brief-heading">
               <h3>Project folders &amp; repositories</h3>
@@ -336,7 +338,7 @@ export function ProjectModals({
               >
                 {workflowModes.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {workflowModeLabel(m)}
                   </option>
                 ))}
               </select>

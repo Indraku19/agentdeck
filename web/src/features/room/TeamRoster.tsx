@@ -1,7 +1,7 @@
 import type { AccountProfile, WorkspaceAgent } from "../../model";
 import type { ActiveRoomTurnSummary } from "../../../../shared/types/commands.ts";
 
-const roleLabels = { orchestrator: "PM", developer: "Developer", reviewer: "Reviewer", custom: "Custom" };
+const roleLabels = { orchestrator: "Coordinator", developer: "Contributor", reviewer: "Reviewer", custom: "Custom contributor" };
 const roleOrder = { orchestrator: 0, developer: 1, custom: 2, reviewer: 3 };
 
 export function TeamRoster({ accounts, agents, turns, onInsertMention, onManageAgents }: {

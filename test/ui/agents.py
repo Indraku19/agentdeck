@@ -3,6 +3,7 @@ import copy
 import json
 import re
 import subprocess
+import hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -11,6 +12,9 @@ STATE = json.loads(subprocess.check_output([
     'node', '--input-type=module', '-e',
     "import { initialState } from './shared/fixtures/defaults.ts'; console.log(JSON.stringify(initialState));"
 ], cwd=REPO))
+SKILL_FILES = [{'path': 'SKILL.md', 'encoding': 'utf8', 'content': '---\nname: launch-copy\ndescription: Use when preparing launch copy.\nlicense: MIT\n---\nCheck every claim against the supplied facts.'}]
+SKILL_VERSION = hashlib.sha256(json.dumps(SKILL_FILES, separators=(',', ':')).encode()).hexdigest()
+IMPORTED_SKILL = {'id': 'launch-copy-' + SKILL_VERSION[:16], 'name': 'launch-copy', 'description': 'Use when preparing launch copy.', 'license': 'MIT', 'version': SKILL_VERSION, 'source': {'kind': 'github', 'location': 'https://github.com/example/skills/tree/' + 'a' * 40 + '/launch-copy', 'revision': 'a' * 40}, 'files': SKILL_FILES}
 ARTIFACTS = Path('/tmp/agentdeck-identity-artifacts')
 ARTIFACTS.mkdir(exist_ok=True)
 RUNTIME = {
@@ -46,6 +50,9 @@ with sync_playwright() as pw:
             elif path.endswith('/models'):
                 model_requests.append(path)
                 route.fulfill(json={'models': [{'id': 'synthetic-model', 'label': 'Synthetic'}]})
+            elif path == 'skills/preview':
+                assert route.request.post_data_json['kind'] == 'github'
+                route.fulfill(json=IMPORTED_SKILL)
             elif path == 'commands':
                 action = route.request.post_data_json['action']
                 commands.append(action)
@@ -53,6 +60,8 @@ with sync_playwright() as pw:
                     route.fulfill(status=403, json={'code': 'PERMISSION_DENIED', 'message': 'Synthetic permission denied.'})
                 else:
                     fixture['version'] += 1
+                    if action['type'] == 'skill.import':
+                        state.setdefault('skills', []).append(action['skill'])
                     if action['type'] == 'agent.update':
                         agent = next(a for a in state['agents'] if a['id'] == action['agentId'])
                         agent.update({k: v for k, v in action.items() if k not in ['type', 'agentId']})
@@ -76,13 +85,13 @@ with sync_playwright() as pw:
         open_directory()
         dialog = add_agent()
         expect(dialog.get_by_role('textbox', name='Name', exact=True)).to_be_focused()
-        assert dialog.get_by_role('textbox').count() == 1
+        assert dialog.get_by_role('textbox').count() == 2
         assert dialog.get_by_role('combobox').count() == 2
         assert not model_requests
         dialog.get_by_label('Name', exact=True).fill('QA Engineer')
         expect(dialog.locator('code')).to_have_text('@qa-engineer')
-        expect(dialog.get_by_role('combobox', name='Account', exact=True)).to_have_value('personal')
-        assert dialog.get_by_role('combobox', name='Account', exact=True).locator('option[value="work"]').is_disabled()
+        expect(dialog.get_by_role('combobox', name='Using account', exact=True)).to_have_value('personal')
+        assert dialog.get_by_role('combobox', name='Using account', exact=True).locator('option[value="work"]').is_disabled()
         dialog.get_by_role('combobox', name='Role', exact=True).select_option('reviewer')
         expect(dialog.locator('#agent-role-hint')).to_contain_text('Reviews another agent')
         page.screenshot(path=str(ARTIFACTS / f'{width}-add-agent.png'))
@@ -94,8 +103,11 @@ with sync_playwright() as pw:
         simple_create = commands[-1]
         assert simple_create['handle'] == 'qa-engineer' and simple_create['model'] is None
         assert simple_create['accountId'] == 'personal'
-        assert 'specialty' not in simple_create and 'systemPrompt' not in simple_create
+        assert simple_create['specialty'] == 'QA Engineer' and 'systemPrompt' not in simple_create
+        assert simple_create['skillIds'] == []
         assert not model_requests
+        if page.get_by_role('button', name='Dismiss notification').count():
+            page.get_by_role('button', name='Dismiss notification').click()
         dialog = add_agent()
         dialog.get_by_label('Name', exact=True).fill('QA Engineer')
         dialog.get_by_role('combobox', name='Role', exact=True).select_option('reviewer')
@@ -116,29 +128,42 @@ with sync_playwright() as pw:
         dialog.get_by_label('Name', exact=True).fill('Quality Engineer')
         expect(dialog.locator('code')).to_have_text('@quality')
 
+        # Skills are selected independently of the agent's additional instructions.
+        dialog.get_by_role('button', name='Add skills', exact=True).click()
+        copywriting = dialog.locator('.agent-skill-option').filter(has=page.locator('strong', has_text=re.compile('^copywriting$')))
+        copywriting.get_by_role('checkbox').check()
+        dialog.get_by_role('button', name='Import skill', exact=True).click()
+        dialog.get_by_label('GitHub skill URL', exact=True).fill('https://github.com/example/skills/tree/main/launch-copy')
+        dialog.get_by_role('button', name='Preview import', exact=True).click()
+        preview = dialog.get_by_label('Skill import preview', exact=True)
+        expect(preview).to_contain_text('Check every claim')
+        expect(preview).to_contain_text('MIT')
+        page.screenshot(path=str(ARTIFACTS / f'{width}-skill-import.png'))
+        dialog.get_by_role('button', name='Add to library and select', exact=True).click()
+        expect(dialog.get_by_role('button', name='Remove launch-copy from this agent')).to_be_visible()
+        dialog.get_by_role('button', name='Close library', exact=True).click()
+        dialog.get_by_role('textbox', name='Additional instructions (optional)', exact=True).fill('Review keyboard navigation.')
         summary = dialog.locator('summary')
         summary.focus()
         page.keyboard.press('Enter')
-        dialog.get_by_label('Focus (optional)', exact=True).fill('Accessibility and UI tests')
-        dialog.get_by_label('Custom instructions (optional)', exact=True).fill('Review keyboard navigation.')
         dialog.get_by_role('combobox', name='Model', exact=True).select_option('synthetic-model')
-        dialog.get_by_label('Job title (optional)', exact=True).fill('Quality specialist')
-        dialog.get_by_label('Tags (optional)', exact=True).fill('quality, testing')
         summary.click()
-        expect(dialog.get_by_label('Focus (optional)', exact=True)).not_to_be_visible()
+        expect(dialog.get_by_role('combobox', name='Model', exact=True)).not_to_be_visible()
+        dialog.evaluate('(element) => element.scrollTop = 0')
+        page.screenshot(path=str(ARTIFACTS / f'{width}-agent-skills.png'))
         fail_save = True
         dialog.get_by_role('button', name='Add agent', exact=True).click()
         expect(dialog.get_by_role('alert')).to_contain_text('Synthetic permission denied.')
         expect(dialog.get_by_label('Name', exact=True)).to_have_value('Quality Engineer')
-        summary.click()
-        expect(dialog.get_by_label('Focus (optional)', exact=True)).to_have_value('Accessibility and UI tests')
+        expect(dialog.get_by_role('textbox', name='Additional instructions (optional)', exact=True)).to_have_value('Review keyboard navigation.')
         fail_save = False
         dialog.get_by_role('button', name='Add agent', exact=True).click()
         expect(dialog).not_to_be_visible()
         create = commands[-1]
         assert create['handle'] == 'quality' and create['role'] == 'reviewer'
-        assert create['specialty'] == 'Accessibility and UI tests'
-        assert create['model'] == 'synthetic-model' and create['tags'] == ['quality', 'testing']
+        assert create['specialty'] == 'copywriting, launch-copy'
+        assert create['model'] == 'synthetic-model'
+        assert create['skillIds'] == ['builtin-copywriting', IMPORTED_SKILL['id']]
         assert create['systemPrompt'] == 'Review keyboard navigation.'
 
         # Closing/reopening restores automatic generation and resets disclosure/drafts.
@@ -147,7 +172,7 @@ with sync_playwright() as pw:
         dialog = add_agent()
         dialog.get_by_label('Name', exact=True).fill('QA Engineer')
         expect(dialog.locator('code')).to_have_text('@qa-engineer-2')
-        expect(dialog.get_by_label('Focus (optional)', exact=True)).not_to_be_visible()
+        assert not dialog.locator('.agent-skill-chip').count()
         page.keyboard.press('Escape')
         expect(page.get_by_role('button', name='Add agent', exact=True)).to_be_focused()
 
@@ -162,8 +187,11 @@ with sync_playwright() as pw:
         expect(dialog).not_to_be_visible()
         update = commands[-1]
         assert update['handle'] == before['handle']
-        for key in ['specialty', 'systemPrompt', 'model', 'active', 'color', 'role', 'accountId']:
+        assert 'specialty' not in update and 'systemPrompt' not in update
+        for key in ['model', 'active', 'color', 'role', 'accountId']:
             assert update[key] == before[key], (key, update)
+        assert state['agents'][0]['specialty'] == before['specialty']
+        assert state['agents'][0]['systemPrompt'] == before['systemPrompt']
         assert 'jobRole' not in update and 'tags' not in update
         assert state['agents'][0]['jobRole'] == before['jobRole']
         assert state['agents'][0]['tags'] == before['tags']
@@ -179,7 +207,7 @@ with sync_playwright() as pw:
         dialog = add_agent()
         dialog.get_by_label('Name', exact=True).fill('New agent')
         expect(dialog.get_by_role('button', name='Add agent', exact=True)).to_be_disabled()
-        expect(dialog.get_by_role('combobox', name='Account', exact=True)).to_have_value('')
+        expect(dialog.get_by_role('combobox', name='Using account', exact=True)).to_have_value('')
         dialog.get_by_role('button', name='Manage accounts').click()
         page.get_by_role('heading', name='Accounts', exact=True).wait_for()
 
@@ -191,5 +219,5 @@ with sync_playwright() as pw:
         expect(dialog.get_by_role('button', name='Manage accounts')).to_be_visible()
         assert not errors, errors
         page.close()
-        print(f'{width}px: identity, keyboard, advanced drafts, payloads, preservation, and account blockers passed')
+        print(f'{width}px: identity, skill selection/import, keyboard, draft preservation, payloads, legacy values, and account blockers passed')
     browser.close()

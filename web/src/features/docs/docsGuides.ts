@@ -11,6 +11,23 @@ export type DocGuide = {
 };
 export const DOC_GUIDES:DocGuide[] = [
   {
+    id:'agent-skills',title:'Give your agents reusable skills',category:'Accounts & agents',level:'Beginner',
+    summary:'Assign working guides to an agent and keep its personal instructions separate.',
+    learn:['Choose relevant skills','Preview local and GitHub imports','Keep existing agents and versions intact'],
+    prerequisites:['An existing agent or a confirmed AI account for a new agent.'],
+    steps:[
+      {title:'Open the agent',body:'Open Agents and choose Add agent or Edit agent. Choose a name, workflow role, and AI account.'},
+      {title:'Choose skills',body:'Select Add skills. Search the shared library and select up to eight guides that match the work you want this agent to do. View skill shows its instructions, source, and supporting files.'},
+      {title:'Import a skill',body:'Select Import skill. Choose a local folder containing SKILL.md, or enter a public GitHub repository or skill-folder URL. Select Preview import and review its description, instructions, files, license, and pinned version before adding it to the library.'},
+      {title:'Add agent preferences',body:'Use Additional instructions for preferences such as language, tone, or working style. These apply to this agent alongside the selected skills. Project knowledge belongs in the project or division knowledge page.'},
+      {title:'Save the agent',body:'Save the agent to apply its skill selection. Future task and discussion runs receive the selected packages and read full instructions only when needed. Running work keeps its captured package content.'},
+    ],
+    example:'A Content Writer uses Copywriting and UX writing. Its additional instructions ask for plain English and concrete calls to action.',
+    outcome:'The agent has reusable working guides and a separate place for its own preferences.',
+    pitfalls:['Importing a package does not execute scripts, install dependencies, or grant new tools.', 'A skill cannot make a contributor approve its own work.', 'Public GitHub imports do not use private repository credentials. Import a local folder for a private skill.', 'Unassign an imported skill from all agents before removing it from the library.'],
+    relatedTerms:['agent-skills','role','account'],next:['connect-accounts','context-and-initiatives'],actions:[{label:'Open agents and skills',page:'Agent presets'}],
+  },
+  {
     id:'first-project',title:'Create your first project',category:'Getting started',level:'Beginner',
     summary:'Start a workspace for a business goal and choose the tools it actually needs.',
     learn:['Choose a useful project boundary','Create a business or coding project','Find the main navigation'],
@@ -36,7 +53,7 @@ export const DOC_GUIDES:DocGuide[] = [
       {title:'Choose the account type',body:'Open Accounts and register an account. Official CLI providers and API-compatible endpoints use different setup paths. A CLI being available on your computer does not mean its account is signed in or authorized.'},
       {title:'Complete the matching setup',body:'For a CLI provider, use its official login flow and confirm the intended identity in AgentDeck. For an API-compatible provider, configure the endpoint and API key in the account editor, then choose a supported model. Keep credentials in the account settings rather than chat or project context.'},
       {title:'Check visible blockers',body:'Look for unverified identity, an identity collision, unavailable provider tooling, quota limits, or permission errors. Resolve the reported condition on that account; renaming an account or a job role does not clear these gates.'},
-      {title:'Create agents',body:'Open Agents and choose Add agent. Enter a Name, choose a Role, and select a confirmed Account. The mention handle is generated from the name; use Edit handle to customize it. More settings contains optional model, job title, tags, focus, custom instructions, and accent color. Editing a name keeps its existing handle and hidden settings.'},
+      {title:'Create agents',body:'Open Agents and choose Add agent. Enter a Name, choose a Coordinator, Contributor, or Reviewer role, and select a confirmed account. The mention handle is generated from the name; use Edit handle to customize it. Choose reusable Skills and write optional Additional instructions for this agent. Use Add skills to search the shared library or preview an import from a local SKILL.md folder or a public GitHub skill URL. Advanced settings contains the model override and edit-only activation. Editing a name keeps its existing handle and hidden legacy metadata. An unchanged instruction field preserves the original focus and instructions.'},
       {title:'Assign division membership',body:'Add the agent to each relevant division through Team. Set a coordinator with the orchestrator role and a separate reviewer with the reviewer role where delegated implementation needs review.'},
     ],
     example:'A Content strategist and a Quality reviewer may share one provider account. They still run sequentially on that account; creating two agent names does not create two account execution slots.',

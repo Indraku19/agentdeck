@@ -97,7 +97,7 @@ export function AccountsPage({
     <div className={`content-page accounts-page ${reordering ? "is-reordering" : ""}`}>
       <PageHeading
         title="Accounts"
-        description="Connect providers, confirm account identity, and inspect usage or limits. Agents share the execution capacity of their host accounts."
+        description="Connect the AI accounts your agents use. Check sign-in status and available usage before starting work."
         actions={
           <>
             {accounts.length > 1 && (

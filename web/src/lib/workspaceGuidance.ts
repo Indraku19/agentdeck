@@ -13,18 +13,18 @@ export function projectSetup(project: Project, accounts: AccountProfile[], agent
   const active = agents.filter(agent => agent.active && usableAccounts.some(account => account.id === agent.accountId));
   const repositories = project.repositories;
   const steps: SetupStep[] = [
-    { id: 'repositories', title: repositories.length ? 'Link repositories' : 'Artifact workspace', detail: repositories.length ? 'Connect each project repository to a local folder.' : 'Business tasks produce reviewed local files without a Git repository.', complete: repositories.every(repo => Boolean(repo.path?.trim())), action: 'project' },
+    { id: 'repositories', title: repositories.length ? 'Link repositories' : 'Artifact workspace', detail: repositories.length ? 'Connect each project repository to a local folder.' : 'Create documents and other deliverables in a local task workspace.', complete: repositories.every(repo => Boolean(repo.path?.trim())), action: 'project' },
     { id: 'accounts', title: 'Connect a provider', detail: 'Confirm account identity and make its provider available. Rate limits remain visible in Accounts.', complete: usableAccounts.length > 0, action: 'accounts' },
     { id: 'agents', title: 'Prepare your agents', detail: 'Activate an agent hosted by an available, confirmed account.', complete: active.length > 0, action: 'agents' },
   ];
   if (project.workflowMode === 'Automatic') {
     const developers = active.filter(agent => agent.role === 'developer' || agent.role === 'custom');
     steps.push(
-      { id: 'roles', title: 'Prepare automatic workflow', detail: 'Use a PM, a developer, and a separate reviewer. Sharing an account still queues their turns.', complete: active.some(agent => agent.role === 'orchestrator') && developers.some(developer => active.some(agent => agent.role === 'reviewer' && agent.id !== developer.id)), action: 'agents' },
+      { id: 'roles', title: 'Prepare your automatic team', detail: 'Choose a coordinator, a contributor, and a separate reviewer. Agents sharing an account take turns.', complete: active.some(agent => agent.role === 'orchestrator') && developers.some(developer => active.some(agent => agent.role === 'reviewer' && agent.id !== developer.id)), action: 'agents' },
       { id: 'checks', title: 'Configure verification', detail: repositories.length ? 'Set a check command for each repository. Git cleanliness is checked again during execution.' : 'Artifact file integrity is verified before and after independent review.', complete: repositories.every(repo => Boolean(repo.checkCommand?.trim())), action: 'project' },
     );
   }
-  steps.push({ id: 'goal', title: 'Plan your first task', detail: 'Describe an outcome and acceptance criteria, then review the proposed work.', complete: tasks.some(task => task.project === project.id), action: 'goal' });
+  steps.push({ id: 'goal', title: 'Plan your first task', detail: 'Describe the outcome and what a finished result should include. Review the proposed work.', complete: tasks.some(task => task.project === project.id), action: 'goal' });
   return steps;
 }
 
@@ -33,7 +33,7 @@ export function taskSignal(task: Task, tasks: Task[], runtime: GuidanceRuntime, 
   if (task.automation?.phase === 'blocked' || task.automation?.phase === 'interrupted') return { title: task.automation.phase === 'blocked' ? 'Blocked' : 'Interrupted', detail: task.automation.summary || 'Review the task conversation before continuing.', tone: 'warning' };
   if (runtime.activeChecks.some(check => check.taskId === task.id)) return { title: 'Verifying', detail: 'A recorded check is running. Its result is still pending.', tone: 'neutral' };
   const run = runtime.activeRuns.find(run => run.taskId === task.id);
-  if (run?.state === 'unknown') return { title: 'Outcome unknown', detail: 'The provider run has an uncertain outcome. Inspect its conversation before replacing the instruction.', tone: 'warning' };
+  if (run?.state === 'unknown') return { title: 'Outcome unknown', detail: 'The result could not be confirmed. Check the conversation before trying again.', tone: 'warning' };
   if (run?.state === 'dispatching') return { title: 'Starting agent', detail: 'Provider dispatch is in progress. Execution has not been confirmed yet.', tone: 'neutral' };
   if (run) return { title: task.automation?.phase === 'reviewing' ? 'Reviewing' : 'Agent running', detail: 'Open the conversation to follow progress or send an instruction.', tone: 'neutral' };
   if (task.status === 'Done' && task.kind === 'artifact') return { title: 'Artifact accepted', detail: 'The reviewed local files are available for export in Artifacts.', tone: 'success' };
@@ -43,7 +43,7 @@ export function taskSignal(task: Task, tasks: Task[], runtime: GuidanceRuntime, 
   const lastInstruction = [...task.messages].reverse().find(message => message.delivery);
   if (lastInstruction && ['failed', 'rate-limited', 'unknown', 'cancelled'].includes(lastInstruction.delivery!)) return { title: lastInstruction.delivery === 'rate-limited' ? 'Rate limited' : lastInstruction.delivery === 'unknown' ? 'Outcome unknown' : lastInstruction.delivery === 'cancelled' ? 'Cancelled' : 'Instruction failed', detail: 'Inspect the latest conversation message and resolve the reported issue before retrying.', tone: lastInstruction.delivery === 'failed' ? 'danger' : 'warning' };
   const account = accounts.find(item => item.id === task.account);
-  if (!account) return { title: 'Assign an account', detail: 'Select an account and agent in Overview before starting work.', tone: 'warning' };
+  if (!account) return { title: 'Assign an account', detail: 'Choose an agent and its AI account in Overview before starting work.', tone: 'warning' };
   if (account.authState !== 'user-confirmed') return { title: 'Confirm account identity', detail: 'Complete provider login and identity confirmation in Accounts.', tone: 'warning' };
   if (account.quotaStatus === 'limited') return { title: 'Account rate limited', detail: account.quotaNote || 'Wait for the provider limit to reset or explicitly hand off this task.', tone: 'warning' };
   if (!runtime.providers[account.provider]?.available || !runtime.providers[account.provider]?.execSupported) return { title: 'Provider unavailable', detail: 'Inspect provider setup in Accounts before execution.', tone: 'warning' };
@@ -51,7 +51,7 @@ export function taskSignal(task: Task, tasks: Task[], runtime: GuidanceRuntime, 
   if (lastInstruction?.delivery === 'queued' || lastInstruction?.delivery === 'dispatching') {
     const busy = runtime.activeRuns.some(run => run.accountId === account.id) || runtime.activeRoomTurns.some(turn => turn.accountId === account.id && turn.state === 'running');
     const count = runtime.activeRuns.length + runtime.activeRoomTurns.filter(turn => turn.state === 'running').length;
-    return { title: busy ? 'Waiting for account' : count >= runtime.maxConcurrency ? 'Waiting for capacity' : 'Instruction queued', detail: 'The runtime will apply account, dependency, permission, and capacity checks before dispatch.', tone: 'neutral' };
+    return { title: busy ? 'Waiting for this account' : count >= runtime.maxConcurrency ? 'Waiting for capacity' : 'Instruction queued', detail: 'This task starts when its account is free, earlier tasks are complete, and a work slot is available.', tone: 'neutral' };
   }
   if (task.status === 'In progress') return { title: 'No active run', detail: 'The task is In progress, but no provider run is currently reported. Inspect its conversation before continuing.', tone: 'warning' };
   return { title: task.status === 'Backlog' ? 'Planned' : 'Awaiting dispatch', detail: 'Review the brief and acceptance criteria. Execution is controlled by the selected workflow.', tone: 'neutral' };

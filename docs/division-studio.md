@@ -10,7 +10,7 @@ Available templates are Leadership & Strategy, IT & Engineering, Product & Desig
 
 Assign existing agents in Team. The coordinator must have the orchestrator system role and the reviewer must have the reviewer system role. Job titles such as Marketing lead do not grant those permissions. Creating or configuring divisions does not start a provider run.
 
-In Accounts & agents → Agents, Add agent starts with Name, Role, and Account. The name generates a unique mention handle; Edit handle lets you choose your own. Creating an agent requires a confirmed account; Manage accounts opens setup when none is available. More settings contains model, job title, tags, focus, custom instructions, and accent color. Role describes system permissions; a job title is descriptive only. Editing a name keeps the existing handle, and saving with More settings closed preserves its values. Existing agents on unconfirmed accounts remain editable, but execution still requires identity confirmation.
+In Accounts & agents → Agents, Add agent starts with Name, Role, and Using account. The name generates a unique mention handle; Edit handle lets you choose your own. Add skills opens a shared library with included guides and previewed local-folder or public GitHub imports. Additional instructions combines focus and working preferences in one field. Advanced settings contains the model override and edit-only activation. Editing a name keeps the existing handle; unchanged instructions and hidden legacy metadata remain intact. See [Agent skills](agent-skills.md).
 
 General can contain only the leads you choose; it does not need to retain every project agent. Uncheck unwanted members and clear any coordinator/reviewer assignment that refers to them, then save. Removing a room membership preserves the agent, its memberships elsewhere, and historical tasks. A task card's In progress or Review label alone does not lock Team edits. Actual queued instructions, running turns/checks, and active workflow actions remain blockers; the alert identifies the work to stop or cancel. An agent removed from General cannot dispatch an assigned legacy task there until its membership or task scope is corrected.
 
@@ -18,7 +18,7 @@ General can contain only the leads you choose; it does not need to retain every 
 
 Project settings and Workspace defaults offer:
 
-- English or Indonesian navigation and core Studio labels.
+- A consistent English interface; previously stored language preferences and user-authored content are preserved.
 - Dark, light, or system appearance.
 - One project currency, USD by default, and a configurable IANA timezone, UTC by default.
 - Project-only divisions, or shared division definitions linked explicitly to projects.

@@ -69,7 +69,7 @@ test('queue explains shared account and global capacity without implying dispatc
   const { state, runtime, task } = fixture();
   task.messages = [{ id: 'instruction', role: 'user', text: 'Implement', revision: 1, time: 'now', delivery: 'queued' }];
   runtime.activeRuns = [run('other', task.account!)];
-  assert.equal(taskSignal(task, state.tasks, runtime, state.accounts).title, 'Waiting for account');
+  assert.equal(taskSignal(task, state.tasks, runtime, state.accounts).title, 'Waiting for this account');
   runtime.activeRuns = [run('other', 'another'), run('third', 'third-account')];
   assert.equal(taskSignal(task, state.tasks, runtime, state.accounts).title, 'Waiting for capacity');
   runtime.activeRuns = [];

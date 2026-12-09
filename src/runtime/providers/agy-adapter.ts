@@ -1,3 +1,5 @@
+import type { AgentSkill } from "../../../shared/types/skills.ts";
+import { stageSkills } from "../skills.ts";
 import { spawn } from 'node:child_process';
 import type { ContextPacket, ProviderCapability } from '../../../shared/types/commands.ts';
 import type { AccountProvider } from '../../../shared/types/workspace.ts';
@@ -25,6 +27,7 @@ export type TurnEvent =
   | { type: 'exit'; code: number | null; signal: string | null };
 
 export type StartTurnInput = {
+  skills?: AgentSkill[];
   proposeBusinessChanges?: (input: unknown) => unknown;
   runId: string;
   dispatchId: string;
@@ -375,10 +378,12 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     }
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
+    const skills = stageSkills(this.dataRoot, input.skills);
     const args = ['--print=', '--input-format=stream-json', '--output-format=stream-json', '--mode', input.workflowMode];
     // Register the dispatched worktree even when resuming an existing provider session.
     // Keep sandbox-first defaults, including when provider auto mode is unavailable.
     args.push('--add-dir', input.cwd);
+    if (skills.directory) args.push('--add-dir', skills.directory);
     if (input.workflowMode !== 'plan') args.push('--sandbox', '--settings', JSON.stringify({ toolPermission: 'proceed-in-sandbox' }));
     if (input.model?.trim()) {
       args.push('--model', input.model.trim());
@@ -470,7 +475,7 @@ export class AgyPrintAdapter implements RuntimeAdapter {
     child.stdin.on('error', () => {
       // Ignore EPIPE if process exited early.
     });
-    child.stdin.write(formatAgyStreamInput(input.prompt));
+    child.stdin.write(formatAgyStreamInput(input.prompt + skills.prompt));
     child.stdin.end();
 
     return {

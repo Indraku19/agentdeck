@@ -1,3 +1,4 @@
+import { skillCatalog, readAssignedSkill, SKILL_TOOL } from "../skills.ts";
 import { randomUUID } from 'node:crypto';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import {
@@ -190,6 +191,7 @@ class CompatHttpChatModel extends BaseChatModel {
   private readonly model: string;
   private readonly enableCodingTools: boolean;
   private readonly businessTools: boolean;
+  private readonly skillTools: boolean;
   private readonly fetchFn: FetchLike;
   private readonly signal: AbortSignal;
 
@@ -200,6 +202,7 @@ class CompatHttpChatModel extends BaseChatModel {
     model: string;
     enableCodingTools: boolean;
     businessTools?: boolean;
+    skillTools?: boolean;
     fetchFn: FetchLike;
     signal: AbortSignal;
   }) {
@@ -210,6 +213,7 @@ class CompatHttpChatModel extends BaseChatModel {
     this.model = options.model;
     this.enableCodingTools = options.enableCodingTools;
     this.businessTools = options.businessTools ?? false;
+    this.skillTools = options.skillTools ?? false;
     this.fetchFn = options.fetchFn;
     this.signal = options.signal;
   }
@@ -263,6 +267,10 @@ class CompatHttpChatModel extends BaseChatModel {
 
     if (this.businessTools && !this.enableCodingTools) body.tools = [BUSINESS_TOOL];
 
+    if (this.skillTools) {
+      body.tools = [...(Array.isArray(body.tools) ? body.tools : []), SKILL_TOOL];
+      body.tool_choice = 'auto';
+    }
     const payload = await this.postJson(endpoint, headers, body);
     const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
     const u = payload.usage && typeof payload.usage === 'object' ? (payload.usage as Record<string, unknown>) : undefined;
@@ -282,7 +290,7 @@ class CompatHttpChatModel extends BaseChatModel {
 
     const textContent = typeof msg.content === 'string' ? msg.content.trim() : '';
     const rawToolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-    const toolCalls = this.enableCodingTools
+    const toolCalls = (this.enableCodingTools || this.businessTools || this.skillTools)
       ? rawToolCalls
           .filter((tc): tc is Record<string, unknown> => Boolean(tc && typeof tc === 'object'))
           .map((call) => {
@@ -332,6 +340,7 @@ class CompatHttpChatModel extends BaseChatModel {
     }
 
     if (this.businessTools && !this.enableCodingTools) body.tools = [{ name: BUSINESS_TOOL.function.name, description: BUSINESS_TOOL.function.description, input_schema: BUSINESS_TOOL.function.parameters }];
+    if (this.skillTools) body.tools = [...(Array.isArray(body.tools) ? body.tools : []), { name: SKILL_TOOL.function.name, description: SKILL_TOOL.function.description, input_schema: SKILL_TOOL.function.parameters }];
     const payload = await this.postJson(endpoint, headers, body);
     const resolvedModel = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : this.model;
     const u = payload.usage && typeof payload.usage === 'object' ? (payload.usage as Record<string, unknown>) : undefined;
@@ -348,7 +357,7 @@ class CompatHttpChatModel extends BaseChatModel {
       const b = block as Record<string, unknown>;
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         textBlocks.push(b.text.trim());
-      } else if (this.enableCodingTools && b.type === 'tool_use' && typeof b.name === 'string') {
+      } else if ((this.enableCodingTools || this.businessTools || this.skillTools) && b.type === 'tool_use' && typeof b.name === 'string') {
         toolCalls.push({
           id: typeof b.id === 'string' && b.id ? b.id : randomUUID(),
           name: b.name,
@@ -479,8 +488,8 @@ export class HttpApiAdapter implements RuntimeAdapter {
     const model = input.model?.trim() || (provider === 'anthropic-compat' ? 'claude-sonnet-4-5' : 'gpt-4o-mini');
     const systemPrompt = enableCodingTools
       ? [
-          'You are an AI software engineering agent working inside an isolated Git worktree.',
-          'Use the provided tools (list_files, read_file, write_file, edit_file, run_command) to inspect the codebase, make the required code edits directly in the worktree, and verify your changes.',
+          'You are an AI team member working on an assigned task inside an isolated workspace.',
+          'Use the provided tools (list_files, read_file, write_file, edit_file, run_command) to inspect inputs, produce the requested files or project changes, and verify your work.',
           'Never fabricate tool results or claim files were edited without actually calling write_file or edit_file.',
         ].join(' ')
       : 'You are participating in a project planning and review discussion. Reply concisely and accurately.';
@@ -496,6 +505,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
       model,
       enableCodingTools,
       businessTools: Boolean(input.proposeBusinessChanges),
+      skillTools: Boolean(input.skills?.length),
       fetchFn: this.fetchFn,
       signal,
     });
@@ -503,6 +513,12 @@ export class HttpApiAdapter implements RuntimeAdapter {
     const lcTools = enableCodingTools
       ? buildLangChainWorktreeTools(input.cwd, (summary) => input.onEvent({ type: 'progress', summary }))
       : [];
+
+    if (input.skills?.length) lcTools.push(tool(async (args: Record<string, unknown>) => {
+      if (signal.aborted) throw new Error('Turn stopped.');
+      input.onEvent({ type: 'progress', summary: 'Reading an assigned skill' });
+      return readAssignedSkill(input.skills!, args);
+    }, { name: SKILL_TOOL.function.name, description: SKILL_TOOL.function.description, schema: SKILL_TOOL.function.parameters as Record<string, unknown> }));
 
     if(input.proposeBusinessChanges) lcTools.push(tool(async (args: Record<string, unknown>) => {
       if(signal.aborted) throw new Error('Turn stopped.');
@@ -519,7 +535,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
       .addConditionalEdges('model', (state) => {
         const last = state.messages.at(-1);
         if (
-          (enableCodingTools || Boolean(input.proposeBusinessChanges)) &&
+          (enableCodingTools || Boolean(input.proposeBusinessChanges) || Boolean(input.skills?.length)) &&
           last &&
           isAIMessage(last) &&
           (last.tool_calls?.length ?? 0) > 0 &&
@@ -535,7 +551,7 @@ export class HttpApiAdapter implements RuntimeAdapter {
     let result: typeof AgentLoopState.State;
     try {
       result = await workflow.invoke(
-        { messages: [new SystemMessage(systemPrompt), new HumanMessage(input.prompt)], rounds: 0 },
+        { messages: [new SystemMessage(systemPrompt), new HumanMessage(input.prompt + skillCatalog(input.skills ?? []))], rounds: 0 },
         { callbacks: [], recursionLimit: MAX_TOOL_ROUNDS * 2 + 4, signal },
       );
     } catch (error) {

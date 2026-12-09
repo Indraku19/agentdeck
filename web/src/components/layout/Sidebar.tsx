@@ -217,10 +217,10 @@ export function Sidebar({
             className={`nav-link ${page === item ? "active" : ""}`}
             aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
-            title={item === "Team room" ? "Rooms" : item}
+            title={item === "Team room" ? "Discussions" : item === "Context" ? "Project knowledge" : item === "Workflow" ? "Work progress" : item === "Docs" ? "Help & guides" : item}
           >
             {navIcon[item]}
-            <span>{item === "Team room" ? "Rooms" : item}</span>
+            <span>{item === "Team room" ? "Discussions" : item === "Context" ? "Project knowledge" : item === "Workflow" ? "Work progress" : item === "Docs" ? "Help & guides" : item}</span>
             {item === "Board" && (
               <span className="nav-count">
                 {tasks.filter((t) => t.status !== "Done").length}
@@ -243,10 +243,10 @@ export function Sidebar({
             className={`nav-link ${page === item ? "active" : ""}`}
             aria-current={page === item ? "page" : undefined}
             onClick={() => onNavigate(item)}
-            title={item === "Agent presets" ? "Agents" : item === "Team room" ? "Rooms" : item}
+            title={item === "Agent presets" ? "Agents" : item === "Team room" ? "Discussions" : item === "Context" ? "Project knowledge" : item === "Workflow" ? "Work progress" : item === "Docs" ? "Help & guides" : item}
           >
             {navIcon[item]}
-            <span>{item === "Agent presets" ? "Agents" : item === "Team room" ? "Rooms" : item}</span>
+            <span>{item === "Agent presets" ? "Agents" : item === "Team room" ? "Discussions" : item === "Context" ? "Project knowledge" : item === "Workflow" ? "Work progress" : item === "Docs" ? "Help & guides" : item}</span>
             {item === "Accounts" && (
               <span className="nav-count">{accountsCount}</span>
             )}

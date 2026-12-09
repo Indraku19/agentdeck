@@ -1,3 +1,4 @@
+import { assignedSkills } from "../../shared/domain/skills.ts";
 import { readAgentEnvelope } from './agent-protocol.ts';
 import { DurableWorkflowEngine } from './workflow-engine.ts';
 import type { WorkflowEvent } from '../../shared/types/commands.ts';
@@ -626,6 +627,7 @@ export class GroupRoomCoordinator {
           ...(account.baseUrl ? { baseUrl: account.baseUrl } : {}),
           ...(model ? { model } : {}),
           cwd,
+          skills: assignedSkills(snap.state, agent),
           prompt,
           workflowMode: 'plan',
           ...(this.store.studioBusinessEnabled(proj.id, room.id, agent.id) ? { proposeBusinessChanges: (input: unknown) => {

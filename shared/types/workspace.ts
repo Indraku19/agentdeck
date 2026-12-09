@@ -1,3 +1,4 @@
+import type { AgentSkill } from "./skills.ts";
 import type { StudioState } from './studio.ts';
 export const columns = [
   "Backlog",
@@ -38,6 +39,7 @@ export const agentRoles = [
 export type AgentRole = (typeof agentRoles)[number];
 
 export type WorkspaceAgent = {
+  skillIds?: string[];
   id: string;
   handle: string;
   name: string;
@@ -255,6 +257,7 @@ export type Activity = {
 };
 
 export type State = {
+  skills?: AgentSkill[];
   studio?: StudioState;
   rooms?: Room[];
   maxConcurrency?: number;

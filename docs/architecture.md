@@ -72,3 +72,8 @@ Automatic integration does not push to a remote. Dirty repositories, conflicts, 
 ## Experimental CLI and historical research
 
 The CLI in `src/cli/` manages owned cmux sessions, profile reservations and reconciliation separately from the web/runtime workflow. The [manual testing guide](manual-testing.md), [Phase 0 report](research/phase-0.md) and [two-account protocol](research/two-account-protocol.md) preserve its validation context. Desktop/Tauri packaging and wider native-platform validation remain planned work.
+
+
+## Agent skills
+
+Imported Agent Skills packages are bounded, validated content snapshots stored in existing workspace preferences JSON; optional agent `skillIds` select reusable library entries. Built-in guides are authored by AgentDeck. Local-folder and public GitHub imports are previewed through the authenticated API, with credential-path and link refusal, fixed GitHub hosts, redirect rejection, commit pinning, and content digests. Task and discussion dispatch receive only selected packages. API adapters expose a scoped read-only `read_skill` tool even in plan mode; CLI adapters provide verified private snapshots as on-demand references. No package scripts or installation hooks run during import. See [Agent skills](agent-skills.md) for limits and compatibility.

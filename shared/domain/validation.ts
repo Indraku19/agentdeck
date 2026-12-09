@@ -1,3 +1,4 @@
+import { isSkill, skillLibrary, MAX_AGENT_SKILLS } from "./skills.ts";
 import { isMaxConcurrency } from "./concurrency.ts";
 import { isStudioState } from './studio-validation.ts';
 import {
@@ -23,6 +24,7 @@ const VALID_DELIVERIES = new Set([
 export function isState(value: unknown): value is State {
   if (!value || typeof value !== "object") return false;
   const s = value as State;
+  if (s.skills !== undefined && (!Array.isArray(s.skills) || s.skills.length > 32 || !s.skills.every(isSkill) || new Set(s.skills.map(skill => skill.id)).size !== s.skills.length)) return false;
   if(s.studio!==undefined && !isStudioState(s.studio,s))return false;
   if (
     (s.projectCodeSequence !== undefined && (!Number.isSafeInteger(s.projectCodeSequence) || s.projectCodeSequence < 0)) ||
@@ -142,6 +144,7 @@ export function isState(value: unknown): value is State {
         typeof ag.handle === "string" &&
         /^[a-z0-9][a-z0-9_-]{0,23}$/.test(ag.handle) &&
         typeof ag.name === "string" &&
+        (ag.skillIds === undefined || (Array.isArray(ag.skillIds) && ag.skillIds.length <= MAX_AGENT_SKILLS && new Set(ag.skillIds).size === ag.skillIds.length && ag.skillIds.every(id => skillLibrary(s).some(skill => skill.id === id)))) &&
         agentRoles.includes(ag.role) &&
         (ag.jobRole === undefined || (typeof ag.jobRole === "string" && ag.jobRole.length <= 80)) &&
         (ag.tags === undefined || (Array.isArray(ag.tags) && ag.tags.length <= 16 && ag.tags.every(t => typeof t === "string" && t.length <= 40))) &&

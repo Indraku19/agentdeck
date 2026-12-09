@@ -29,6 +29,15 @@ export const DOC_CATEGORIES: DocCategory[] = [
 
 export const DOC_ENTRIES: DocEntry[] = [
   {
+    id: 'agent-skills', term: 'Agent skills', category: 'Rooms & roles',
+    summary: 'Reusable instructions and resources an agent reads when they match its task.',
+    definition: 'Choose skills from the shared library when creating or editing an agent. Each package contains SKILL.md with a name, description, and working instructions, and may include references, templates, assets, or scripts. Additional instructions describe preferences for one agent. Project knowledge supplies shared facts and constraints.',
+    example: 'A Content Writer uses Copywriting and UX writing, with additional instructions to use a concise, friendly voice.',
+    rules: ['Import a local skill folder or preview a public GitHub skill URL before adding it.', 'GitHub imports are pinned to a commit. New versions are separate packages; existing assignments keep their selected version.', 'Skills do not grant tools, change workflow roles, or bypass independent review. Bundled scripts never run automatically.', 'Choose up to eight skills per agent. A package can hold 40 files and 128 KiB of packaged content; each file is limited to 64 KiB.'],
+    keywords: ['SKILL.md', 'skills', 'GitHub', 'instructions', 'copywriting', 'library'],
+    relatedPages: [{ label: 'Manage agents and skills', page: 'Agent presets' }],
+  },
+  {
     id: 'division-studio', term: 'Division Studio', category: 'Rooms & roles',
     summary: 'A division workspace combines discussion, tasks, projects, context, results, and a team.',
     definition: 'Choose division templates and enabled modules for each project. Existing rooms become Custom divisions without changing their IDs or conversation history. Shared definitions can be linked explicitly to other projects; room history and work stay scoped to a project.',
