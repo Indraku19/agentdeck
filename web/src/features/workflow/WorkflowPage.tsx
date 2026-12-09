@@ -517,7 +517,7 @@ export function WorkflowPage({
                     )}
                     {workKind === "artifact" ? (
                       <span>
-                        Artifacts: <strong>{task.artifacts?.length ?? 0}</strong>
+                        Deliverables: <strong>{task.artifacts?.length ?? 0}</strong>
                       </span>
                     ) : (
                       <span>
