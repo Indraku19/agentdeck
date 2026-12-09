@@ -4,7 +4,7 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, wr
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isSkill, safeSkillPath, skillMetadata } from '../../shared/domain/skills.ts';
-import { parseSkill, previewSkill } from '../../src/server/skills.ts';
+import { parseSkill, previewSkill, skillDigest } from '../../src/server/skills.ts';
 
 const markdown = '---\nname: sample-skill\ndescription: Use when drafting a launch brief.\nlicense: MIT\n---\n\nUse evidence. See references/guide.md.\n';
 const temporary = () => realpathSync(mkdtempSync(join(tmpdir(), 'agentdeck-skill-test-')));
@@ -14,7 +14,7 @@ test('skill metadata supports quoted and folded YAML values and validates names 
   assert.equal(skillMetadata('---\nname: sample\ndescription: >-\n  First line\n  next line\n---\nBody').description, 'First line next line');
   assert.equal(skillMetadata('---\nname: sample\ndescription: "Draft a brief"\n---\nBody').description, 'Draft a brief');
   for (const text of ['# No frontmatter', markdown.replace('sample-skill', '../unsafe'), markdown.replace('description:', 'missing:'), markdown.replace('name: sample-skill', 'name: sample-skill\nname: duplicate')]) assert.throws(() => skillMetadata(text));
-  for (const path of ['../secret','/etc/passwd','scripts/../../secret','a\\b','.env','auth.json','references/.agentdeck/data','references/secrets/value']) assert.equal(safeSkillPath(path), false, path);
+  for (const path of ['../secret','/etc/passwd','scripts/../../secret','a\\b','.env','auth.json','references/.agentdeck/data','references/secrets/value','service-account.pem','credentials.json','private.p12','oauth-token.json']) assert.equal(safeSkillPath(path), false, path);
 });
 
 test('local import snapshots supporting resources, redacts credentials and pins content versions', async () => {
@@ -33,6 +33,12 @@ test('local import snapshots supporting resources, redacts credentials and pins 
     assert.equal(skill.files.find(file => file.path === 'asset.bin')!.encoding, 'base64');
     assert.doesNotMatch(JSON.stringify(skill), /sk-proj-secret_value_123456|never import/);
     assert.deepEqual(parseSkill(skill), skill);
+    const unsafeFiles = [...skill.files, { path: 'client.p12', encoding: 'base64' as const, content: Buffer.from([0, 1, 255]).toString('base64') }];
+    const unsafeVersion = skillDigest(unsafeFiles);
+    assert.throws(() => parseSkill({ ...skill, files: unsafeFiles, version: unsafeVersion, id: `${skill.name}-${unsafeVersion.slice(0, 16)}` }), /invalid|limit/);
+    writeFileSync(join(root, 'service-account.pem'), 'SYNTHETIC PRIVATE KEY MATERIAL');
+    await assert.rejects(previewSkill({ kind: 'local', path: root }), /private|unsafe/);
+    rmSync(join(root, 'service-account.pem'));
     assert.equal((await previewSkill({ kind: 'local', path: root })).version, skill.version);
     writeFileSync(join(root, 'references/guide.md'), 'Changed content');
     assert.notEqual((await previewSkill({ kind: 'local', path: root })).version, skill.version);

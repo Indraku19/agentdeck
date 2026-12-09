@@ -1,4 +1,4 @@
-import { assignedSkills } from "../../shared/domain/skills.ts";
+import { assignedSkills, agentFocus, skillLibrary } from "../../shared/domain/skills.ts";
 import { ExecutionService } from './execution-service.ts';
 import { artifactWorkspace, inspectArtifacts } from './artifacts.ts';
 import { generalRoomId } from '../../shared/domain/rooms.ts';
@@ -698,7 +698,7 @@ export class WorkspaceRuntime {
 
     const generation = prepared.task.automation?.generation;
     const assignedAgent = this.store.snapshot().state.agents.find(a => a.id === prepared.task.agentId);
-    const agentInstructions = assignedAgent ? `\n\n## Assigned agent\nRole: ${assignedAgent.role}\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${assignedAgent.specialty}` : '';
+    const agentInstructions = assignedAgent ? `\n\n## Assigned agent\nRole: ${assignedAgent.role}\n@${assignedAgent.handle}: ${assignedAgent.systemPrompt}\nSpecialty: ${agentFocus(assignedAgent, skillLibrary(this.store.snapshot().state))}` : '';
     const agents = this.store.snapshot().state.agents;
     const directions = prepared.task.messages.filter(message => message.id !== prepared.dispatch.id &&
       message.delivery !== 'cancelled' &&

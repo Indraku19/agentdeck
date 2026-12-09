@@ -8,7 +8,7 @@ Open Agents, then Add agent or Edit agent. Choose Add skills to search the share
 
 Choose up to eight skills per agent. Additional instructions describe preferences such as tone, language, or working style. The project and division knowledge pages hold shared briefs, decisions, and constraints.
 
-Legacy job titles, tags, colors, focus, and instructions remain stored. The editor combines existing focus and instructions for display; saving without changing that field preserves both original values. Editing the combined field saves the full text as instructions and a short focus summary. Names keep their existing mention handles when edited. Colors are selected automatically for new agents. Model overrides and agent activation are under Advanced settings.
+Legacy job titles, tags, colors, focus, and instructions remain stored. The editor combines existing focus and instructions for display; saving without changing that field preserves both original values. Editing the combined field moves the legacy focus into the full instruction text once. The runtime then derives a focus summary from the assigned skills or agent name. Names keep their existing mention handles when edited. Colors are selected automatically for new agents. Model overrides and agent activation are under Advanced settings.
 
 ## Import a package
 

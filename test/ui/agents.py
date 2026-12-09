@@ -103,7 +103,7 @@ with sync_playwright() as pw:
         simple_create = commands[-1]
         assert simple_create['handle'] == 'qa-engineer' and simple_create['model'] is None
         assert simple_create['accountId'] == 'personal'
-        assert simple_create['specialty'] == 'QA Engineer' and 'systemPrompt' not in simple_create
+        assert simple_create['specialty'] == '' and simple_create['systemPrompt'] == ''
         assert simple_create['skillIds'] == []
         assert not model_requests
         if page.get_by_role('button', name='Dismiss notification').count():
@@ -161,7 +161,7 @@ with sync_playwright() as pw:
         expect(dialog).not_to_be_visible()
         create = commands[-1]
         assert create['handle'] == 'quality' and create['role'] == 'reviewer'
-        assert create['specialty'] == 'copywriting, launch-copy'
+        assert create['specialty'] == ''
         assert create['model'] == 'synthetic-model'
         assert create['skillIds'] == ['builtin-copywriting', IMPORTED_SKILL['id']]
         assert create['systemPrompt'] == 'Review keyboard navigation.'
@@ -195,6 +195,19 @@ with sync_playwright() as pw:
         assert 'jobRole' not in update and 'tags' not in update
         assert state['agents'][0]['jobRole'] == before['jobRole']
         assert state['agents'][0]['tags'] == before['tags']
+
+        # Legacy focus is folded into instructions once, including repeated edit/save cycles.
+        expected_instructions = 'Focus: ' + before['specialty'] + '\n\n' + before['systemPrompt']
+        for revision in [1, 2]:
+            page.get_by_role('button', name='Edit agent', exact=True).first.click()
+            dialog = page.get_by_role('dialog', name='Edit agent · @pm', exact=True)
+            instructions = dialog.get_by_role('textbox', name='Additional instructions (optional)', exact=True)
+            expect(instructions).to_have_value(expected_instructions)
+            expected_instructions += '\nRevision ' + str(revision)
+            instructions.fill(expected_instructions)
+            dialog.get_by_role('button', name='Save agent', exact=True).click()
+            expect(dialog).not_to_be_visible()
+        assert state['agents'][0]['systemPrompt'] == expected_instructions
 
         # Existing unconfirmed account stays editable; new agents require a confirmed choice.
         state['accounts'][0]['authState'] = 'unverified'

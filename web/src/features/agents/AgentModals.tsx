@@ -234,9 +234,9 @@ export function AgentModals({
       <form className="dialog-form agent-identity-form" onSubmit={async event => {
         event.preventDefault();
         if (!canSave || (editing && !editAgentId)) return;
-        const focusSummary = skills.filter(skill => skillIds.includes(skill.id)).map(skill => skill.name).join(', ').slice(0, 240) || instructions.trim().split('\n')[0]?.slice(0, 240) || name.trim();
+        // Move legacy focus into the unified text once. Runtime derives focus from skills/name.
         const instructionChanges = !editing || instructions !== originalInstructions
-          ? { specialty: focusSummary, ...(instructions.trim() || editing ? { systemPrompt: instructions.trim() } : {}) }
+          ? { specialty: "", systemPrompt: instructions.trim() }
           : {};
         const result = await onExecute(editing ? {
           type: "agent.update", agentId: editAgentId!,

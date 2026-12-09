@@ -1,3 +1,4 @@
+import { isSensitivePath } from "./sensitive-paths.ts";
 import type { AgentSkill, SkillFile } from '../types/skills.ts';
 import type { State, WorkspaceAgent } from '../types/workspace.ts';
 
@@ -5,7 +6,8 @@ export const MAX_SKILL_FILES = 40;
 export const MAX_SKILL_BYTES = 128 * 1024;
 export const MAX_AGENT_SKILLS = 8;
 export function safeSkillPath(path: string): boolean {
-  return path.length > 0 && path.length <= 240 && path.split('/').every(part =>
+  return path.length > 0 && path.length <= 240 && !isSensitivePath(path) &&
+    !/(?:^|\/)[^/]*token[^/]*\.(?:json|ya?ml|txt|ini|conf|toml)$/i.test(path) && path.split('/').every(part =>
     /^[a-zA-Z0-9][a-zA-Z0-9_. -]*$/.test(part) && !part.startsWith('.') &&
     !/^(?:node_modules|profiles|secrets|credentials|auth\.json|config\.json|id_rsa|id_ed25519)$/i.test(part) && !/^\.env/i.test(part));
 }
@@ -78,4 +80,9 @@ export function assignedSkills(state: Pick<State, 'skills'>, agent?: Pick<Worksp
     if (!skill) throw new Error('An assigned skill is missing. Restore it before running this agent.');
     return skill;
   });
+}
+
+/** Legacy focus stays intact until the user edits unified instructions. */
+export function agentFocus(agent: Pick<WorkspaceAgent, 'specialty' | 'skillIds' | 'name'>, library: AgentSkill[] = []): string {
+  return agent.specialty || library.filter(skill => agent.skillIds?.includes(skill.id)).map(skill => skill.name).join(', ') || agent.name;
 }
