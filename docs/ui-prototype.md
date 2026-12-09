@@ -1,5 +1,7 @@
 # AgentDeck UI, Persistent Workspace Service & Parallel Runtime
 
+> Historical early-implementation note (`0.1.0` prototype / Antigravity-first milestone). See [README](../README.md), [architecture](architecture.md), [Division Studio](division-studio.md), and [UI design](ui/README.md) for current multi-provider, Rooms, Division Studio, local-folder, artifact, and LangGraph behavior.
+
 The React/Vite application is backed by the local Node HTTP + SQLite workspace service (`workspace.db`), separate from the experimental CLI's `metadata.db`. It supports multi-account Antigravity login orchestration, parallel 2-agent execution (e.g. Backend + Frontend on separate Git worktrees), per-account token and rate-limit monitoring, real project/repository onboarding, and real repository context indexing. It does **not** write business state to `localStorage`, read raw OAuth credentials, or auto-rotate accounts.
 
 ## Start
