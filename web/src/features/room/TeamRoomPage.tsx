@@ -1,3 +1,4 @@
+import { roleLabel } from "../../lib/productLanguage";
 import { useEffect, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -401,7 +402,7 @@ export function TeamRoomPage({
                 >
                   <span className="agent-handle-tag">@{item.handle}</span>
                   <strong>{item.name}</strong>
-                  <span className="muted">{item.role}</span>
+                  <span className="muted">{roleLabel(item.role)}</span>
                 </button>
               ))}
             </div>

@@ -1,3 +1,4 @@
+import { parseSkill } from "./skills.ts";
 import { parseStudioCommand } from './studio.ts';
 import { isMaxConcurrency, MAX_CONFIGURABLE_CONCURRENCY } from "../../shared/domain/concurrency.ts";
 import { DeckError } from '../core/errors.ts';
@@ -413,6 +414,8 @@ export function parseCommand(input: unknown): WorkspaceCommand {
   const type = data.type;
   if (typeof type === 'string' && type.startsWith('studio.')) return parseStudioCommand(data);
   switch (type) {
+    case 'skill.import': keys(data, ['type', 'skill']); return { type, skill: parseSkill(data.skill) };
+    case 'skill.delete': keys(data, ['type', 'skillId']); return { type, skillId: text(data.skillId, 96) };
     case 'room.create': {
       keys(data, ['type', 'projectId', 'name', 'purpose', 'memberIds', 'coordinatorId', 'reviewerId']);
       return { type, projectId: projectId(data.projectId), name: text(data.name, 80), purpose: text(data.purpose, 1000), memberIds: memberIds(data.memberIds), coordinatorId: parseAgentId(data.coordinatorId, true), reviewerId: parseAgentId(data.reviewerId, true) };
@@ -506,7 +509,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       keys(data, ['type', 'accountId']);
       return { type, accountId: account(data.accountId)! };
     case 'agent.create': {
-      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'id', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'skillIds', 'specialty', 'systemPrompt', 'color', 'active']);
       const color = data.color;
       if (color !== undefined && !['mint', 'blue', 'purple'].includes(color as string)) invalid('Unknown agent color.');
       if (data.active !== undefined && typeof data.active !== 'boolean') invalid('Invalid active flag.');
@@ -514,6 +517,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         type,
         ...(data.id !== undefined ? { id: parseAgentId(data.id)! } : {}),
         handle: parseAgentHandle(data.handle),
+        ...(data.skillIds !== undefined ? { skillIds: parseSkillIds(data.skillIds) } : {}),
         name: text(data.name, 60),
         role: parseAgentRole(data.role),
         ...(data.jobRole !== undefined ? { jobRole: text(data.jobRole, 80) } : {}),
@@ -521,13 +525,13 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         accountId: account(data.accountId)!,
         ...(data.model !== undefined ? { model: parseAgentModel(data.model) } : {}),
         ...(data.specialty !== undefined ? { specialty: typeof data.specialty === 'string' ? redactSecrets(data.specialty.trim()).slice(0, 240) : invalid() } : {}),
-        ...(data.systemPrompt !== undefined ? { systemPrompt: typeof data.systemPrompt === 'string' ? redactSecrets(data.systemPrompt.trim()).slice(0, 2000) : invalid() } : {}),
+        ...(data.systemPrompt !== undefined ? { systemPrompt: typeof data.systemPrompt === 'string' ? data.systemPrompt.length <= 4000 && !data.systemPrompt.includes('\0') ? redactSecrets(data.systemPrompt.trim()) : invalid('Additional instructions must be at most 4,000 characters.') : invalid() } : {}),
         ...(color ? { color: color as 'mint' | 'blue' | 'purple' } : {}),
         ...(typeof data.active === 'boolean' ? { active: data.active } : {}),
       };
     }
     case 'agent.update': {
-      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'specialty', 'systemPrompt', 'color', 'active']);
+      keys(data, ['type', 'agentId', 'handle', 'name', 'role', 'accountId', 'model', 'jobRole', 'tags', 'skillIds', 'specialty', 'systemPrompt', 'color', 'active']);
       const result: Extract<WorkspaceCommand, { type: 'agent.update' }> = {
         type,
         agentId: parseAgentId(data.agentId)!,
@@ -535,6 +539,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
       if ('handle' in data) result.handle = parseAgentHandle(data.handle);
       if ('name' in data) result.name = text(data.name, 60);
       if ('role' in data) result.role = parseAgentRole(data.role);
+      if ('skillIds' in data) result.skillIds = parseSkillIds(data.skillIds);
       if ('jobRole' in data) result.jobRole = text(data.jobRole, 80);
       if ('tags' in data) result.tags = parseTags(data.tags);
       if ('accountId' in data) result.accountId = account(data.accountId)!;
@@ -544,7 +549,7 @@ export function parseCommand(input: unknown): WorkspaceCommand {
         result.specialty = redactSecrets(data.specialty.trim());
       }
       if ('systemPrompt' in data) {
-        if (typeof data.systemPrompt !== 'string' || data.systemPrompt.length > 2000 || data.systemPrompt.includes('\0')) invalid('Invalid system prompt.');
+        if (typeof data.systemPrompt !== 'string' || data.systemPrompt.length > 4000 || data.systemPrompt.includes('\0')) invalid('Invalid system prompt.');
         result.systemPrompt = redactSecrets(data.systemPrompt.trim());
       }
       if ('color' in data) {
@@ -753,4 +758,9 @@ export function parseCommand(input: unknown): WorkspaceCommand {
     default:
       return invalid('Unknown command type.');
   }
+}
+
+function parseSkillIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 8 || value.some(id => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,95}$/.test(id)) || new Set(value).size !== value.length) invalid('Choose up to eight distinct skills.');
+  return value as string[];
 }

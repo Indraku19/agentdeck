@@ -1,3 +1,5 @@
+import { isSensitivePath } from "../../shared/domain/sensitive-paths.ts";
+export { isSensitivePath } from "../../shared/domain/sensitive-paths.ts";
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -9,33 +11,7 @@ import { privateDirectory } from '../core/profiles.ts';
 import { redactSecrets } from '../server/validation.ts';
 
 export const DANGEROUS_ROOTS = new Set(['/', '/etc', '/usr', '/System', '/bin', '/sbin', '/var', '/private/etc', '/private/var']);
-const SENSITIVE_BASENAME_EXACT = new Set([
-  '.env',
-  '.npmrc',
-  '.netrc',
-  '.pypirc',
-  'auth.json',
-  'credentials.json',
-]);
-const SENSITIVE_EXTS = new Set(['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore', '.sqlite', '.db']);
 const MAX_DIFF_PREVIEW_CHARS = 32768;
-
-export function isSensitivePath(relativePath: string): boolean {
-  const normalized = relativePath.replaceAll('\\', '/');
-  const parts = normalized.split('/').filter(Boolean);
-  const name = parts.at(-1) ?? '';
-  const lower = name.toLowerCase();
-  if (parts.some((p) => p === '.env' || p.startsWith('.env.'))) return true;
-  if (SENSITIVE_BASENAME_EXACT.has(lower)) return true;
-  if (lower.startsWith('id_rsa') || lower.startsWith('id_ed25519')) return true;
-  for (const ext of SENSITIVE_EXTS) {
-    if (lower.endsWith(ext)) return true;
-  }
-  if (/^(?:.*secret.*|.*credentials.*|cookies.*|token.*)\.(json|ya?ml|txt|ini|conf|toml)$/i.test(lower)) {
-    return true;
-  }
-  return false;
-}
 
 function runGit(cwd: string, args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], {

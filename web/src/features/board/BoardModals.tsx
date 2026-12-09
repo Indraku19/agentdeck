@@ -1,3 +1,4 @@
+import { workflowModeLabel, workflowModeDescription } from "../../lib/productLanguage";
 import { useEffect, useState } from "react";
 import type { Room } from "../../../../shared/types/workspace.ts";
 import type { FormEvent } from "react";
@@ -191,7 +192,7 @@ export function BoardModals({
             />
           </label>
           <label>
-            Acceptance criteria · one per line
+            Completion requirements · one per line
             <textarea
               value={editCriteria}
               onChange={(e) => onEditCriteriaChange(e.target.value)}
@@ -200,7 +201,7 @@ export function BoardModals({
           </label>
           {current && current.status !== "Done" && (
             <div className="dep-picker">
-              <span className="dep-picker-label">Dependencies (must be Done before starting)</span>
+              <span className="dep-picker-label">Tasks that must finish first</span>
               <div className="dep-picker-list">
                 {tasks
                   .filter((item) => item.project === current.project && item.id !== current.id)
@@ -271,7 +272,7 @@ export function BoardModals({
             />
           </label>
           <div className="form-grid">
-            <label>Work kind<select aria-label="Work kind" value={taskKind} onChange={e => setKind(e.target.value as 'coding' | 'artifact')}><option value="coding" disabled={!project.repos.length}>Coding</option><option value="artifact">Artifact</option></select></label>
+            <label>Type of work<select aria-label="Type of work" value={taskKind} onChange={e => setKind(e.target.value as 'coding' | 'artifact')}><option value="coding" disabled={!project.repos.length}>Code &amp; project files</option><option value="artifact">Documents &amp; deliverables</option></select></label>
             <label>Room<select aria-label="Task room" value={originRoom?.id ?? ''} onChange={e => { setOriginRoomId(e.target.value); setAuthorId(''); setReviewerId(''); }}>{rooms.filter(r => !r.archived).map(r => <option value={r.id} key={r.id}>{r.name}</option>)}</select></label>
           </div>
           {taskKind === 'artifact' ? <div className="form-grid">
@@ -333,7 +334,7 @@ export function BoardModals({
             Project goal
             <textarea
               autoFocus
-              placeholder="e.g. Make checkout resilient to stale prices and out-of-stock items…"
+              placeholder="e.g. Prepare a launch plan with product updates, customer messages, and a review checklist…"
               value={goal}
               onChange={(e) => onGoalChange(e.target.value)}
               required
@@ -355,7 +356,7 @@ export function BoardModals({
                 }
               >
                 {["Plan & approve", "Manual workflow", "Automatic"].map((m) => (
-                  <option key={m}>{m}</option>
+                  <option key={m} value={m}>{workflowModeLabel(m as "Plan & approve" | "Manual workflow" | "Automatic")}</option>
                 ))}
               </select>
             </label>
@@ -376,8 +377,7 @@ export function BoardModals({
           <div className="permission-preview">
             <ShieldCheck size={15} />
             <span>
-              Local edit & test only. Commit, merge, push, and deploy require
-              separate approval.
+              {workflowModeDescription(mode)} Publishing content and pushing code remain separate actions.
             </span>
           </div>
           <div className="dialog-footer">
@@ -390,7 +390,7 @@ export function BoardModals({
                 disabled={!goal.trim()}
                 type="submit"
               >
-                Generate draft
+                Create draft plan
               </button>
             </div>
           </div>
@@ -411,7 +411,7 @@ export function BoardModals({
         <div className="plan-goal">
           <Sparkles size={16} />
           <span>{goal}</span>
-          <span className="badge neutral">{mode}</span>
+          <span className="badge neutral">{workflowModeLabel(mode)}</span>
         </div>
         <div className="draft-list">
           {drafts.map((d, index) => (

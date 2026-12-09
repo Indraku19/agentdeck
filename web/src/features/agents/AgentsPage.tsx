@@ -1,3 +1,4 @@
+import type { AgentSkill } from "../../../../shared/types/skills.ts";
 import { useState } from "react";
 import { Plus, Settings2, Trash2 } from "lucide-react";
 import { providerDisplayName } from "../../model";
@@ -9,6 +10,7 @@ import { PageHeading } from "../../components/common/ui";
 export function AgentsPage({
   accounts,
   agents,
+  skills,
   saving,
   onOpenAddAgent,
   onOpenEditAgent,
@@ -17,6 +19,7 @@ export function AgentsPage({
 }: {
   accounts: AccountProfile[];
   agents: WorkspaceAgent[];
+  skills: AgentSkill[];
   saving: boolean;
   onOpenAddAgent: () => void;
   onOpenEditAgent: (agent: WorkspaceAgent) => void;
@@ -29,7 +32,7 @@ export function AgentsPage({
     <div className="content-page">
       <PageHeading
         title="Agents"
-        description="Define who plans, implements, and reviews. Each agent runs through its host account."
+        description="Build a team that plans, completes, and reviews work using your AI accounts."
         actions={
           <button
             type="button"
@@ -42,7 +45,7 @@ export function AgentsPage({
           </button>
         }
       />
-      <p className="directory-note">Handles select agents in Team room. Roles authorize their work. An active agent still needs a confirmed, available host account.</p>
+      <p className="directory-note">Give each agent a name, a role, and reusable skills. Several agents can share an account; their work runs one at a time on that account.</p>
       <div className="account-grid">
         {agents.map((ag) => {
           const hostAcc = accounts.find((a) => a.id === ag.accountId);
@@ -55,12 +58,12 @@ export function AgentsPage({
                 <div className="account-badges">
                   <span className={`badge ${ag.role === "orchestrator" ? "mint" : "neutral"}`}>
                     {ag.role === "orchestrator"
-                      ? "PM / Orchestrator"
+                      ? "Coordinator"
                       : ag.role === "developer"
-                        ? "Developer"
+                        ? "Contributor"
                         : ag.role === "reviewer"
                           ? "Reviewer"
-                          : "Custom"}
+                          : "Custom contributor"}
                   </span>
                   <span className={`badge ${ag.active ? "mint" : "amber"}`}>
                     {ag.active ? "Enabled" : "Paused"}
@@ -68,8 +71,7 @@ export function AgentsPage({
                 </div>
               </div>
               <h2>{ag.name}</h2>
-              {ag.jobRole && <p>{ag.jobRole}</p>}
-              <div className="account-badges">{ag.tags?.map(tag => <span className="badge neutral" key={tag}>{tag}</span>)}</div>
+              <div className="account-badges">{ag.skillIds?.map(id => <span className="badge neutral" key={id}>{skills.find(skill => skill.id === id)?.name ?? "Unavailable skill"}</span>)}</div>
               <p className="agent-card-host">
                 <code className="agent-handle-tag">@{ag.handle}</code> ·{" "}
                 {hostAcc ? `${providerDisplayName(hostAcc.provider)} · ${hostAcc.name}` : "Account missing"}

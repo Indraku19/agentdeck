@@ -379,7 +379,7 @@ export class WorkspaceStore {
 
   private readSnapshot(): WorkspaceEnvelope {
     const row = this.db.prepare('SELECT version,preferences FROM workspace_meta WHERE id=1').get() as { version: number; preferences: string };
-    const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications' | 'projectCodeSequence' | 'maxConcurrency'>;
+    const prefs = JSON.parse(row.preferences) as Pick<State, 'compact' | 'notifications' | 'projectCodeSequence' | 'maxConcurrency' | 'skills'>;
     const accountRows = this.db.prepare('SELECT data FROM workspace_accounts ORDER BY position').all() as { data: string }[];
     const accounts: AccountProfile[] = accountRows.length > 0 ? accountRows.map(r => JSON.parse(r.data)) : structuredClone(defaultAccounts);
     const agentRows = this.db.prepare('SELECT data FROM workspace_agents ORDER BY position').all() as { data: string }[];
@@ -403,7 +403,7 @@ export class WorkspaceStore {
       (this.db.prepare('SELECT project_id,revision FROM workspace_context_revisions').all() as { project_id: string; revision: number }[])
         .map(revRow => [revRow.project_id, revRow.revision]),
     );
-    const state = { rooms, maxConcurrency: prefs.maxConcurrency === undefined ? DEFAULT_MAX_CONCURRENCY : prefs.maxConcurrency, projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
+    const state = { skills: prefs.skills ?? [], rooms, maxConcurrency: prefs.maxConcurrency === undefined ? DEFAULT_MAX_CONCURRENCY : prefs.maxConcurrency, projectCodeSequence: prefs.projectCodeSequence, accounts, agents, projects, compact: prefs.compact, notifications: prefs.notifications, tasks, activity, contextRevisions };
     const studioRow = this.db.prepare('SELECT data FROM workspace_studio WHERE id=1').get() as { data: string } | undefined;
     const stateWithStudio: State = { ...state, ...(studioRow ? { studio: JSON.parse(studioRow.data) as StudioState } : {}) };
     stateWithStudio.studio = studioFor(stateWithStudio);
@@ -530,7 +530,7 @@ export class WorkspaceStore {
     state.studio = studioFor(state);
     this.db.prepare('INSERT INTO workspace_studio(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(JSON.stringify(state.studio));
     this.db.prepare('INSERT INTO workspace_meta(id,version,preferences) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,preferences=excluded.preferences')
-      .run(version, JSON.stringify({ maxConcurrency: getMaxConcurrency(state), compact: state.compact, notifications: state.notifications, projectCodeSequence: state.projectCodeSequence }));
+      .run(version, JSON.stringify({ skills: state.skills ?? [], maxConcurrency: getMaxConcurrency(state), compact: state.compact, notifications: state.notifications, projectCodeSequence: state.projectCodeSequence }));
     this.db.exec('DELETE FROM workspace_accounts;');
     for (const [position, acc] of state.accounts.entries()) {
       this.db.prepare('INSERT INTO workspace_accounts(id,position,data) VALUES(?,?,?)').run(acc.id, position, JSON.stringify(acc));

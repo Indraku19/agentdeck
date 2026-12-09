@@ -1,3 +1,4 @@
+import { stageSkills } from "../skills.ts";
 import { spawn } from 'node:child_process';
 import { doctor, executable } from '../../core/doctor.ts';
 import { DeckError } from '../../core/errors.ts';
@@ -153,6 +154,7 @@ export class CodexExecAdapter implements RuntimeAdapter {
     }
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
+    const skills = stageSkills(this.dataRoot, input.skills);
 
     const sandboxMode = input.workflowMode === 'plan' ? 'read-only' : 'workspace-write';
     const modelArgs = input.model?.trim() ? ['-m', input.model.trim()] : [];
@@ -243,7 +245,7 @@ export class CodexExecAdapter implements RuntimeAdapter {
     child.stdin.on('error', () => {
       // Ignore EPIPE if process exited early.
     });
-    child.stdin.write(input.prompt);
+    child.stdin.write(input.prompt + skills.prompt);
     child.stdin.end();
 
     return {

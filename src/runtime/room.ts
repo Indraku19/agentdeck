@@ -1,3 +1,4 @@
+import { assignedSkills, agentFocus, skillLibrary } from "../../shared/domain/skills.ts";
 import { readAgentEnvelope } from './agent-protocol.ts';
 import { DurableWorkflowEngine } from './workflow-engine.ts';
 import type { WorkflowEvent } from '../../shared/types/commands.ts';
@@ -44,6 +45,7 @@ export function resolveTargetAgents(
 
 export function formatRoomTurnPrompt(params: {
   project: Project;
+  skills?: import("../../shared/types/skills.ts").AgentSkill[];
   agent: WorkspaceAgent;
   roster: WorkspaceAgent[];
   history: RoomMessage[];
@@ -61,7 +63,7 @@ export function formatRoomTurnPrompt(params: {
     `Role: ${agent.role}`,
     `Job role: ${agent.jobRole ?? agent.role}`,
     `Tags: ${(agent.tags ?? []).join(", ")}`,
-    `Specialty: ${agent.specialty}`,
+    `Specialty: ${agentFocus(agent, params.skills)}`,
     '',
     '## Your instructions',
     agent.systemPrompt,
@@ -77,7 +79,7 @@ export function formatRoomTurnPrompt(params: {
     '## Active team members in this group room',
     ...roster
       .filter((member) => member.active)
-      .map((member) => `- @${member.handle} — ${member.name} (${member.role}): ${member.specialty}`),
+      .map((member) => `- @${member.handle} — ${member.name} (${member.role}): ${agentFocus(member, params.skills)}`),
     '',
     '## Recent group chat transcript',
     ...(recent.length > 0
@@ -598,6 +600,7 @@ export class GroupRoomCoordinator {
       const history = this.store.roomMessages(proj.id, room.id);
       const prompt = formatRoomTurnPrompt({
         project: proj,
+        skills: skillLibrary(snap.state),
         purpose: room.purpose,
         agent,
         roster: members,
@@ -626,6 +629,7 @@ export class GroupRoomCoordinator {
           ...(account.baseUrl ? { baseUrl: account.baseUrl } : {}),
           ...(model ? { model } : {}),
           cwd,
+          skills: assignedSkills(snap.state, agent),
           prompt,
           workflowMode: 'plan',
           ...(this.store.studioBusinessEnabled(proj.id, room.id, agent.id) ? { proposeBusinessChanges: (input: unknown) => {

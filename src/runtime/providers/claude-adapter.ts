@@ -1,3 +1,4 @@
+import { stageSkills } from "../skills.ts";
 import { spawn } from 'node:child_process';
 import { doctor, executable } from '../../core/doctor.ts';
 import { DeckError } from '../../core/errors.ts';
@@ -175,6 +176,7 @@ export class ClaudePrintAdapter implements RuntimeAdapter {
     }
     prepareProfile(this.dataRoot, input.profileId);
     const env = candidateEnvironment(this.dataRoot, input.profileId, process.env);
+    const skills = stageSkills(this.dataRoot, input.skills);
     const args = [
       '-p',
       '--output-format',
@@ -183,6 +185,7 @@ export class ClaudePrintAdapter implements RuntimeAdapter {
       '--permission-mode',
       mapClaudePermissionMode(input.workflowMode),
     ];
+    if (skills.directory) args.push('--add-dir', skills.directory);
     if (input.model?.trim()) {
       args.push('--model', input.model.trim());
     }
@@ -281,7 +284,7 @@ export class ClaudePrintAdapter implements RuntimeAdapter {
     child.stdin.on('error', () => {
       // Ignore EPIPE if process exited early.
     });
-    child.stdin.write(input.prompt);
+    child.stdin.write(input.prompt + skills.prompt);
     child.stdin.end();
 
     return {

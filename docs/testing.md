@@ -80,3 +80,14 @@ python test/ui/agents.py
 ```
 
 The agent browser check uses synthetic API responses at 1440px and 390px. It covers automatic and custom handles, collisions, reserved mentions, keyboard disclosure and focus restoration, collapsed settings, failed-save draft preservation, command payloads, unchanged hidden edit values, and missing/unconfirmed accounts. It does not contact providers. Screenshots go to `/tmp/agentdeck-identity-artifacts/`.
+
+
+For skills, imports, and the English product flows:
+
+```sh
+node --test test/unit/skills.test.ts test/workspace/agent-skills.test.ts test/runtime/agent-skills.test.ts
+python test/ui/agents.py
+python test/ui/product-language.py
+```
+
+The Python checks use the Vite server on port 5178 (`--bypass-lock` allows an isolated test server while a development server is already running). The skill checks cover metadata, supporting resources, pinned GitHub reads with mocked responses, credential redaction, path/link refusal, authenticated preview, persistence, assignments, explicit sample reset, scoped on-demand API reads, CLI references on new/resumed turns, and task/discussion dispatch. Browser checks cover skill import previews, selected-skill chips, additional instructions, legacy preservation, work modes, task types, and English labels with an older saved language preference at desktop and mobile sizes. All providers and API responses are synthetic.

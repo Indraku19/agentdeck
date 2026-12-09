@@ -1,3 +1,4 @@
+import { workflowModeLabel } from "../../lib/productLanguage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -259,11 +260,11 @@ export function WorkflowPage({
   return (
     <div className="content-page workflow-page">
       <PageHeading
-        title="Workflow"
-        description="Track coordinator plans, task stages, checks, reviews, and durable recovery across rooms."
+        title="Work progress"
+        description="Follow plans, active tasks, checks, and reviews. See what needs your attention across divisions."
         badge={
           <span className={`badge ${workflowMode === "Automatic" ? "mint" : "neutral"}`}>
-            {workflowMode}
+            {workflowModeLabel(workflowMode)}
           </span>
         }
         actions={
@@ -321,7 +322,7 @@ export function WorkflowPage({
         </div>
       </section>
 
-      <section className="workflow-filters" aria-label="Workflow filters">
+      <section className="workflow-filters" aria-label="Work progress filters">
         <label className="workflow-filter-field">
           <span>Room</span>
           <select
@@ -347,8 +348,8 @@ export function WorkflowPage({
             onChange={(e) => setKindFilter(e.target.value as "all" | "coding" | "artifact")}
           >
             <option value="all">All work</option>
-            <option value="coding">Coding</option>
-            <option value="artifact">Artifact</option>
+            <option value="coding">Code &amp; project files</option>
+            <option value="artifact">Documents &amp; deliverables</option>
           </select>
         </label>
 
@@ -374,9 +375,9 @@ export function WorkflowPage({
       </section>
 
       {filteredPlans.length > 0 && (
-        <section className="workflow-section" aria-label="Pending coordinator plans">
+        <section className="workflow-section" aria-label="Plans waiting for your approval">
           <div className="workflow-section-head">
-            <h2>Pending coordinator plans</h2>
+            <h2>Plans waiting for your approval</h2>
             <span className="badge amber">{filteredPlans.length} awaiting action</span>
           </div>
           <div className="workflow-card-list">
@@ -422,9 +423,9 @@ export function WorkflowPage({
         </section>
       )}
 
-      <section className="workflow-section" aria-label="Task workflows">
+      <section className="workflow-section" aria-label="Task progress">
         <div className="workflow-section-head">
-          <h2>Task workflows</h2>
+          <h2>Task progress</h2>
           <span className="badge neutral">{filteredTasks.length}</span>
         </div>
 
@@ -500,7 +501,7 @@ export function WorkflowPage({
                       Column: <strong>{task.status}</strong>
                     </span>
                     <span>
-                      Executor:{" "}
+                      Contributor:{" "}
                       <strong>{devAgent ? `@${devAgent.handle}` : account?.name ?? "Unassigned"}</strong>
                     </span>
                     {revAgent && (
@@ -516,7 +517,7 @@ export function WorkflowPage({
                     )}
                     {workKind === "artifact" ? (
                       <span>
-                        Artifacts: <strong>{task.artifacts?.length ?? 0}</strong>
+                        Deliverables: <strong>{task.artifacts?.length ?? 0}</strong>
                       </span>
                     ) : (
                       <span>
@@ -624,7 +625,7 @@ export function WorkflowPage({
           </div>
 
           <div>
-            <h3>Operation receipts</h3>
+            <h3>Recorded actions</h3>
             {operations.length === 0 ? (
               <p className="workflow-muted">No provider, artifact, or integration receipts recorded yet.</p>
             ) : (

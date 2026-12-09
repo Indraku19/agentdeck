@@ -1,3 +1,6 @@
+import { object, keys } from "./validation.ts";
+import { previewSkill } from "./skills.ts";
+import type { SkillImportSource } from "../../shared/types/skills.ts";
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -97,6 +100,7 @@ export function createWorkspaceService(options: {
   const streams = new Set<ServerResponse>();
   const folderPicker = options.folderPicker ?? pickFolderFromFinder;
   let pickerBusy = false;
+  let skillImportBusy = false;
 
   const writeStreamPayload = (payload: string) => {
     for (const stream of streams) {
@@ -251,6 +255,16 @@ export function createWorkspaceService(options: {
         }
         if (url.pathname === '/api/runtime/status' && req.method === 'GET') {
           json(res, 200, runtime.status());
+          return;
+        }
+        if (url.pathname === '/api/skills/preview' && req.method === 'POST') {
+          const source = object(await readJsonBody(req));
+          keys(source, source.kind === 'local' ? ['kind', 'path'] : ['kind', 'url']);
+          if ((source.kind !== 'local' && source.kind !== 'github') || typeof source[source.kind === 'local' ? 'path' : 'url'] !== 'string') throw new DeckError('INVALID_SKILL', 'Choose a skill folder or GitHub URL.');
+          if (skillImportBusy) throw new DeckError('SKILL_IMPORT_BUSY', 'Another skill preview is running. Try again when it finishes.');
+          skillImportBusy = true;
+          try { json(res, 200, await previewSkill(source as SkillImportSource, { allowedRoots: store.allowedRepoRoots, fetchFn: options.fetchFn })); }
+          finally { skillImportBusy = false; }
           return;
         }
         if (url.pathname === '/api/fs/pick-folder' && req.method === 'POST') {

@@ -1,3 +1,4 @@
+import type { AgentSkill } from "./skills.ts";
 import type { AccountId, AccountProvider, AgentRole, AuthGateState, AuthMode, MessageUsage, Status, Task, WorkflowMode } from './workspace.ts';
 import type { StudioAction } from './studio.ts';
 export type DraftTask = { title: string; repo: string; account: AccountId; depends: boolean };
@@ -12,14 +13,16 @@ export type ProjectRepoInput = {
 
 export type WorkspaceCommand =
   | StudioAction
+  | { type: 'skill.import'; skill: AgentSkill }
+  | { type: 'skill.delete'; skillId: string }
   | { type: 'account.create'; id?: string; name: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.update'; accountId: string; name?: string; label?: string; color?: 'mint' | 'blue' | 'purple'; provider?: AccountProvider; authMode?: AuthMode; baseUrl?: string | null; apiKeyHint?: string | null; availableModels?: string[]; tokenBudget?: number | null; limit5hTokens?: number | null; limitWeeklyTokens?: number | null; proExpiresAt?: string | null }
   | { type: 'account.delete'; accountId: string }
   | { type: 'account.reorder'; accountIds: string[] }
   | { type: 'account.auth.set'; accountId: string; authState: AuthGateState; provider?: AccountProvider; agyVersion?: string; cliVersion?: string; note?: string }
   | { type: 'account.quota.clear'; accountId: string }
-  | { type: 'agent.create'; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
-  | { type: 'agent.update'; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.create'; skillIds?: string[]; id?: string; handle: string; name: string; role: AgentRole; accountId: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
+  | { type: 'agent.update'; skillIds?: string[]; agentId: string; handle?: string; name?: string; role?: AgentRole; accountId?: AccountId; model?: string | null; jobRole?: string; tags?: string[]; specialty?: string; systemPrompt?: string; color?: 'mint' | 'blue' | 'purple'; active?: boolean }
   | { type: 'agent.delete'; agentId: string }
   | { type: 'room.create'; projectId: string; name: string; purpose: string; memberIds: string[]; coordinatorId: string | null; reviewerId: string | null }
   | { type: 'room.update'; projectId: string; roomId: string; name?: string; purpose?: string; memberIds?: string[]; coordinatorId?: string | null; reviewerId?: string | null }

@@ -1,3 +1,4 @@
+import { skillLibrary } from "../../shared/domain/skills.ts";
 import { applyStudioCommand } from './studio.ts';
 import { contextLayers } from '../../shared/domain/studio.ts';
 import type { StudioAction } from '../../shared/types/studio.ts';
@@ -385,8 +386,23 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       activity('Room updated', `${project.name} · ${room.name}`);
       break;
     }
+    case 'skill.import': {
+      if (skillLibrary(state).some(skill => skill.id === command.skill.id)) throw new DeckError('SKILL_EXISTS', 'This version is already in your skill library.');
+      if ((state.skills ?? []).length >= 32) throw new DeckError('SKILL_LIMIT', 'Your library can hold up to 32 imported skills.');
+      state.skills = [...(state.skills ?? []), command.skill];
+      activity('Skill added', command.skill.name);
+      break;
+    }
+    case 'skill.delete': {
+      if (state.agents.some(agent => agent.skillIds?.includes(command.skillId))) throw new DeckError('SKILL_IN_USE', 'Remove this skill from its agents before deleting it.');
+      if (!(state.skills ?? []).some(skill => skill.id === command.skillId)) throw new DeckError('NOT_FOUND', 'Imported skill not found.');
+      state.skills = state.skills!.filter(skill => skill.id !== command.skillId);
+      activity('Skill removed', command.skillId);
+      break;
+    }
     case 'agent.create': {
       const acc = requireAccount(command.accountId);
+      if (command.skillIds?.some(id => !skillLibrary(state).some(skill => skill.id === id))) throw new DeckError('NOT_FOUND', 'Choose skills from your library.');
       if (state.agents.some(a => a.handle === command.handle)) {
         throw new DeckError('AGENT_HANDLE_EXISTS', `Handle @${command.handle} is already used by another agent.`);
       }
@@ -395,6 +411,7 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const newAgent: WorkspaceAgent = {
         id,
         handle: command.handle,
+        skillIds: command.skillIds ?? [],
         name: command.name,
         role: command.role,
         jobRole: command.jobRole ?? command.role,
@@ -439,6 +456,10 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
             t.account = command.accountId;
           }
         }
+      }
+      if (command.skillIds !== undefined) {
+        if (command.skillIds.some(id => !skillLibrary(state).some(skill => skill.id === id))) throw new DeckError('NOT_FOUND', 'Choose skills from your library.');
+        ag.skillIds = command.skillIds;
       }
       if (command.jobRole !== undefined) ag.jobRole = command.jobRole;
       if (command.tags !== undefined) ag.tags = command.tags;
@@ -889,8 +910,10 @@ export function applyCommand(source: State, command: WorkspaceCommand, commandId
       const maxConcurrency = getMaxConcurrency(state);
       const preservedAccounts = structuredClone(state.accounts);
       const preservedAgents = structuredClone(state.agents);
+      const preservedSkills = structuredClone(state.skills ?? []);
       state = structuredClone(initialState);
       state.maxConcurrency = maxConcurrency;
+      state.skills = preservedSkills;
       if (preservedAccounts.length > 0) {
         state.accounts = preservedAccounts;
         const validIds = new Set(preservedAccounts.map(a => a.id));

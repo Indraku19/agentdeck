@@ -6,6 +6,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Added
 
+- Reusable agent skills with included guides, previewed local-folder and public GitHub imports, versioned packages, per-agent assignments, and on-demand instructions/resources in task and discussion runs.
+
 - Docs learning center with categorized practical guides, three learning paths, searchable workflows, linked division tools, and a separate concept glossary.
 
 - Division Studio with a founder desk, expandable division navigation, scoped Boards and initiatives, revisioned context, Team configuration, a unified Results library, and owner-reviewed business proposals.
@@ -29,6 +31,8 @@ This file records user-visible changes. Only published releases should receive a
 - Community documentation, contribution/review guidelines and GitHub issue/PR templates.
 
 ### Fixed
+
+- Consistent English product copy across agents, project knowledge, initiatives, work progress, data approvals, completion requirements, and work capacity. Agent focus and custom instructions share one field while unchanged legacy values remain preserved.
 
 - Agent creation and editing now start with Name, Role, and Account, with automatic unique mention handles and optional configuration under More settings. Existing handles and hidden agent settings are preserved when editing.
 
