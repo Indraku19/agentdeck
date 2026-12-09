@@ -141,7 +141,7 @@ with sync_playwright() as pw:
                 check_modal(page.get_by_role('button', name='Add account', exact=True), 'Add account')
                 check_modal(page.get_by_role('button', name='Edit Personal', exact=True), 'Edit account · account-a')
             elif name == 'Agents':
-                check_modal(page.get_by_role('button', name='Add agent', exact=True), 'Add team agent')
+                check_modal(page.get_by_role('button', name='Add agent', exact=True), 'Add agent')
                 check_modal(page.get_by_role('button', name='Edit agent', exact=True).first, 'Edit agent · @pm')
             elif name == 'Activity':
                 page.get_by_role('button', name='Open AD-28', exact=True).first.click()

@@ -328,10 +328,10 @@ export function App() {
     setNewAgentName("");
     setNewAgentRole("developer");
     setNewAgentAccountId(
-      state.accounts.find((a) => a.authState === "user-confirmed")?.id ?? state.accounts[0]?.id ?? "",
+      state.accounts.find((a) => a.authState === "user-confirmed")?.id ?? "",
     );
     setNewAgentModel("");
-    setNewAgentColor("mint");
+    setNewAgentColor((["mint", "blue", "purple"] as const)[state.agents.length % 3]);
     setNewAgentSpecialty("");
     setNewAgentPrompt("");
     setDialog("new-agent");
@@ -1598,7 +1598,8 @@ export function App() {
       />
 
       <AgentModals
-        agentLabels={dialog === "edit-agent" ? state.agents.find(a => a.id === editAgentId) : undefined}
+        agents={state.agents}
+        onManageAccounts={() => navigate("Accounts")}
         dialog={dialog}
         accounts={state.accounts}
         saving={saving}

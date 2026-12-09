@@ -986,3 +986,57 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Agent identity starts with three choices; optional configuration is disclosed below. */
+.agent-identity-name,
+.agent-more-settings-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agent-identity-mention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.agent-identity-mention code {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.agent-identity-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-identity-form > .agent-identity-hint {
+  margin-top: -8px;
+}
+
+.agent-identity-hint .button {
+  margin-left: 6px;
+}
+
+.agent-more-settings {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+}
+
+.agent-more-settings summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agent-more-settings-fields {
+  padding-top: 16px;
+}

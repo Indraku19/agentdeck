@@ -30,6 +30,8 @@ This file records user-visible changes. Only published releases should receive a
 
 ### Fixed
 
+- Agent creation and editing now start with Name, Role, and Account, with automatic unique mention handles and optional configuration under More settings. Existing handles and hidden agent settings are preserved when editing.
+
 - Removed the footer provider-connection label: installed CLI availability no longer appears as a claim that provider accounts are connected. Local saving/offline feedback and project context remain available.
 
 - Team edits no longer duplicate application error alerts. Idle task cards in In progress/Review do not lock room membership; queued instructions, provider turns, running checks, and active workflow actions still block changes with actionable details. Assigned legacy tasks also enforce General membership before dispatch.
