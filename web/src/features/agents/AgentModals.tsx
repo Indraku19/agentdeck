@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Plus } from "lucide-react";
 import { agentRoles, providerDisplayName } from "../../model";
-import type { AccountId, AccountProfile, AgentRole } from "../../model";
+import type { AccountId, AccountProfile, AgentRole, WorkspaceAgent } from "../../model";
 import type { CommandResult } from "../../api/useWorkspace";
 import type {
   AccountModelsResponse,
@@ -9,6 +9,7 @@ import type {
   WorkspaceCommand,
 } from "../../../../shared/types/commands.ts";
 import { Modal } from "../../components/common/ui";
+import { agentHandleError, normalizeAgentHandle, suggestAgentHandle } from "./identity.ts";
 
 function ModelField({
   accountId,
@@ -87,19 +88,23 @@ function ModelField({
         </select>
       </label>
       {(customMode || (Boolean(value) && !inList)) && (
-        <input
-          placeholder="e.g. gemini-4-neon-xhigh or claude-opus-4-6"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          maxLength={120}
-        />
+        <label>
+          Custom model ID
+          <input
+            placeholder="Enter a model ID"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            maxLength={120}
+          />
+        </label>
       )}
     </div>
   );
 }
 
 export function AgentModals({
-  agentLabels,
+  agents,
+  onManageAccounts,
   dialog,
   accounts,
   saving,
@@ -145,7 +150,8 @@ export function AgentModals({
   onExecute,
   onToast,
 }: {
-  agentLabels?: { jobRole?: string; tags?: string[] };
+  agents: WorkspaceAgent[];
+  onManageAccounts: () => void;
   dialog: string | null;
   accounts: AccountProfile[];
   saving: boolean;
@@ -191,335 +197,160 @@ export function AgentModals({
   onExecute: (cmd: WorkspaceCommand) => Promise<CommandResult>;
   onToast: (message: string) => void;
 }) {
-  const [jobRole, setJobRole] = useState('');
-  const [tags, setTags] = useState('');
+  const [jobRole, setJobRole] = useState("");
+  const [tags, setTags] = useState("");
+  const [editingHandle, setEditingHandle] = useState(false);
+  const [customHandle, setCustomHandle] = useState(false);
+  const [moreSettings, setMoreSettings] = useState(false);
+  const editing = dialog === "edit-agent";
+  const original = agents.find(agent => agent.id === editAgentId);
+
   useEffect(() => {
-    setJobRole(agentLabels?.jobRole ?? '');
-    setTags((agentLabels?.tags ?? []).join(', '));
+    const agent = dialog === "edit-agent" ? agents.find(agent => agent.id === editAgentId) : undefined;
+    setJobRole(agent?.jobRole ?? "");
+    setTags((agent?.tags ?? []).join(", "));
+    setEditingHandle(false);
+    setCustomHandle(false);
+    setMoreSettings(false);
   }, [dialog, editAgentId]);
-  const labelFields = <div className="form-grid">
-    <label>Job role<input value={jobRole} onChange={e => setJobRole(e.target.value)} maxLength={80} placeholder="Frontend, Copywriter, Sales…" /></label>
-    <label>Tags<input value={tags} onChange={e => setTags(e.target.value)} maxLength={650} placeholder="marketing, content" /></label>
-  </div>;
+
+  const name = editing ? editAgentName : newAgentName;
+  const handle = editing ? editAgentHandle : customHandle ? newAgentHandle : suggestAgentHandle(name, agents.map(agent => agent.handle));
+  const role = editing ? editAgentRole : newAgentRole;
+  const accountId = editing ? editAgentAccountId : newAgentAccountId;
+  const account = accounts.find(account => account.id === accountId);
+  const model = editing ? editAgentModel : newAgentModel;
+  const color = editing ? editAgentColor : newAgentColor;
+  const focus = editing ? editAgentSpecialty : newAgentSpecialty;
+  const prompt = editing ? editAgentPrompt : newAgentPrompt;
+  const handleError = handle ? agentHandleError(handle, agents.filter(agent => !editing || agent.id !== editAgentId).map(agent => agent.handle)) : "Enter a name to generate a handle.";
+  const accountAllowed = account?.authState === "user-confirmed" || (editing && account && account.id === original?.accountId);
+  const canSave = Boolean(name.trim() && handle && !handleError && accountAllowed && !saving);
+  const roleDescriptions: Record<AgentRole, string> = {
+    orchestrator: "Plans work and coordinates the team.",
+    developer: "Carries out assigned work, including coding and business tasks.",
+    reviewer: "Reviews another agent’s work before it is accepted.",
+    custom: "Carries out assigned work using custom instructions; cannot coordinate or review work.",
+  };
+  const roleNames: Record<AgentRole, string> = {
+    orchestrator: "Coordinator", developer: "Developer / Contributor", reviewer: "Reviewer", custom: "Custom",
+  };
+  const close = () => {
+    onCloseDialog();
+    if (editing) onSetEditAgentId(null);
+  };
+
   return (
-    <>
-      <Modal
-        wide
-        open={dialog === "new-agent"}
-        onClose={onCloseDialog}
-        title="Add team agent"
-      >
-        <form
-          className="dialog-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId || saving) return;
-            const res = await onExecute({
-              type: "agent.create",
-              handle: newAgentHandle.trim().replace(/^@/, "").toLowerCase(),
-              name: newAgentName.trim(),
-              role: newAgentRole,
-              ...(jobRole.trim() ? { jobRole: jobRole.trim() } : {}),
-              tags: tags.split(",").map(t => t.trim()).filter(Boolean),
-              accountId: newAgentAccountId,
-              model: newAgentModel.trim() || null,
-              color: newAgentColor,
-              ...(newAgentSpecialty.trim() ? { specialty: newAgentSpecialty.trim() } : {}),
-              ...(newAgentPrompt.trim() ? { systemPrompt: newAgentPrompt.trim() } : {}),
-            });
-            if (!res.ok) return;
-            onCloseDialog();
-            onToast(`Added @${newAgentHandle.trim().replace(/^@/, "").toLowerCase()}.`);
-          }}
-        >
-          {error && (
-            <div className="dialog-alert" role="alert">
-              <AlertCircle size={15} />
-              <span>{error}</span>
-            </div>
-          )}
-          <div className="form-grid">
-            <label>
-              Tag handle
-              <input
-                autoFocus
-                placeholder="e.g. mobile or qa"
-                value={newAgentHandle}
-                onChange={(e) => onSetNewAgentHandle(e.target.value)}
-                required
-                maxLength={24}
-              />
-            </label>
-            <label>
-              Display name
-              <input
-                placeholder="e.g. QA Engineer"
-                value={newAgentName}
-                onChange={(e) => onSetNewAgentName(e.target.value)}
-                required
-                maxLength={60}
-              />
-            </label>
-          </div>
-          {labelFields}
-          <div className="form-grid">
-            <label>
-              System role
-              <select
-                value={newAgentRole}
-                onChange={(e) => onSetNewAgentRole(e.target.value as AgentRole)}
-              >
-                {agentRoles.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Host account
-              <select
-                value={newAgentAccountId}
-                onChange={(e) => {
-                  onSetNewAgentAccountId(e.target.value);
-                  onSetNewAgentModel("");
-                }}
-                required
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {providerDisplayName(a.provider)} · {a.name} ({a.apiKeyHint ? a.apiKeyHint : a.profileId})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {dialog === "new-agent" && (
-            <ModelField
-              accountId={newAgentAccountId}
-              account={accounts.find((a) => a.id === newAgentAccountId)}
-              value={newAgentModel}
-              onChange={onSetNewAgentModel}
-              onFetchAccountModels={onFetchAccountModels}
-            />
-          )}
-          <div className="form-grid">
-            <label>
-              Specialty
-              <input
-                placeholder="e.g. API endpoints, migrations, tests"
-                value={newAgentSpecialty}
-                onChange={(e) => onSetNewAgentSpecialty(e.target.value)}
-                maxLength={240}
-              />
-            </label>
-            <label>
-              Accent color
-              <select
-                value={newAgentColor}
-                onChange={(e) => onSetNewAgentColor(e.target.value as "mint" | "blue" | "purple")}
-              >
-                <option value="mint">Mint</option>
-                <option value="blue">Blue</option>
-                <option value="purple">Purple</option>
-              </select>
-            </label>
-          </div>
+    <Modal
+      open={dialog === "new-agent" || (editing && editAgentId !== null)}
+      onClose={close}
+      title={editing ? `Edit agent · @${original?.handle ?? editAgentHandle}` : "Add agent"}
+    >
+      <form className="dialog-form agent-identity-form" onSubmit={async event => {
+        event.preventDefault();
+        if (!canSave || (editing && !editAgentId)) return;
+        const labels = {
+          ...(editing
+            ? (jobRole !== (original?.jobRole ?? "") ? { jobRole: jobRole.trim() } : {})
+            : (jobRole.trim() ? { jobRole: jobRole.trim() } : {})),
+          ...(!editing || tags !== (original?.tags ?? []).join(", ")
+            ? { tags: tags.split(",").map(tag => tag.trim()).filter(Boolean) } : {}),
+        };
+        const result = await onExecute(editing ? {
+          type: "agent.update", agentId: editAgentId!,
+          handle: normalizeAgentHandle(handle), name: name.trim(), role, accountId,
+          model: model.trim() || null, color, ...labels,
+          specialty: focus, systemPrompt: prompt, active: editAgentActive,
+        } : {
+          type: "agent.create", handle: normalizeAgentHandle(handle), name: name.trim(), role, accountId,
+          model: model.trim() || null, color, ...labels,
+          ...(focus.trim() ? { specialty: focus.trim() } : {}),
+          ...(prompt.trim() ? { systemPrompt: prompt.trim() } : {}),
+        });
+        if (!result.ok) return;
+        close();
+        onToast(`${editing ? "Updated" : "Added"} @${normalizeAgentHandle(handle)}.`);
+      }}>
+        {error && <div className="dialog-alert" role="alert"><AlertCircle size={15} /><span>{error}</span></div>}
+        <div className="agent-identity-name">
           <label>
-            System prompt (optional)
-            <textarea
-              placeholder="Role instructions…"
-              value={newAgentPrompt}
-              onChange={(e) => onSetNewAgentPrompt(e.target.value)}
-              maxLength={2000}
-            />
+            Name
+            <input autoFocus required maxLength={60} placeholder="e.g. QA Engineer" value={name}
+              onChange={event => (editing ? onSetEditAgentName : onSetNewAgentName)(event.target.value)} />
           </label>
-          <div className="dialog-footer">
-            <div className="dialog-footer-actions ml-auto">
-              <button type="button" className="button" onClick={onCloseDialog}>
-                Cancel
-              </button>
-              <button
-                className="button primary"
-                disabled={saving || !newAgentHandle.trim() || !newAgentName.trim() || !newAgentAccountId}
-                type="submit"
-              >
-                <Plus size={14} />
-                {saving ? "Adding…" : "Add agent"}
-              </button>
-            </div>
+          <div className="agent-identity-mention">
+            <span>Mention as <code>{handle ? `@${normalizeAgentHandle(handle)}` : "@agent-name"}</code></span>
+            <button type="button" className="button subtle sm" aria-expanded={editingHandle} aria-controls="agent-handle-editor"
+              onClick={() => {
+                if (!editing && !customHandle) onSetNewAgentHandle(handle);
+                setEditingHandle(!editingHandle);
+              }}>{editingHandle ? "Done" : "Edit handle"}</button>
           </div>
-        </form>
-      </Modal>
-      <Modal
-        wide
-        open={dialog === "edit-agent" && editAgentId !== null}
-        onClose={() => {
-          onCloseDialog();
-          onSetEditAgentId(null);
-        }}
-        title={`Edit agent · @${editAgentHandle}`}
-      >
-        <form
-          className="dialog-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!editAgentId || !editAgentHandle.trim() || !editAgentName.trim() || saving) return;
-            const res = await onExecute({
-              type: "agent.update",
-              agentId: editAgentId,
-              handle: editAgentHandle.trim().replace(/^@/, "").toLowerCase(),
-              name: editAgentName.trim(),
-              role: editAgentRole,
-              jobRole: jobRole.trim() || editAgentRole,
-              tags: tags.split(",").map(t => t.trim()).filter(Boolean),
-              accountId: editAgentAccountId,
-              model: editAgentModel.trim() || null,
-              color: editAgentColor,
-              specialty: editAgentSpecialty.trim(),
-              systemPrompt: editAgentPrompt.trim(),
-              active: editAgentActive,
-            });
-            if (!res.ok) return;
-            onCloseDialog();
-            onSetEditAgentId(null);
-            onToast(`Updated @${editAgentHandle.trim().replace(/^@/, "").toLowerCase()}.`);
-          }}
-        >
-          {error && (
-            <div className="dialog-alert" role="alert">
-              <AlertCircle size={15} />
-              <span>{error}</span>
-            </div>
-          )}
-          <div className="form-grid">
-            <label>
-              Tag handle
-              <input
-                autoFocus
-                value={editAgentHandle}
-                onChange={(e) => onSetEditAgentHandle(e.target.value)}
-                required
-                maxLength={24}
-              />
-            </label>
-            <label>
-              Display name
-              <input
-                value={editAgentName}
-                onChange={(e) => onSetEditAgentName(e.target.value)}
-                required
-                maxLength={60}
-              />
-            </label>
+          {editingHandle && <label id="agent-handle-editor">
+            Mention handle
+            <input autoFocus required maxLength={25} value={editing ? editAgentHandle : newAgentHandle}
+              aria-invalid={Boolean(handleError)} aria-describedby="agent-handle-hint"
+              onChange={event => {
+                if (editing) onSetEditAgentHandle(event.target.value);
+                else { setCustomHandle(true); onSetNewAgentHandle(event.target.value); }
+              }} />
+          </label>}
+          {(editingHandle || (name.trim() && handleError)) && <p id="agent-handle-hint" className="agent-identity-hint" role={handleError ? "alert" : undefined}>
+            {handleError || "Use 1–24 letters, digits, hyphens or underscores. Handles are used for mentions."}
+          </p>}
+        </div>
+        <label>
+          Role
+          <select value={role} aria-describedby="agent-role-hint" onChange={event => (editing ? onSetEditAgentRole : onSetNewAgentRole)(event.target.value as AgentRole)}>
+            {agentRoles.map(value => <option key={value} value={value}>{roleNames[value]}</option>)}
+          </select>
+        </label>
+        <p id="agent-role-hint" className="agent-identity-hint">{roleDescriptions[role]}</p>
+        <label>
+          Account
+          <select required value={accountId} aria-describedby="agent-account-hint" onChange={event => {
+            (editing ? onSetEditAgentAccountId : onSetNewAgentAccountId)(event.target.value);
+            (editing ? onSetEditAgentModel : onSetNewAgentModel)("");
+          }}>
+            <option value="" disabled>Choose a confirmed account</option>
+            {accounts.map(value => <option key={value.id} value={value.id}
+              disabled={value.authState !== "user-confirmed" && !(editing && value.id === original?.accountId)}>
+              {providerDisplayName(value.provider)} · {value.name}{value.authState !== "user-confirmed" ? " · Needs confirmation" : ""}
+            </option>)}
+          </select>
+        </label>
+        <div id="agent-account-hint" className="agent-identity-hint">
+          {account?.authState === "user-confirmed"
+            ? <span>Model: {model || "Provider default"}</span>
+            : <span>{account ? "Confirm this account before running the agent." : "Set up and confirm an account to use this agent."}</span>}
+          {(!accounts.some(value => value.authState === "user-confirmed") || (account && account.authState !== "user-confirmed")) &&
+            <button type="button" className="button subtle sm" onClick={() => { close(); onManageAccounts(); }}>Manage accounts</button>}
+        </div>
+        <details className="agent-more-settings" open={moreSettings} onToggle={event => setMoreSettings(event.currentTarget.open)}>
+          <summary>More settings</summary>
+          {moreSettings && <div className="agent-more-settings-fields">
+            <ModelField accountId={accountId} account={account} value={model}
+              onChange={editing ? onSetEditAgentModel : onSetNewAgentModel} onFetchAccountModels={onFetchAccountModels} />
+            <label>Job title (optional)<input value={jobRole} onChange={event => setJobRole(event.target.value)} maxLength={80} placeholder="e.g. Frontend Engineer" /></label>
+            <label>Tags (optional)<input value={tags} onChange={event => setTags(event.target.value)} maxLength={650} placeholder="e.g. engineering, testing" /></label>
+            <label>Focus (optional)<input value={focus} onChange={event => (editing ? onSetEditAgentSpecialty : onSetNewAgentSpecialty)(event.target.value)} maxLength={240} placeholder="e.g. UI, accessibility, frontend tests" /></label>
+            <label>Custom instructions (optional)<textarea value={prompt} onChange={event => (editing ? onSetEditAgentPrompt : onSetNewAgentPrompt)(event.target.value)} maxLength={2000} placeholder="Additional instructions for this agent…" /></label>
+            <label>Accent color<select value={color} onChange={event => (editing ? onSetEditAgentColor : onSetNewAgentColor)(event.target.value as "mint" | "blue" | "purple")}>
+              <option value="mint">Mint</option><option value="blue">Blue</option><option value="purple">Purple</option>
+            </select></label>
+            {editing && <label className="checkbox-label"><input type="checkbox" checked={editAgentActive} onChange={event => onSetEditAgentActive(event.target.checked)} />Active in rooms &amp; delegation</label>}
+          </div>}
+        </details>
+        <div className="dialog-footer">
+          <div className="dialog-footer-actions ml-auto">
+            <button type="button" className="button" onClick={close}>Cancel</button>
+            <button className="button primary" disabled={!canSave} type="submit">
+              {editing ? <Check size={14} /> : <Plus size={14} />}
+              {editing ? (saving ? "Saving…" : "Save agent") : (saving ? "Adding…" : "Add agent")}
+            </button>
           </div>
-          {labelFields}
-          <div className="form-grid">
-            <label>
-              System role
-              <select
-                value={editAgentRole}
-                onChange={(e) => onSetEditAgentRole(e.target.value as AgentRole)}
-              >
-                {agentRoles.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Host account
-              <select
-                value={editAgentAccountId}
-                onChange={(e) => {
-                  const prevAcc = accounts.find((a) => a.id === editAgentAccountId);
-                  const nextAcc = accounts.find((a) => a.id === e.target.value);
-                  onSetEditAgentAccountId(e.target.value);
-                  if (prevAcc?.provider !== nextAcc?.provider) {
-                    onSetEditAgentModel("");
-                  }
-                }}
-                required
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {providerDisplayName(a.provider)} · {a.name} ({a.apiKeyHint ? a.apiKeyHint : a.profileId})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {dialog === "edit-agent" && editAgentId !== null && (
-            <ModelField
-              accountId={editAgentAccountId}
-              account={accounts.find((a) => a.id === editAgentAccountId)}
-              value={editAgentModel}
-              onChange={onSetEditAgentModel}
-              onFetchAccountModels={onFetchAccountModels}
-            />
-          )}
-          <div className="form-grid">
-            <label>
-              Specialty
-              <input
-                value={editAgentSpecialty}
-                onChange={(e) => onSetEditAgentSpecialty(e.target.value)}
-                maxLength={240}
-              />
-            </label>
-            <label>
-              Accent color
-              <select
-                value={editAgentColor}
-                onChange={(e) => onSetEditAgentColor(e.target.value as "mint" | "blue" | "purple")}
-              >
-                <option value="mint">Mint</option>
-                <option value="blue">Blue</option>
-                <option value="purple">Purple</option>
-              </select>
-            </label>
-          </div>
-          <label>
-            System prompt
-            <textarea
-              value={editAgentPrompt}
-              onChange={(e) => onSetEditAgentPrompt(e.target.value)}
-              maxLength={2000}
-            />
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={editAgentActive}
-              onChange={(e) => onSetEditAgentActive(e.target.checked)}
-            />
-            Active in Team room &amp; delegation
-          </label>
-          <div className="dialog-footer">
-            <div className="dialog-footer-actions ml-auto">
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  onCloseDialog();
-                  onSetEditAgentId(null);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="button primary"
-                disabled={saving || !editAgentHandle.trim() || !editAgentName.trim()}
-                type="submit"
-              >
-                <Check size={14} />
-                {saving ? "Saving…" : "Save agent"}
-              </button>
-            </div>
-          </div>
-        </form>
-      </Modal>
-    </>
+        </div>
+      </form>
+    </Modal>
   );
 }

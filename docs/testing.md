@@ -70,3 +70,13 @@ python test/ui/workspace.py
 ```
 
 It checks all seven pages at desktop, laptop, and narrow viewport sizes, four task tabs, thirteen modal flows, search recovery, mobile navigation, project-switcher keyboard behavior, dialog descriptions, Escape dismissal, focus restoration, failed-save draft preservation, account/provider blockers, long titles, offline feedback, Activity task links, and concurrency-setting save/reload/failure behavior. Screenshots go to `/tmp/agentdeck-redesign-artifacts/`. These are UI checks with synthetic responses; they do not establish successful provider execution or replace a first-time-user usability session.
+
+
+For the compact agent identity dialog, run against the same Vite server:
+
+```sh
+node --test test/unit/agent-identity.test.ts test/workspace/multi-agent-registry.test.ts
+python test/ui/agents.py
+```
+
+The agent browser check uses synthetic API responses at 1440px and 390px. It covers automatic and custom handles, collisions, reserved mentions, keyboard disclosure and focus restoration, collapsed settings, failed-save draft preservation, command payloads, unchanged hidden edit values, and missing/unconfirmed accounts. It does not contact providers. Screenshots go to `/tmp/agentdeck-identity-artifacts/`.
