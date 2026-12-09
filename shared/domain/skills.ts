@@ -49,9 +49,10 @@ export function isSkill(value: unknown): value is AgentSkill {
       typeof skill.source.location !== 'string' || skill.source.location.length > 1000 ||
       (skill.source.revision !== undefined && !/^[a-f0-9]{40}$/.test(skill.source.revision)) ||
       !Array.isArray(skill.files) || !skill.files.length || skill.files.length > MAX_SKILL_FILES ||
-      JSON.stringify(skill.files).length > MAX_SKILL_BYTES ||
+      new TextEncoder().encode(JSON.stringify(skill.files)).byteLength > MAX_SKILL_BYTES ||
       !skill.files.every(file => file && typeof file.path === 'string' && safeSkillPath(file.path) &&
         typeof file.content === 'string' && ['utf8', 'base64'].includes(file.encoding) &&
+        (file.encoding === 'utf8' ? new TextEncoder().encode(file.content).byteLength : file.content.length / 4 * 3 - (file.content.endsWith('==') ? 2 : file.content.endsWith('=') ? 1 : 0)) <= 64 * 1024 &&
         (file.encoding !== 'base64' || /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.content))) ||
       new Set(skill.files.map(file => file.path.toLowerCase())).size !== skill.files.length) return false;
   const entry = skill.files.find(file => file.path === 'SKILL.md' && file.encoding === 'utf8');

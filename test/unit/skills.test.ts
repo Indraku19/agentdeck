@@ -44,6 +44,9 @@ test('local import snapshots supporting resources, redacts credentials and pins 
     assert.notEqual((await previewSkill({ kind: 'local', path: root })).version, skill.version);
     assert.throws(() => parseSkill({ ...skill, version: 'a'.repeat(64) }));
     assert.throws(() => parseSkill({ ...skill, hidden: 'unvalidated' }));
+    const oversizedFiles = [...skill.files, { path: 'large.txt', encoding: 'utf8' as const, content: 'x'.repeat(65537) }];
+    const oversizedVersion = skillDigest(oversizedFiles);
+    assert.throws(() => parseSkill({ ...skill, files: oversizedFiles, version: oversizedVersion, id: `${skill.name}-${oversizedVersion.slice(0, 16)}` }), /invalid|limit/);
     await assert.rejects(previewSkill({ kind: 'local', path: root }, { allowedRoots: [temporary()] }), /outside/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

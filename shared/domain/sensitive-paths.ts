@@ -24,4 +24,3 @@ export function isSensitivePath(relativePath: string): boolean {
   }
   return false;
 }
-
