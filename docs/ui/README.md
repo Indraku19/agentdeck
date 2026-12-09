@@ -1,11 +1,11 @@
 # AgentDeck workspace design
 
-AgentDeck uses a calm dark workspace with mint reserved for the primary action and positive signals. Project knowledge, conversation, and execution remain separate views of the same project.
+AgentDeck uses a calm dark workspace by default (with dark, light, and system appearance options in Studio preferences) and reserves mint for the primary action and positive signals. Project knowledge, conversation, and execution remain separate views of the same project.
 
 ## Shared patterns
 
-- Project navigation contains Board, Rooms, Workflow, and Context. Accounts, Agents, Activity, Docs, and Settings apply across the workspace.
-- The topbar shows location and execution capacity; the footer shows connection/save feedback and technical metadata.
+- In **Division Studio**, Project navigation includes **Today**, **Project Board**, **Approvals**, **All Results**, **Workflow**, and expandable **Divisions** (each with Overview, Discussion, Board, Projects, Context, Results, Team, enabled local business modules, and Division settings), plus **Manage divisions** and **Project settings**; classic project navigation (Board, Rooms, Workflow, Context) remains available as fallback. Workspace navigation contains Accounts, Agents, Activity, the **Docs** learning center (Guides & learning paths + Glossary), and Settings.
+- The topbar shows location and execution capacity; the footer shows local saving, connecting, or offline feedback, active project/repository metadata, and the Shortcuts trigger (without any misleading provider-connection badge derived from CLI availability).
 - [Design tokens](../../web/src/styles/tokens.css) define surfaces, text, semantic colors, spacing, and controls. Shared component and responsive rules live in [layout styles](../../web/src/styles/layout.css).
 - Each view has a leading action. Secondary actions remain visible without competing with planning or delegation. Destructive actions retain explicit confirmation.
 - On narrow screens navigation is a modal sheet. Task detail uses the viewport width; the Board scrolls horizontally within its own area.

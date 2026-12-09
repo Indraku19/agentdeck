@@ -6,7 +6,7 @@ Contributions to code, documentation, tests, accessibility and reproducible bug 
 
 Search existing issues and pull requests. For a substantial feature or a change to authentication, scheduling, persistence or Git integration, open an issue describing the concrete problem and intended behavior before investing in a large implementation. Small documentation corrections and focused bug fixes can go directly to a PR.
 
-Read the [README](README.md), [architecture](docs/architecture.md) and [autonomous workflow](docs/autonomous-division.md). The [maintainer](MAINTAINERS.md) can clarify scope and direction. Feature requests are proposals, not commitments or delivery dates.
+Read the [README](README.md), [architecture](docs/architecture.md), [Division Studio](docs/division-studio.md) and [autonomous workflow](docs/autonomous-division.md). The [maintainer](MAINTAINERS.md) can clarify scope and direction. Feature requests are proposals, not commitments or delivery dates.
 
 ## Set up a development checkout
 

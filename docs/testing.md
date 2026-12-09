@@ -21,9 +21,12 @@ Run a focused test file directly when investigating a behavior:
 node --test test/runtime/autonomous-division.test.ts
 node --test test/runtime/parallel-runtime.test.ts
 node --test test/runtime/configurable-concurrency.test.ts test/workspace/concurrency-settings.test.ts
+node --test test/runtime/local-folder-workspace.test.ts
+node --test test/runtime/langgraph-workflows.test.ts test/runtime/workflow-api.test.ts
 node --test test/runtime/pm-delegation-room.test.ts
 node --test test/runtime/room-activation-regressions.test.ts
-node --test test/workspace/workspace-service.test.ts
+node --test test/workspace/workspace-service.test.ts test/workspace/multi-agent-registry.test.ts
+node --test test/unit/docs-content.test.ts
 ```
 
 Tests should use temporary directories, disposable Git repositories, synthetic identities and test adapters. Add meaningful regression cases around the changed behavior rather than duplicating its implementation.
@@ -35,6 +38,8 @@ Start `npm run dev` and use an isolated test data directory and disposable linke
 | Changed area | Useful scenarios |
 | --- | --- |
 | PM delegation | Valid four-task plan, complete briefs, DAG validation, replay idempotency and updates to existing tasks. |
+| Local folder workspaces | Git-free local folder linking, snapshot isolation, baseline diff previews, SHA-256 fingerprints, conflict-safe sync, dangling link rejection, file-to-directory changes, `package.json` `scripts.test` fallback and optional empty-folder Git init. |
+| Division Studio & Docs | Division templates, scoped Boards/initiatives, local business modules, atomic proposal approval, saved Results versions, idle room Team edits, English/Indonesian labels and Docs learning paths/guides/glossary filtering. |
 | Scheduling | Two-account overlap, shared room/task capacity, same-account queuing, unmet dependencies and interrupted/resumed dispatch. |
 | Review/integration | Review request, independent reviewer assignment, revision feedback, fresh checks, content changes after review, dirty repository and merge conflict. |
 | Interrupt/restart | Cancellation, stale result rejection, latest human/PM direction, native conversation reset and uncertain runs after an unclean shutdown. |

@@ -102,7 +102,7 @@ Project deletion removes its Studio data from the workspace state. Shared defini
 
 ## Implementation validation status
 
-Local typecheck, build, automated tests, browser checks, and live-provider verification were intentionally not run for this implementation at the maintainer's request. Repository CI remains enabled. Provider quota was not used for implementation testing.
+Repository CI (`Checks / verify`) runs dependency installation, `npm run build` (including TypeScript checks and Vite bundling), and `npm test` on Node.js 24/Linux for the Division Studio and Docs implementations. Interactive browser checks and live-provider verification remain separate manual checks; provider quota was not used for implementation testing.
 
 ## Learning the workspace
 
