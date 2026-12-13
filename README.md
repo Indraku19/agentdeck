@@ -1,147 +1,194 @@
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/agentdeck-wordmark-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/brand/agentdeck-wordmark-light.svg" />
-  <img alt="AgentDeck" src="assets/brand/agentdeck-wordmark-light.svg" width="248" />
-</picture>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/agentdeck-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/agentdeck-wordmark-light.svg" />
+    <img alt="AgentDeck" src="assets/brand/agentdeck-wordmark-light.svg" width="260" />
+  </picture>
 
-![AgentDeck: Your agents work together. You set the direction. PM-led planning, parallel developers and independent review.](assets/readme/hero.svg)
+  <p><strong>Coordinate Codex, Claude Code, Antigravity (<code>agy</code>), and API-compatible agents across multiple accounts and cross-functional teams in one local workspace.</strong></p>
 
-[Quick start](#quick-start) · [Inside AgentDeck](#inside-agentdeck) · [See it run](#from-one-goal-to-reviewed-work) · [Workflow modes](#workflow-modes) · [Development](#development) · [Contribute](CONTRIBUTING.md) · [Documentation](#documentation-and-community)
+  <p>
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#product-tour">Product tour</a> ·
+    <a href="#how-it-works">How it works</a> ·
+    <a href="#workflow-modes">Workflow modes</a> ·
+    <a href="#local-data-and-operational-boundaries">Configuration</a> ·
+    <a href="#documentation-and-community">Documentation</a>
+  </p>
 
-**Use Codex, Claude Code, Antigravity (`agy`), and API-compatible endpoints together, across multiple accounts and cross-functional teams, in one local workspace.**
+  <p><code>v0.2.0</code> pre-release (<a href="CHANGELOG.md">Changelog</a>) · <code>GPL-3.0-only</code> · Node.js 24+ · macOS Apple Silicon target</p>
 
-**Division Studio** gives each project configurable divisions with Discussion, Board, Projects, Context, Results, and Team. Choose templates such as IT, Marketing, Sales, Operations, and Finance; manage local business records, review agent proposals in Approvals, and find versioned documents and artifacts in All Results. [Division Studio guide](docs/division-studio.md).
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/demo-poster.png" />
+    <img src="assets/readme/demo.gif" alt="Walkthrough of AgentDeck 0.2.0 showing Division Studio, Task board, Git diffs, Division Discussion, Data approvals, All results, and Agent skills." width="960" />
+  </picture>
+</div>
 
-Instead of juggling separate terminal tabs, switching logins, and copy-pasting prompts between tools, AgentDeck maps accounts and API keys to named agents with distinct system roles (`orchestrator`, `developer`, `reviewer`, `custom`), descriptive `jobRole` titles, and `tags`. Agents collaborate in isolated project **Rooms** (or Division Studio **Divisions**), execute card-by-card on a shared Kanban **Board** through durable **LangGraph** workflows, work in Git repositories or plain local folders without Git, prepare owner-reviewed local business changes in **Approvals**, and surface real Git diffs, local-folder snapshots, or versioned local **Artifacts** in **All Results** with recorded checks and independent reviews before anything is accepted locally.
+---
 
-AgentDeck is in active, pre-release development (package version remains `0.1.0` while `0.2.0` cross-functional capabilities land on `main`). The native integration target is **macOS on Apple Silicon**; the web UI and local service run from source. Desktop/Tauri packaging and broader platform validation remain future work.
+Instead of juggling terminal tabs, swapping logins, and copy-pasting prompts between AI tools, AgentDeck runs your provider accounts and API keys through named agents with distinct system roles (**Coordinator** / `orchestrator`, **Contributor** / `developer`, **Reviewer** / `reviewer`, **Custom contributor** / `custom`) and optional reusable [Agent skills](docs/agent-skills.md). Teams collaborate in **Division Studio**, track work on a shared **Task board** via durable **LangGraph** workflows, execute in isolated Git worktrees, Git-free local folder snapshots, or local artifact directories, and verify diffs, checks, and reviews before anything is accepted locally.
 
-## Inside AgentDeck
+## Why AgentDeck
 
-The recorded-build screenshots below show a live part of the workspace during the **Mini Shop** build (`@pm` and `@reviewer` on Codex, `@backend` and `@frontend` on Gemini). The cross-functional Views section further below uses synthetic fixture captures from the UI test suite.
+| Area | What AgentDeck provides |
+| :--- | :--- |
+| **Multi-provider & multi-account** | Use `agy`, `claude`, `codex`, and OpenAI-/Anthropic-compatible API endpoints together. Multiple agents share an account via sequential turn queuing, bounded by a configurable global slot limit (1–16, default 2 in **Settings → Work capacity → Simultaneous jobs**) and one active run per account. |
+| **Division Studio & business workflows** | Organize projects into configurable **Divisions** across 10 templates (**Leadership & Strategy**, **IT & Engineering**, **Product & Design**, **Marketing**, **Sales**, **Customer Support**, **Operations**, **Finance**, **People & HR**, **Legal & Risk**) plus **Custom**, with **Initiatives**, local business records, owner-reviewed **Data approvals**, and versioned **All results**. |
+| **Isolated workspaces & LangGraph** | Run coding tasks in per-task Git worktrees or Git-free local folder snapshots (`package.json` `scripts.test` fallback, optional empty-folder Git init), and produce repository-free **Artifact deliverables** with SHA-256 manifests and authenticated exports. |
+| **Verification-first boundaries** | Independent reviewers inspect exact submissions and recorded checks before local integration or sync. Reusable [Agent skills](docs/agent-skills.md) load on demand without altering role permissions, and all state remains local in `.agentdeck/workspace.db`. |
 
-### Team and project setup
+## Product tour
 
-#### 1. Multiple accounts across providers
+All `0.2.0` screenshots and the walkthrough GIF in this README were captured from a live running AgentDeck workspace populated with synthetic project data (**Northstar Launch**, linked to two temporary local Git repositories) without consuming provider quota or exposing personal data.
 
-Register several logins from the same provider (`gemini1`, `gemini2`) alongside other CLI providers (`codex`, `claude`) and OpenAI- or Anthropic-compatible API endpoints in one **Accounts** view. Track subscription expiry, 5-hour and weekly quota windows, token counts, and collisions without swapping global CLI profiles. Compact account cards keep status and primary quota visible; expand **Details & actions** for secondary usage and account actions. Choose **Reorder** to arrange accounts by dragging a handle or using the arrow buttons. The chosen order is saved across reloads and service restarts.
+### Division Studio & delivery
 
-![AgentDeck Accounts page showing five connected accounts across Gemini, Codex, and OpenAI-compatible APIs with live 5-hour and weekly quota bars.](assets/readme/accounts.jpg)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/studio-today.png" width="100%" alt="Division Studio Today founder desk showing pending Data approvals, active divisions, and Northstar Launch with 2 linked repos." />
+      <br />
+      <strong>Today — Founder desk</strong><br />
+      <sub>Surfaces pending <b>Data approvals</b>, active slot capacity, open tasks per division, and repository status in one view.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/task-board.png" width="100%" alt="Cross-division Task board showing Backlog, Ready, In progress, Review, and Done columns with division and initiative filters." />
+      <br />
+      <strong>Task board — Cross-division Kanban</strong><br />
+      <sub>Follows coding and artifact work across <code>Backlog → Ready → In progress → Review → Done</code> with division and initiative filters.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/work-progress.png" width="100%" alt="Work progress view showing durable LangGraph pipeline stages, room and work-kind filters, and task execution cards." />
+      <br />
+      <strong>Work progress — Durable workflow stages</strong><br />
+      <sub>Filters execution by division room, work kind, or task while keeping LangGraph checkpoints, receipts, and event logs inspectable.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/division-discussion.png" width="100%" alt="IT & Engineering Division Discussion showing coordinator plan chips, developer status replies, and the live Team Roster." />
+      <br />
+      <strong>Division Discussion — Scoped rooms &amp; roster</strong><br />
+      <sub>Keeps separate chat history, turn queues, and scoped <code>@all</code> / <code>@handle</code> routing per division alongside the live team Roster.</sub>
+    </td>
+  </tr>
+</table>
 
-#### 2. Multiple agents sharing one account
+### Business modules, data approvals, results & knowledge
 
-An account supplies the provider session; it does not lock you into a single agent or role. Give each agent its own `@handle`, authorization role (`PM / Orchestrator`, `Developer`, `Reviewer`, or custom), descriptive `jobRole` and `tags` (such as `Frontend`, `Copywriter`, or `Sales`), optional reusable skills, additional instructions, and model override. [Agent skills](docs/agent-skills.md) can be selected from a shared library or imported from local folders and public GitHub sources. Editing `jobRole` or `tags` never grants orchestration or review authority. Several agents—such as `@pm` and `@reviewer` on `codex1` below—can run on the same account and automatically queue behind that account's active turn. Execution is bounded by a shared `ExecutionService` admission gate to **a configurable global limit** (1–16 active runs, default 2, set in **Settings → Work capacity → Simultaneous jobs**) and **one active run per account** across all projects and rooms.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/business-module.png" width="100%" alt="Marketing Campaigns business module showing typed local records, status filters, owners, due dates, and CSV export." />
+      <br />
+      <strong>Business modules — Typed local records</strong><br />
+      <sub>Tracks division-specific records (Campaigns, Content Calendar, Sales Pipeline, Finance Budgets/Invoices/Expenses, Support, HR, Legal) locally with CSV export.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/data-approvals.png" width="100%" alt="Data approvals page showing a pending Sales pipeline proposal from Growth Strategist with Approve and Reject actions." />
+      <br />
+      <strong>Data approvals — Owner-reviewed proposals</strong><br />
+      <sub>Holds agent-proposed business record changes (default <b>Approve data changes first</b>) for atomic owner approval or rejection.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/all-results.png" width="100%" alt="All results library combining versioned documents (Owner approved / In review) and submitted task artifact deliverables." />
+      <br />
+      <strong>All results — Versioned docs &amp; artifacts</strong><br />
+      <sub>Collects immutable saved documents and independently reviewed task artifact deliverables with source links and authenticated downloads.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/project-knowledge.png" width="100%" alt="Project knowledge at Revision 2 displaying two indexed Git repositories, project brief, repository map, and working rules." />
+      <br />
+      <strong>Project knowledge — Revisioned shared context</strong><br />
+      <sub>Publishes versioned briefs, indexed repository maps, working rules, architecture decisions, and secret exclusions into immutable task packets.</sub>
+    </td>
+  </tr>
+</table>
 
-![AgentDeck Agents page showing four active agents with @pm and @reviewer both hosted on Codex account codex1.](assets/readme/agents.png)
+### Accounts, simplified agents, reusable skills & help
 
-#### 3. Shared, versioned project context
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/accounts.png" width="100%" alt="Accounts page showing four connected accounts across Gemini, Codex, Claude, and OpenRouter API with live 5-hour and weekly quota bars." />
+      <br />
+      <strong>Accounts — Multi-provider cards &amp; live quotas</strong><br />
+      <sub>Tracks verified CLI logins and API endpoints side by side with 5-hour/weekly quota bars, subscription expiry, and saved card ordering.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/agent-skills-modal.png" width="100%" alt="Add agent modal showing Name, auto-generated mention handle, Role, Using account, attached Skill chips, and Additional instructions." />
+      <br />
+      <strong>Agents — Streamlined identity &amp; skills</strong><br />
+      <sub>Creates agents from Name, auto-generated <code>@handle</code>, Role, and Account, with up to 8 reusable skills and optional Advanced settings.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/skill-library-modal.png" width="100%" alt="Skill picker and Import skill panel showing built-in AgentDeck guides and Public GitHub repository import." />
+      <br />
+      <strong>Agent skills — Built-in &amp; imported packages</strong><br />
+      <sub>Selects 4 included guides or imports commit-pinned GitHub and local skill folders (<code>SKILL.md</code> + resources) with secret redaction.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/help-guides.png" width="100%" alt="Help &amp; guides learning center showing 3 learning paths, 18 categorized practical guides, and a 19-term Glossary." />
+      <br />
+      <strong>Help &amp; guides — Bundled learning center</strong><br />
+      <sub>Provides <b>18 practical guides</b> across 6 categories, <b>3 learning paths</b>, searchable workflows linked to workspace tools, and a <b>19-term Glossary</b>.</sub>
+    </td>
+  </tr>
+</table>
 
-Link zero or more local **Git repositories or plain local folders without Git** (with optional Git initialization on an empty folder; folder-free projects support local artifact and business work) and publish a **Context revision** (`Rev. 2`) that travels with every task packet. Keep the project brief, repository map, working rules, architecture decisions, live work memory, and default secret exclusions (`.env`, `.agentdeck/secrets/`, `node_modules/`) synchronized for the whole team. In **Division Studio**, each division also maintains its own revisioned **division context** and **initiative context**, captured together in immutable task packets when execution starts.
+### Verified diffs, recorded checks & local deliverables
 
-![AgentDeck Context page at Revision 2 showing an indexed local repository, project brief, working rules, architecture decisions, work memory, and excluded paths.](assets/readme/project-context.jpg)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/task-changes.png" width="100%" alt="Task AA-2 Changes tab showing isolated branch agentdeck/aa-2, changed files list, and inline diff preview." />
+      <br />
+      <strong>Git worktree diffs &amp; recorded checks</strong><br />
+      <sub>Inspects each task's isolated branch (<code>agentdeck/aa-2</code>) or local-folder snapshot diff, changed files, and recorded test output before review.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/task-artifacts.png" width="100%" alt="Task AA-3 Deliverables tab showing Version 1 artifact files (launch-brief.md, press-faq.md) and a passing recorded validation check." />
+      <br />
+      <strong>Immutable local artifacts &amp; file checks</strong><br />
+      <sub>Packages Markdown, text, HTML, CSV, JSON, or SVG outputs with SHA-256 integrity checks and exact-version independent review.</sub>
+    </td>
+  </tr>
+</table>
 
-### Collaboration, board execution, and cross-functional rooms
+See [media notes](assets/readme/README.md) for asset provenance and [UI notes](docs/ui/README.md) for responsive layout and accessibility verification captures.
 
-#### 4. Division Studio & isolated project Rooms
+## How it works
 
-Coordinate agents running on different providers inside one project workspace. **Division Studio** layers onto project **Rooms** with a founder desk (**Today**), **Project Board**, **Approvals**, **All Results**, **Workflow**, and expandable **Divisions** (**Overview**, **Discussion**, **Board**, **Projects** / initiatives, **Context**, **Results**, **Team**, plus optional local business modules from ten templates: **Leadership & Strategy**, **IT & Engineering**, **Product & Design**, **Marketing**, **Sales**, **Customer Support**, **Operations**, **Finance**, **People & HR**, **Legal & Risk**, alongside **Custom**). Existing rooms remain **Custom** divisions with their original IDs and history, and **General** can hold only selected leads rather than every project agent.
-
-Each room or division maintains separate chat history, turn queues, provider working directories, and scoped `@all` / `@handle` routing. Idle task status labels (`In progress` / `Review`) alone do not lock Team edits; queued instructions, running turns/checks, and active workflow or LangGraph routing remain blockers with actionable details, and **Stop** cancels room messages still routing through LangGraph (including per-agent cancellation). When the coordinator delegates, agreed plans convert into Kanban cards with dependencies, origin room references, and file ownership (automatically in **Automatic** mode, or after explicit approval in **Plan & approve**).
-
-![AgentDeck Team room showing an @all debate between @pm, @backend, @frontend, and @reviewer alongside the live team Roster.](assets/readme/team-room.jpg)
-
-#### 5. Agent-assisted Kanban board
-
-Follow coding and artifact work across `Backlog → Ready → In progress → Review → Done`, or filter by division and initiative without duplicating tasks. In Automatic mode, AgentDeck promotes unblocked tasks, assigns isolated Git worktrees (for Git repositories), isolated local-folder snapshot directories (for Git-free local folders), or private artifact directories (for business deliverables), dispatches executors across available account slots, triggers independent review, and integrates or syncs verified changes into the linked local workspace.
-
-![AgentDeck Board view in Automatic mode showing Backlog, Ready, In progress, Review, and Done columns for Mini Shop.](assets/readme/kanban-board.png)
-
-### Cross-functional views: Studio, Rooms, Artifacts, Workflow, and Docs
-
-The synthetic UI captures below illustrate the cross-functional workspace views added for `0.2.0` (these four captures use synthetic fixture data rather than a live provider build):
-
-- **Division Studio, Approvals & Results:** Organize work into configurable divisions with optional local business modules (Campaigns, Content Calendar, Prospects & Pipeline, Tickets, Finance Budgets/Invoices/Expenses/Reports, Operations, People & HR, Legal & Risk), review agent business proposals in **Approvals** (default `Review required`, or `Direct local writes` / `Manual only`), manage versioned saved documents and reviewed artifacts in **All Results**, and set project/workspace preferences (English or Indonesian Studio labels, dark/light/system appearance, currency, timezone, Records vs. Documents workflow).
-- **Rooms & templates:** Switch between project rooms or division discussions, manage per-room rosters, and review or approve coordinator plans in place.
-- **Artifact deliverables:** Produce versioned local files (`Markdown`, `text`, `HTML`, `CSV`, `JSON`, `SVG`) in repository-free directories with SHA-256 manifests, independent exact-version review, fresh file checks, and authenticated exports. Accepted artifacts stay local deliverables and are never labeled merged or externally published.
-- **Workflow inspection:** Filter project execution by room, work kind (`Coding` / `Artifact`), or task; track stage counts; approve pending coordinator plans; dispatch or stop tasks; and inspect SQLite checkpoints, operation receipts, and workflow events in a collapsible log.
-- **Bundled Docs learning center:** Browse **17 categorized practical guides** across 6 categories, follow **3 learning paths**, search workflows with direct links to division tools, and consult a separate **18-concept Glossary** locally.
-
-![Synthetic UI capture of project Rooms showing room switcher, Marketing room roster, and creation template controls.](docs/ui/rooms-desktop.png)
-
-![Synthetic UI capture of an Artifact task showing immutable versioned local deliverables and authenticated download controls.](docs/ui/artifacts-desktop.png)
-
-![Synthetic UI capture of the Workflow page showing stage overview, room and work-kind filters, pending plan approval, task cards, and collapsible checkpoints and logs.](docs/ui/workflow-desktop.png)
-
-![Synthetic UI capture of the bundled Docs page showing searchable local reference cards and navigation links.](docs/ui/docs-desktop.png)
-
-### Per-task workspace, evidence and handoff
-
-#### 6. Structured overview per task
-
-Open any card to inspect or adjust its assigned account, agent, priority, division workflow round, origin room, file-ownership brief, dependencies, and acceptance criteria in one structured **Overview** tab.
-
-![Task AD-31 Overview tab displaying assigned account and agent, priority, division workflow status, brief, and acceptance criteria.](assets/readme/task-overview.jpg)
-
-#### 7. Dedicated agent conversation per task
-
-Keep detailed execution output out of the room chat. Each card's **Conversation** tab records cross-provider routing (`@pm → @frontend`), runtime lifecycle events, attached Context revision and token usage (`Inspect packet`), and lets you interrupt active work or redirect the coordinator inline.
-
-![Task AD-35 Conversation tab showing @pm to @frontend instruction routing, attached context packet token usage, and the inline interruption composer.](assets/readme/task-conversation.jpg)
-
-#### 8. Per-task diffs, artifacts, and recorded checks
-
-Before accepting or merging work, open the **Changes** tab (or **Artifacts** tab for artifact tasks) to verify the task's isolated Git worktree branch (`agentdeck/ad-35`) or local-folder snapshot baseline diff and SHA-256 content fingerprint, modified and untracked files, redacted inline diff preview, immutable artifact versions, and recorded test/check command outputs (including automatic `package.json` `scripts.test` fallback detection when no custom check command is set).
-
-![Task AD-35 Changes tab showing its isolated worktree branch, six changed files, and inline diff preview.](assets/readme/task-changes.jpg)
-
-#### 9. Explicit cross-agent task handoff
-
-Reassign an active or blocked task cleanly using **Hand off task**. Choose a destination agent (for example `@backend` or `@reviewer`) and review a pre-filled handoff brief—AgentDeck passes the task goal, context revision, and progress summary without ever transferring native provider history or credentials.
-
-![Hand off task modal showing destination agent selection across providers and an editable handoff context summary.](assets/readme/task-handoff.jpg)
-
-## From one goal to reviewed work
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/orchestration-poster.png">
-  <img src="assets/readme/orchestration.gif" alt="Animated excerpt showing PM delegation and two concurrent developer accounts in the actual AgentDeck UI." width="960" height="540">
-</picture>
-
-1. **Set the goal.** Direct your room or division coordinator (`@pm`) in **Rooms** / **Discussion**; the coordinator defines task briefs, acceptance criteria, work kind (`coding` or `artifact`), file ownership, and dependencies.
-2. **Build in parallel.** Up to your configured slot limit of executors work concurrently in separate Git worktrees, isolated local-folder snapshot directories, or isolated artifact directories while dependent tasks wait.
-3. **Review and revise.** An independent reviewer examines changes or immutable artifact versions and recorded checks, returning findings to the executor when revisions are needed.
+1. **Set the goal.** Address your room or division **Coordinator** (`@pm`) in **Discussion**; the coordinator creates a validated plan with task briefs, acceptance criteria, work kind (`coding` or `artifact`), file ownership, and dependencies.
+2. **Build in parallel.** Up to your configured slot limit of **Contributors** work concurrently in isolated Git worktrees, isolated local-folder snapshot directories, or isolated artifact directories while dependent tasks wait.
+3. **Review and revise.** An independent **Reviewer** inspects the diff or immutable artifact version and recorded checks, returning actionable findings when revisions are needed.
 4. **Verify and integrate.** After approval, a fresh recorded check and clean local Git merge (for Git repositories), conflict-safe local-folder sync (for Git-free local folders), or local version acceptance (for artifacts) move the task to **Done**.
 
-<details>
-<summary><strong>Explore review feedback and post-merge check evidence</strong></summary>
+## Workflow modes
 
-### Reviewer feedback becomes the next action
+| Mode | Display label | How work moves |
+| :--- | :--- | :--- |
+| `Manual workflow` | **Manual** | Agents discuss and propose work; you create and dispatch tasks card by card. |
+| `Plan & approve` | **Approve plans first** | Coordinator plans require explicit human approval before creating tasks, and dispatch remains explicit. |
+| `Automatic` | **Automatic** | Validated coordinator plans create tasks, dependency-aware scheduling dispatches work, independent review and fresh checks run, and approved coding work integrates locally. |
 
-![Actual reviewer feedback returning the Mini Shop integration task to the frontend developer for a keyboard-focus revision.](assets/readme/review-feedback.png)
-
-The reviewer found a keyboard-focus defect and requested a revision. The task returned to the developer with the finding attached.
-
-### Recorded checks remain available after integration
-
-![The integrated Mini Shop task showing an actual recorded npm test result: 35 tests passed, zero failures, exit code zero.](assets/readme/recorded-checks.png)
-
-This example shows **35 passing tests in the generated Mini Shop project**, alongside its integrated worktree and recorded command output.
-
-</details>
-
-All Mini Shop screenshots and the animated excerpt come from real recorded builds. See [media notes](assets/readme/README.md) for asset details, and [UI notes](docs/ui/README.md) for synthetic fixture UI captures.
+Missing reviewers, failed checks, stale generations, incompatible workflow definitions, dirty linked repositories, and merge conflicts remain visible as blockers or attention states. Neither a LangGraph checkpoint nor a zero provider exit code is ever treated as acceptance evidence.
 
 ## Quick start
 
 ### Prerequisites
 
-- Node.js **24 or newer**, npm and Git.
-- macOS Apple Silicon for native provider/login and Finder integration testing.
-- An installed official provider CLI (`agy`, `claude`, or `codex`) with an authenticated account, or an OpenAI-/Anthropic-compatible endpoint and API key (executed via LangChain `BaseChatModel` and LangGraph `ToolNode` loops).
-- The experimental cmux CLI workflow additionally requires a separately installed [cmux](https://github.com/manaflow-ai/cmux).
+- **Node.js 24+** (`npm` and `git` included).
+- **macOS Apple Silicon** for native provider/login and Finder integration testing.
+- An authenticated official provider CLI (`agy`, `claude`, or `codex`) or an OpenAI-/Anthropic-compatible endpoint and API key (executed via LangChain `BaseChatModel` and LangGraph `ToolNode` loops).
+- Optional: [cmux](https://github.com/manaflow-ai/cmux) for the separate experimental CLI workflow.
 
-Clone the repository using an account with access, then install and start the development servers:
+### Run from source
 
 ```sh
 git clone https://github.com/Indraku19/agentdeck.git
@@ -150,52 +197,40 @@ npm ci --ignore-scripts
 npm run dev
 ```
 
-Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)**. The local workspace service listens on **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The Vite development server proxies `/api` and `/healthz` to the service.
+Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)** (the local workspace service listens on **[http://127.0.0.1:4317](http://127.0.0.1:4317)** and Vite proxies `/api` and `/healthz`).
 
-To build and serve the application from one origin:
+To build and serve from one loopback origin:
 
 ```sh
 npm run build
 npm run serve
 ```
 
-Open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**. The application service binds to loopback.
+Then open **[http://127.0.0.1:4317](http://127.0.0.1:4317)**.
 
 ### Create your first project
 
-1. Register and verify your provider accounts or API endpoints in **Accounts**.
-2. Create a project: link one or more local Git repositories or plain local folders (without Git, or optionally initialize Git on an empty folder) with an optional check command such as `npm test`, or create a folder-free project for artifact and business work.
-3. Choose **Division Studio** templates for the teams you need (or start with **General**), configure coordinator (`orchestrator`), executor (`developer` / `custom`), and independent `reviewer` agents in **Agents** and **Team** (optionally adding descriptive `jobRole` and `tags`), and enable any local business modules.
-4. Publish your initial **Context** revision (and optional division/initiative context).
-5. Choose a workflow mode (**Manual workflow**, **Plan & approve**, or **Automatic**), collaborate in **Discussion** / **Rooms**, monitor plans, stages, and checkpoints from **Board** and **Workflow**, review business proposals in **Approvals**, browse saved documents and artifacts in **All Results**, and consult **Docs → Guides & learning paths** whenever needed.
+1. Register and verify provider accounts or API endpoints in **Accounts**.
+2. Create a project: link one or more local Git repositories or plain local folders (with optional Git initialization on an empty folder), or start folder-free for artifact and business work.
+3. Choose **Division Studio** templates (or start with **General**), configure **Coordinator**, **Contributor**, and independent **Reviewer** agents in **Agents** and **Team** (optionally attaching **Skills**), and enable the local business modules you need.
+4. Publish your initial **Project knowledge** revision (plus optional **Division knowledge** or **Initiative** context).
+5. Pick **Manual**, **Approve plans first**, or **Automatic**; collaborate in **Discussion**; track **Task board** and **Work progress**; review proposals in **Data approvals**; and browse deliverables in **All results** or consult **Help & guides**.
 
-Automatic mode commits and merges approved coding changes **into the linked local Git repository** or syncs verified files into the **linked local folder**. Pushing to a remote, sending mail, charging customers, or publishing content externally remains out of scope and is never triggered automatically. See the [Division Studio guide](docs/division-studio.md), [autonomous division guide](docs/autonomous-division.md), and [architecture guide](docs/architecture.md) for the full protocol, blockers, and recovery behavior.
-
-## Workflow modes
-
-| Mode | How work moves |
-| --- | --- |
-| Manual workflow | Agents can discuss and propose work; you create and dispatch tasks card by card. |
-| Plan & approve | Coordinator plans require explicit human approval before creating tasks, and dispatch remains explicit. |
-| Automatic | Validated coordinator plans create tasks, dependency-aware scheduling dispatches work, independent review and fresh checks run, and approved coding work integrates locally. |
-
-Missing reviewers, failed checks, stale generations, incompatible workflow definitions, dirty linked repositories, and merge conflicts stay visible as blockers or attention states. Neither a LangGraph checkpoint nor a zero provider exit code is ever treated as acceptance evidence.
+Automatic mode commits and merges approved coding changes **into the linked local Git repository** or syncs verified files into the **linked local folder**. Pushing to a remote, sending email, charging customers, or publishing content externally remains out of scope and is never triggered automatically. See [Division Studio](docs/division-studio.md), [Autonomous division](docs/autonomous-division.md), and [Architecture](docs/architecture.md).
 
 ## Local data and operational boundaries
 
-Workspace state—including SQLite workflow events, operation receipts, room turns, LangGraph checkpoints, and Division Studio state (`workspace_studio` in SQLite schema 9 for division bindings, initiatives, versioned documents, local business records, and proposals)—is stored in `.agentdeck/workspace.db`; the experimental CLI uses a separate metadata database. Profiles, local API-key files, artifact directories, local-folder snapshot workspaces, and task worktrees also live under the data directory. Treat `.agentdeck/` as private and keep it out of commits and support attachments.
+Workspace state—including SQLite workflow events, operation receipts, room turns, LangGraph checkpoints, imported agent skills, and Division Studio state (`workspace_studio` in SQLite schema 9)—lives in `.agentdeck/workspace.db`; the experimental CLI uses a separate metadata database. Profiles, local API-key files, artifact directories, skill snapshots, local-folder snapshot workspaces, and task worktrees also live under the data directory. Treat `.agentdeck/` as private and keep it out of commits and support attachments.
 
 Agent execution sends prompts and selected repository context to the configured provider. Git worktrees and profile directories isolate workspace tasks cleanly, though processes running as the same OS user retain that user's filesystem and credential-store access (separate profile directories do not prove macOS Keychain isolation). Rate limits remain attached to the affected account—AgentDeck does not rotate accounts automatically to bypass limits.
 
-Optional service configuration:
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `AGENTDECK_PORT` | `4317` | Loopback HTTP service port. |
+| `AGENTDECK_DATA_DIR` | `./.agentdeck` | Workspace SQLite, profiles, secrets, worktrees, and snapshots root. |
+| `AGENTDECK_ALLOWED_ROOTS` | Checkout/configured roots | Allowed linked-repository and local skill roots (`:` separated on macOS). |
 
-| Variable | Purpose |
-| --- | --- |
-| `AGENTDECK_PORT` | Local service port; defaults to `4317`. |
-| `AGENTDECK_DATA_DIR` | Service data directory; defaults to this checkout's `.agentdeck`. |
-| `AGENTDECK_ALLOWED_ROOTS` | Allowed linked-repository roots, separated by the platform path delimiter (`:` on macOS). |
-
-See [security guidance](SECURITY.md) before collecting logs or testing authentication changes.
+See [SECURITY.md](SECURITY.md) before collecting logs or testing authentication changes.
 
 ## Development
 
@@ -205,30 +240,38 @@ npm run build
 npm test
 ```
 
-The repository's GitHub `Checks / verify` job runs dependency installation, type checks, build, and tests using local fixtures and test doubles; live provider execution requires separate, explicitly authorized validation. See [testing](docs/testing.md) and [contributing](CONTRIBUTING.md).
+The repository's GitHub `Checks / verify` workflow runs dependency installation, type checks, build, and automated tests using local fixtures and test doubles; live provider execution requires separate, explicitly authorized validation. See [Testing](docs/testing.md) and [Contributing](CONTRIBUTING.md).
 
 ## Documentation and community
 
 | Document | Purpose |
-| --- | --- |
-| [Architecture](docs/architecture.md) | Current modules, storage, LangGraph/LangChain runtime, and execution boundaries. |
-| [Division Studio](docs/division-studio.md) | Configurable divisions, initiatives, local business modules, Approvals, Results library, and preferences. |
-| [Autonomous division](docs/autonomous-division.md) | Coordinator/executor/reviewer coordination and decision protocol. |
-| [Cross-functional workflows plan](docs/plans/0.2.0-cross-functional-workflows.md) | 0.2.0 multi-room, artifact, LangGraph, Workflow, and Docs contracts and implementation status. |
+| :--- | :--- |
+| [Architecture](docs/architecture.md) | Modules, SQLite schema 9 storage, LangGraph/LangChain runtime, and execution boundaries. |
+| [Division Studio](docs/division-studio.md) | Configurable divisions, initiatives, local business modules, Data approvals, All results, and preferences. |
+| [Agent skills](docs/agent-skills.md) | Built-in guides, local/GitHub imports, content-addressed packages, and execution boundaries. |
+| [Autonomous division](docs/autonomous-division.md) | Coordinator/contributor/reviewer coordination and provider decision protocol. |
+| [Cross-functional workflows plan](docs/plans/0.2.0-cross-functional-workflows.md) | `0.2.0` multi-room, artifact, LangGraph, Workflow, and Docs contracts. |
 | [Workspace UI guide](docs/ui/README.md) | Shared UI patterns, status semantics, and synthetic verification captures. |
 | [Testing](docs/testing.md) | Automated checks and focused manual verification. |
-| [Experimental CLI testing](docs/manual-testing.md) | Separate cmux/session-manager workflow. |
-| [Contributing](CONTRIBUTING.md) | Setup, issue triage, and pull requests. |
-| [Reviewing](REVIEWING.md) | Repository PR review responsibilities and evidence. |
-| [Commenting](COMMENTING.md) | Actionable issue and PR comments, including AI-assisted reviews. |
+| [Experimental CLI testing](docs/manual-testing.md) | Separate cmux/session-manager CLI workflow. |
+| [Contributing](CONTRIBUTING.md) | Development setup, issue triage, and pull request guidelines. |
+| [Reviewing](REVIEWING.md) / [Commenting](COMMENTING.md) | PR review responsibilities, evidence, and actionable comment rules. |
 | [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and reporting. |
-| [Security](SECURITY.md) | Vulnerability disclosure and sensitive-data handling. |
-| [Support](SUPPORT.md) | Questions, bug reports, and troubleshooting. |
+| [Security](SECURITY.md) / [Support](SUPPORT.md) | Vulnerability disclosure, sensitive data handling, and troubleshooting. |
 | [Governance](GOVERNANCE.md) / [Maintainers](MAINTAINERS.md) | Decisions, ownership, and contact routes. |
-| [Changelog](CHANGELOG.md) | Unreleased work and release-history policy. |
+| [Changelog](CHANGELOG.md) | Versioned release history, compatibility notes, and unreleased work. |
 | [Credits](CREDITS.md) | Dependencies and research acknowledgments. |
 
-The [PRD](docs/PRD.md), [technical specification](docs/technical-specification.md), [roadmap](docs/roadmap.md), and [Phase 0 research](docs/research/phase-0.md) preserve historical planning context; use source, tests, and current workflow docs when assessing shipped behavior.
+<details>
+<summary><strong>Historical planning and early-milestone documents</strong></summary>
+
+- [Initial PRD](docs/PRD.md) — Historical product requirements draft (November 26, 2026).
+- [Technical specification v0.1](docs/technical-specification.md) — Historical Phase 0 / experimental CLI specification.
+- [Implementation roadmap](docs/roadmap.md) — Original phased planning estimates.
+- [Phase 0 research](docs/research/phase-0.md) & [Two-account protocol](docs/research/two-account-protocol.md) — Early provider authentication feasibility notes.
+- [UI prototype notes](docs/ui-prototype.md) — Early `0.1.0` Antigravity-first milestone notes.
+
+</details>
 
 ## License
 
